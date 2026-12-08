@@ -12,6 +12,8 @@ Pure functions only — no DB, no network — so they are unit-tested directly."
 
 from __future__ import annotations
 
+from .tool_payload import list_field, tool_input
+
 # Vocabulary the scope classifier reports as "clearly visible in the model".
 SCOPE_PARTS = ("whole_plant", "foliage", "flower", "fruit", "cone", "stem_or_trunk")
 
@@ -140,8 +142,10 @@ def parse_scope(response) -> dict:
             getattr(block, "type", None) == "tool_use"
             and getattr(block, "name", "") == "record_scope"
         ):
-            data = block.input or {}
-            parts = [p for p in (data.get("visible_parts") or []) if p in SCOPE_PARTS]
+            data = tool_input(block, "record_scope")
+            parts = [
+                p for p in list_field(data, "visible_parts", "record_scope") if p in SCOPE_PARTS
+            ]
             return {
                 "is_plant": bool(data.get("is_plant", True)),
                 "visible_parts": sorted(set(parts)),

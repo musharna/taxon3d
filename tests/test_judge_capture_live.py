@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import shutil
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -15,16 +17,62 @@ def setup_module(_m):
 
 
 def _has_browser() -> bool:
-    """True only when a chromium can actually launch: a system binary, or the one playwright
-    downloaded (`playwright install chromium`). The old `... or True` skipped nothing, ever."""
-    if any(shutil.which(b) for b in ("chromium", "chromium-browser")):
-        return True
+    """True only when the browser the capture launches is there: playwright importable, and
+    the chromium it downloaded (`playwright install chromium`) on disk. That is the one
+    `browser_capture_multi_factory` starts (`pw.chromium.launch()`, no executable_path), so a
+    chromium on PATH is not evidence of anything: GitHub's ubuntu runner ships a
+    `chromium-browser` stub that cannot launch, and accepting it ran this test into a
+    ModuleNotFoundError for playwright (#193). The old `... or True` skipped nothing, ever."""
     try:
         from playwright.sync_api import sync_playwright
-    except Exception:
+    except ImportError:
         return False
     with sync_playwright() as pw:
         return Path(pw.chromium.executable_path).exists()
+
+
+def test_has_browser_ignores_a_chromium_on_path_without_playwright(tmp_path, monkeypatch):
+    """#193: a `chromium-browser` on PATH with playwright absent is not a browser the capture
+    can use. The stub is a real executable, so the old PATH probe did see it."""
+    stub = tmp_path / "chromium-browser"
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "playwright", None)  # import -> ImportError
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    assert shutil.which("chromium-browser") == str(stub)  # the stub is what PATH finds
+    assert _has_browser() is False
+
+
+def _fake_playwright(monkeypatch, executable: Path) -> None:
+    """Install a `playwright.sync_api` whose chromium lives at `executable`."""
+
+    class _PW:
+        chromium = types.SimpleNamespace(executable_path=str(executable))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    pkg = types.ModuleType("playwright")
+    api = types.ModuleType("playwright.sync_api")
+    api.sync_playwright = _PW
+    pkg.sync_api = api
+    monkeypatch.setitem(sys.modules, "playwright", pkg)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+
+
+def test_has_browser_follows_playwrights_own_chromium(tmp_path, monkeypatch):
+    """Positive control: with playwright importable, the answer is whether ITS chromium exists,
+    whatever PATH holds."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    exe = tmp_path / "chrome"
+    _fake_playwright(monkeypatch, exe)
+    assert _has_browser() is False  # downloaded browser missing
+    exe.write_bytes(b"")
+    assert _has_browser() is True
 
 
 @pytest.mark.skipif(not _has_browser(), reason="playwright/chromium not available")

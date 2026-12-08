@@ -20,6 +20,7 @@ from .judge import JUDGE_MODEL
 from .integrity import gold_good_output_ids
 from .models import Admissibility, Generator, ModelOutput, TraitRubric
 from .sourcing import is_reference_scan, is_untextured_output
+from .tool_payload import tool_input
 
 VERSION = "semantic-v2"
 
@@ -106,7 +107,7 @@ def _parse(response) -> dict:
             getattr(block, "type", "") == "tool_use"
             and getattr(block, "name", "") == "record_admissibility"
         ):
-            inp = block.input or {}
+            inp = tool_input(block, "record_admissibility")
             return {"verdict": inp.get("verdict", "uncertain"), "note": inp.get("note", "")}
     raise ValueError("no record_admissibility tool_use block in response")
 

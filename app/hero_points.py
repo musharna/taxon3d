@@ -26,24 +26,79 @@ _CT = {
 _NC = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
+class MalformedGLB(ValueError):
+    """The bytes are a GLB container whose glTF JSON does not have the shape this reader
+    walks (meshes -> primitives -> attributes -> accessors -> bufferViews)."""
+
+
+def _need(cond: bool, what: str) -> None:
+    if not cond:
+        raise MalformedGLB(f"malformed GLB: {what}")
+
+
+def _items(parent: dict, key: str, kind: type, where: str) -> list:
+    """parent[key] as a list whose every item is a `kind` (absent -> [])."""
+    seq = parent.get(key, [])
+    _need(isinstance(seq, list), f"{where}.{key} is not an array")
+    for i, item in enumerate(seq):
+        _need(isinstance(item, kind), f"{where}.{key}[{i}] is not a {kind.__name__}")
+    return seq
+
+
+def _is_count(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _index(value, seq: list, what: str) -> int:
+    _need(
+        _is_count(value) and value < len(seq),
+        f"{what} {value!r} is not an index into {len(seq)} entries",
+    )
+    return value
+
+
 def _parse_glb(data: bytes) -> tuple[dict, bytes]:
+    _need(len(data) >= 20, "shorter than a GLB header")
     magic, _ver, _len = struct.unpack("<III", data[:12])
     if magic != 0x46546C67:  # "glTF"
         raise ValueError("not a GLB file")
     clen, _ctype = struct.unpack("<II", data[12:20])
     js = json.loads(data[20 : 20 + clen])
+    _need(isinstance(js, dict), "glTF JSON chunk is not an object")
     rest = data[20 + clen :]
+    _need(len(rest) >= 8, "no BIN chunk header")
     blen, _btype = struct.unpack("<II", rest[:8])
     binb = rest[8 : 8 + blen]
     return js, binb
 
 
+def _meshes(js: dict):
+    """Yield every primitive (a dict with a dict `attributes`) of every mesh."""
+    for mi, m in enumerate(_items(js, "meshes", dict, "glTF")):
+        for pi, pr in enumerate(_items(m, "primitives", dict, f"meshes[{mi}]")):
+            _need(
+                isinstance(pr.get("attributes", {}), dict),
+                f"meshes[{mi}].primitives[{pi}].attributes is not an object",
+            )
+            yield pr
+
+
 def _accessor(js: dict, binb: bytes, idx: int) -> np.ndarray:
-    a = js["accessors"][idx]
-    bv = js["bufferViews"][a["bufferView"]]
-    off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+    accessors = _items(js, "accessors", dict, "glTF")
+    a = accessors[_index(idx, accessors, "accessor")]
+    views = _items(js, "bufferViews", dict, "glTF")
+    bv = views[_index(a.get("bufferView"), views, f"accessors[{idx}].bufferView")]
+    offsets = (bv.get("byteOffset", 0), a.get("byteOffset", 0))
+    _need(all(_is_count(o) for o in offsets), f"accessors[{idx}] byte offsets {offsets!r}")
+    off = offsets[0] + offsets[1]
+    # isinstance before `in`: membership hashes the value, and a list/dict is unhashable.
+    _need(isinstance(a.get("type"), str) and a["type"] in _NC, f"accessors[{idx}].type")
+    ct = a.get("componentType")
+    _need(isinstance(ct, int) and ct in _CT, f"accessors[{idx}].componentType {ct!r}")
+    count = a.get("count")
+    _need(_is_count(count), f"accessors[{idx}].count {count!r}")
     nc = _NC[a["type"]]
-    dtype = _CT[a["componentType"]]
+    dtype = _CT[ct]
     # This reader assumes tightly-packed accessors. Fail loud on an interleaved bufferView
     # (POSITION sharing a strided view with NORMAL/UV) rather than silently reading wrong bytes.
     stride = bv.get("byteStride")
@@ -51,18 +106,17 @@ def _accessor(js: dict, binb: bytes, idx: int) -> np.ndarray:
         raise ValueError(
             f"interleaved GLB not supported (byteStride={stride}); accessor {idx} is strided"
         )
-    arr = np.frombuffer(binb, dtype=dtype, count=a["count"] * nc, offset=off)
-    return arr.reshape(a["count"], nc).astype(np.float64)
+    arr = np.frombuffer(binb, dtype=dtype, count=count * nc, offset=off)
+    return arr.reshape(count, nc).astype(np.float64)
 
 
 def points_arrays(data: bytes) -> np.ndarray:
     """Vertex positions of a POINTS-mode GLB (a baked GT scan)."""
     js, binb = _parse_glb(data)
     out = []
-    for m in js.get("meshes", []):
-        for pr in m.get("primitives", []):
-            if "POSITION" in pr.get("attributes", {}):
-                out.append(_accessor(js, binb, pr["attributes"]["POSITION"])[:, :3])
+    for pr in _meshes(js):
+        if "POSITION" in pr.get("attributes", {}):
+            out.append(_accessor(js, binb, pr["attributes"]["POSITION"])[:, :3])
     if not out:
         raise ValueError("no POSITION data in GLB")
     return np.concatenate(out, 0)
@@ -72,18 +126,22 @@ def mesh_arrays(data: bytes) -> tuple[np.ndarray, np.ndarray]:
     """(positions, triangles) of a triangle-mode GLB (a reconstruction mesh)."""
     js, binb = _parse_glb(data)
     positions, tris, base = [], [], 0
-    for m in js.get("meshes", []):
-        for pr in m.get("primitives", []):
-            if pr.get("mode", 4) != 4 or "POSITION" not in pr.get("attributes", {}):
-                continue
-            P = _accessor(js, binb, pr["attributes"]["POSITION"])[:, :3]
-            if "indices" in pr:
-                idx = _accessor(js, binb, pr["indices"]).astype(int).ravel()
-            else:
-                idx = np.arange(len(P))
-            positions.append(P)
-            tris.append(idx.reshape(-1, 3) + base)
-            base += len(P)
+    for pr in _meshes(js):
+        if pr.get("mode", 4) != 4 or "POSITION" not in pr.get("attributes", {}):
+            continue
+        P = _accessor(js, binb, pr["attributes"]["POSITION"])[:, :3]
+        if "indices" in pr:
+            idx = _accessor(js, binb, pr["indices"]).astype(int).ravel()
+        else:
+            idx = np.arange(len(P))
+        _need(
+            idx.size == 0 or (idx.min() >= 0 and idx.max() < len(P)),
+            "triangle index outside its primitive's POSITION accessor",
+        )
+        _need(idx.size % 3 == 0, f"{idx.size} triangle indices is not a multiple of 3")
+        positions.append(P)
+        tris.append(idx.reshape(-1, 3) + base)
+        base += len(P)
     if not positions:
         raise ValueError("no triangle primitives in GLB")
     return np.concatenate(positions, 0), np.concatenate(tris, 0)

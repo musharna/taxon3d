@@ -11,6 +11,7 @@ import json
 from app import config
 from app.judge import JUDGE_MODEL
 from app.organ_inventory import TaxonInventory
+from app.tool_payload import list_field, tool_input
 
 
 def derive(inventory: TaxonInventory, organs_present: list[dict]) -> tuple[str, float]:
@@ -25,7 +26,16 @@ def derive(inventory: TaxonInventory, organs_present: list[dict]) -> tuple[str, 
     that measurement noise into a hard verdict — and did so only for animals, since plants/fungi
     have no complement>1 parts. Dropping the gate removes the artifact and the kingdom asymmetry;
     a genuinely missing part-TYPE still surfaces as partial-organism. See
-    memory/animal_fidelity_firming_2026-07-17.md."""
+    memory/animal_fidelity_firming_2026-07-17.md.
+
+    organs_present is the VLM's tool-call payload (or a stored copy of it), so its shape is
+    checked here, where it is read: a non-list, a non-object entry, or an entry without a
+    string `key` raises ValueError naming the entry instead of crashing on the index."""
+    if not isinstance(organs_present, list):
+        raise ValueError(f"organs_present is {type(organs_present).__name__}, not a list")
+    for i, o in enumerate(organs_present):
+        if not isinstance(o, dict) or not isinstance(o.get("key"), str):
+            raise ValueError(f"organs_present[{i}] has no string 'key': {o!r}")
     by_key = {o["key"]: o for o in organs_present}
     required = [o for o in inventory.organs if o.required]
     req_present = sum(1 for o in required if by_key.get(o.key, {}).get("status") == "present")
@@ -103,8 +113,11 @@ def _parse(response) -> dict:
             getattr(block, "type", "") == "tool_use"
             and getattr(block, "name", "") == "record_completeness"
         ):
-            inp = block.input
-            return {"organs_present": inp.get("organs_present", []), "note": inp.get("note", "")}
+            inp = tool_input(block, "record_completeness")
+            return {
+                "organs_present": list_field(inp, "organs_present", "record_completeness"),
+                "note": inp.get("note", ""),
+            }
     raise ValueError("no record_completeness tool_use block in response")
 
 

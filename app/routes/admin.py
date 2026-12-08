@@ -167,8 +167,17 @@ async def admin_upload_output(
 ):
     _require_admin(token)
     ext = (file.filename or "asset.glb").rsplit(".", 1)[-1].lower()
+    data = await file.read()
+    # The same gate /ingest and /submissions run: the extension must be a format the arena
+    # renders and the bytes must parse as one. Without it the filename's tail went straight
+    # into the stored path and asset_format: a NUL byte 500'd in the filesystem call, a '/'
+    # made a subdirectory, and any bytes at all were recorded as a renderable output.
+    try:
+        ingest.validate_asset(data, ext)
+    except ingest.IngestError as exc:
+        raise HTTPException(400, str(exc)) from exc
     rel = str(Path("uploads") / f"{uuid.uuid4().hex}.{ext}").replace("\\", "/")
-    storage.save(rel, await file.read())
+    storage.save(rel, data)
     db.add(
         ModelOutput(
             task_id=task_id,

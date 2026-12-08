@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from app.judge import JUDGE_MODEL
 from app.morphology import GROWTH_FORMS
+from app.tool_payload import tool_input
 
 _BG_VARIANCE_THRESHOLD = 0.12  # mean per-channel corner std / 255; below = plain background
 
@@ -105,11 +106,15 @@ def _parse_grade(response) -> dict:
             getattr(block, "type", None) == "tool_use"
             and getattr(block, "name", "") == "record_input_grade"
         ):
-            d = block.input or {}
-            if d.get("growth_form") not in GROWTH_FORMS:
-                raise ValueError(f"invalid growth_form: {d.get('growth_form')!r}")
-            if d.get("verdict") not in {"good", "marginal", "reject"}:
-                raise ValueError(f"invalid verdict: {d.get('verdict')!r}")
+            d = tool_input(block, "record_input_grade")
+            gf, verdict = d.get("growth_form"), d.get("verdict")
+            if not isinstance(gf, str) or gf not in GROWTH_FORMS:
+                raise ValueError(f"invalid growth_form: {gf!r}")
+            if not isinstance(verdict, str) or verdict not in {"good", "marginal", "reject"}:
+                raise ValueError(f"invalid verdict: {verdict!r}")
+            missing = [k for k in ("background_ok", "view_matches_recipe", "fill_ok") if k not in d]
+            if missing:
+                raise ValueError(f"record_input_grade: missing {missing}")
             return {
                 "growth_form": d["growth_form"],
                 "background_ok": bool(d["background_ok"]),
