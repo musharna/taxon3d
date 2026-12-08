@@ -15,6 +15,7 @@ from urllib.parse import unquote
 from .completeness import COMPLETENESS_TOOL, _parse, derive
 from .judge import JUDGE_MODEL
 from .organ_inventory import TaxonInventory
+from .tool_payload import tool_input
 
 # --- reference independence -------------------------------------------------------------
 # A reference photo must not be the photo a reconstruction was generated FROM: a recon that
@@ -263,9 +264,10 @@ def assess_composition(client, photo_png: bytes, *, taxon: str, common: str) -> 
         ],
     )
     block = next(b for b in resp.content if getattr(b, "type", None) == "tool_use")
+    data = tool_input(block, "record_composition")
     return {
-        "isolated": block.input.get("shows") == "isolated_part",
-        "note": block.input.get("note", ""),
+        "isolated": data.get("shows") == "isolated_part",
+        "note": data.get("note", ""),
     }
 
 
@@ -412,12 +414,13 @@ def assess_subject(
         ],
     )
     block = next(b for b in resp.content if getattr(b, "type", None) == "tool_use")
-    verdict = block.input.get("verdict", "not_identifiable")
+    data = tool_input(block, "record_subject")
+    verdict = data.get("verdict", "not_identifiable")
     return {
         "ok": verdict == _SUBJECT_OK,
-        "subject": block.input.get("subject", ""),
+        "subject": data.get("subject", ""),
         "verdict": verdict,
-        "note": block.input.get("note", ""),
+        "note": data.get("note", ""),
     }
 
 

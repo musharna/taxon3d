@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 
+from .tool_payload import tool_input
+
 JUDGE_MODEL = "claude-sonnet-4-6"
 _VALID = {"a", "b", "tie", "bad"}
 
@@ -86,9 +88,11 @@ def parse_verdict(response) -> tuple[str, str]:
             getattr(block, "type", None) == "tool_use"
             and getattr(block, "name", "") == "record_verdict"
         ):
-            data = block.input or {}
+            data = tool_input(block, "record_verdict")
             winner = data.get("winner")
-            if winner not in _VALID:
+            # isinstance first: `in` hashes its operand, so a list/dict winner crashed the
+            # membership test itself instead of reaching this ValueError.
+            if not isinstance(winner, str) or winner not in _VALID:
                 raise ValueError(f"invalid winner: {winner!r}")
             return winner, data.get("rationale", "")
     raise ValueError("no record_verdict tool_use block in response")

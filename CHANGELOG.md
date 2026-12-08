@@ -10,6 +10,34 @@ design spec (internal).
 
 ### Fixed
 
+- **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
+  findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
+  files, upload filenames or point arrays read them as if well formed. Each now
+  raises a `ValueError` (or `PointsConvertError`) that names the bad field, or
+  drops the entry where the function already filtered bad entries:
+  - Bradley-Terry and the significance matrix name a match id missing from
+    `players` instead of raising `KeyError`.
+  - `expected_score` is a numerically stable logistic, so a huge rating gap
+    gives 0 or 1 instead of `OverflowError` on every vote that touches it.
+  - Every forced-tool-use parser (judge, scope, traits, trait extraction,
+    completeness, semantic, input grade, reference QA) checks that the tool
+    input is an object and its array fields are arrays (new
+    `app/tool_payload.py`), and checks types before `in`, so a list `winner`
+    is an invalid winner rather than a `TypeError`.
+  - `completeness.derive` rejects an organ entry with no string `key`.
+  - The hero GLB reader rejects a glTF JSON of the wrong shape, an index it
+    cannot follow and a triangle index past its vertices (`MalformedGLB`).
+  - `POST /admin/output` runs the same `validate_asset` gate as `/ingest` and
+    `/submissions`: a filename with a NUL byte was a 500, and any extension or
+    bytes were stored and recorded as an output. It is now a 400.
+  - `stand_up_z` / `array_to_glb` reject a non-(N,3) or empty array and a
+    `max_points` below 1.
+- **The live multi4 render test ran on runners with no browser (#193).**
+  `_has_browser()` returned True for any `chromium-browser` on PATH, and
+  GitHub's ubuntu runner has a stub there, so the test went on to import
+  playwright, which is not installed. The capture launches playwright's own
+  chromium, so that is now the only thing the probe checks. The mutation run's
+  `--ignore` of this file, added while waiting on the fix, is removed.
 - **`tests/test_seed_entrypoint_is_not_destructive.py` seeded the checkout.** Its
   subprocess popped `BIO3D_DATA_DIR`, so `python -m app.seed --force` (cwd = repo)
   wrote 19 GLBs into the real `data/assets`. Every later test then saw a

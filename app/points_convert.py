@@ -18,6 +18,18 @@ class PointsConvertError(Exception):
     """Raised when an asset has no usable vertices to render as a point cloud."""
 
 
+def _as_xyz(verts) -> np.ndarray:
+    """`verts` as a float (N,3) array with N >= 1, or PointsConvertError naming the shape.
+    Both entry points index columns 0..2 and reduce over rows, so a (N,1)/(N,2)/1-D or empty
+    array has no point cloud in it; it used to surface as a bare numpy IndexError."""
+    verts = np.asarray(verts, dtype=float)
+    if verts.ndim != 2 or verts.shape[1] != 3:
+        raise PointsConvertError(f"expected an (N,3) vertex array, got shape {verts.shape}")
+    if len(verts) == 0:
+        raise PointsConvertError("no vertices, nothing to render")
+    return verts
+
+
 def stand_up_z(verts: np.ndarray) -> np.ndarray:
     """Rotate a +Z-up cloud into the +Y-up convention <model-viewer> expects.
 
@@ -25,7 +37,7 @@ def stand_up_z(verts: np.ndarray) -> np.ndarray:
     centre so the plant stands up at the origin instead of lying on its side. The single
     source of the up-axis convention, shared by ingest, GT bake, and the reorient fix.
     """
-    verts = np.asarray(verts, dtype=float)
+    verts = _as_xyz(verts)
     verts = np.column_stack([verts[:, 0], verts[:, 2], -verts[:, 1]])
     return verts - (verts.min(axis=0) + verts.max(axis=0)) / 2.0
 
@@ -44,9 +56,13 @@ def array_to_glb(
     applies stand_up_z; None keeps coordinates as-is. Clouds above max_points are
     randomly subsampled (fixed seed → reproducible); colours ride along the subsample.
     """
-    verts = np.asarray(verts, dtype=float)
-    if len(verts) == 0:
-        raise PointsConvertError("no vertices, nothing to render")
+    verts = _as_xyz(verts)
+    # max_points sizes the subsample: 0 exported an empty cloud that trimesh cannot bound,
+    # and a negative one reached numpy's choice(). A cloud needs at least one point.
+    if isinstance(max_points, bool) or not isinstance(max_points, (int, np.integer)):
+        raise PointsConvertError(f"max_points must be an int, got {max_points!r}")
+    if max_points < 1:
+        raise PointsConvertError(f"max_points must be >= 1, got {max_points}")
     if up_axis == "z":
         verts = stand_up_z(verts)
 

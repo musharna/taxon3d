@@ -18,8 +18,18 @@ from dataclasses import dataclass
 
 
 def expected_score(rating_a: float, rating_b: float) -> float:
-    """Probability that A beats B under the logistic Elo model."""
-    return 1.0 / (1.0 + 10.0 ** ((rating_b - rating_a) / 400.0))
+    """Probability that A beats B under the logistic Elo model.
+
+    Computed as a numerically stable logistic: the textbook `1 / (1 + 10 ** (diff / 400))`
+    raises OverflowError once the gap passes ~123,000 points (10.0 ** 308), so a single
+    corrupted rating row took down every vote that touched it. Only `exp` of a non-positive
+    number is ever taken here, which underflows to 0.0 instead of overflowing.
+    """
+    z = (rating_a - rating_b) * math.log(10.0) / 400.0  # P(A wins) = sigmoid(z)
+    if z >= 0.0:
+        return 1.0 / (1.0 + math.exp(-z))
+    e = math.exp(z)
+    return e / (1.0 + e)
 
 
 def elo_update(
@@ -95,6 +105,13 @@ def _fit_strengths(
     """
     if not players:
         return {}
+    # Every id a match names must be a player: the MM update below looks up each opponent's
+    # strength, so an unlisted id is not a game it can score. Name the ids instead of letting
+    # a bare KeyError take down the whole leaderboard (a stale generator id in the vote log).
+    listed = set(players)
+    unknown = sorted({pid for m in matches for pid in m if pid not in listed}, key=repr)
+    if unknown:
+        raise ValueError(f"matches reference ids not in players: {unknown}")
 
     wins: dict[int, float] = defaultdict(float)  # total wins per player
     games: dict[int, float] = defaultdict(float)  # decisive games per player (for the prior)

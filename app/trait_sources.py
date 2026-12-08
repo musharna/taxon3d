@@ -8,6 +8,7 @@ claim or citation comes from model recall."""
 from __future__ import annotations
 
 from .judge import JUDGE_MODEL
+from .tool_payload import list_field, tool_input
 from .traits import SCORED_CLASSES
 
 # Verified Wikidata morphology properties (probed live 2026-06-29) → (trait_class, key).
@@ -106,16 +107,25 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
             and getattr(block, "name", "") == "record_extracted_traits"
         ):
             out: list[dict] = []
-            for r in (block.input or {}).get("traits", []):
+            data = tool_input(block, "record_extracted_traits")
+            for r in list_field(data, "traits", "record_extracted_traits"):
+                # Same screen as before, applied to every field this reads: an entry that
+                # cannot become a cited trait (no usable key, class or verbatim quote) is
+                # dropped, as an unscored class or a paraphrased quote already was.
+                if not isinstance(r, dict):
+                    continue
+                key = r.get("key")
                 tc = r.get("trait_class")
                 quote = r.get("quote", "")
-                if tc not in SCORED_CLASSES:
+                if not isinstance(tc, str) or tc not in SCORED_CLASSES:
                     continue
-                if not quote or quote not in source_text:  # anti-hallucination: must be verbatim
+                if not isinstance(quote, str) or not quote or quote not in source_text:
+                    continue  # anti-hallucination: must be verbatim
+                if not isinstance(key, str) or not key:
                     continue
                 out.append(
                     {
-                        "key": r["key"],
+                        "key": key,
                         "trait_class": tc,
                         "type": "categorical",
                         "expected": r.get("expected", ""),

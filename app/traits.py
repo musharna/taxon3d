@@ -7,6 +7,7 @@ from __future__ import annotations
 
 
 from .judge import JUDGE_MODEL
+from .tool_payload import list_field, tool_input
 
 SCORED_CLASSES = {
     "habit",
@@ -135,14 +136,16 @@ def parse_traits(response, traits: list[dict]) -> list[dict]:
             getattr(block, "type", None) == "tool_use"
             and getattr(block, "name", "") == "record_traits"
         ):
-            rows = (block.input or {}).get("traits", [])
+            rows = list_field(tool_input(block, "record_traits"), "traits", "record_traits")
             out = []
             for r in rows:
+                if not isinstance(r, dict):
+                    raise ValueError(f"record_traits: entry is {type(r).__name__}, not an object")
                 key = r.get("trait_key")
                 verdict = r.get("verdict")
-                if key not in cls_by_key:
+                if not isinstance(key, str) or key not in cls_by_key:
                     continue  # ignore keys not in the rubric
-                if verdict not in VERDICTS:
+                if not isinstance(verdict, str) or verdict not in VERDICTS:
                     raise ValueError(f"invalid verdict: {verdict!r}")
                 out.append(
                     {
