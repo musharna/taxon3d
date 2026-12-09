@@ -22,7 +22,7 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app import config, ranking, service
@@ -33,6 +33,7 @@ from app.models import (
     Criterion,
     Generator,
     ModelOutput,
+    Rating,
     Task,
     User,
     Vote,
@@ -355,3 +356,29 @@ def test_the_interval_resamples_whole_voters_with_the_configured_count(db, monke
     assert a_bounds(bootstrap=4, groups=[0, 0, 1]) == (735.6, 1056.2)
     assert a_bounds(bootstrap=4) == (1056.2, 1298.3)
     assert a_bounds(groups=[0, 0, 1]) == (735.6, 1322.6)
+
+
+def test_vote_counts_are_whole_numbers_as_on_the_default_board(db):
+    """`n_games` is a count of votes. The fit tallies games as floats, and this board passed the
+    tally on, so the Verified scope printed "3.0" in its Votes column, "27.0 more votes → firm"
+    beside it and "27.0 more votes" on its hub card, where the default board prints 3 and 27.
+    `==` cannot see this (3 == 3.0), so the text the page prints is compared instead."""
+    overall, task = _one_category(db)
+    a, b, out_a, out_b = _alpha_beta(db, task)
+    voter = _voter(db)
+    for winner in ("a", "a", "b"):
+        _vote(db, overall, out_a, out_b, winner, voter)
+    rows = _board(db, "overall", "all")
+    # The counts themselves were right, and stay right.
+    assert [(r["generator"], r["n_games"]) for r in rows] == [("Alpha", 3), ("Beta", 3)]
+    # What the board prints ({{ r.n_games }}), its Status column, and the hub card's countdown.
+    assert [str(r["n_games"]) for r in rows] == ["3", "3"]
+    assert [service.firm_status(r["n_games"])["label"] for r in rows] == [
+        "27 more votes → firm",
+        "27 more votes → firm",
+    ]
+    assert str(service.next_firm_gap(rows)) == "27"
+    # The default board, fitted from the same votes, stores the same counts the same way.
+    service.recompute_scope(db, overall, None)
+    default = db.execute(select(Rating).where(Rating.category_id.is_(None))).scalars().all()
+    assert sorted((r.generator_id, str(r.n_games)) for r in default) == [(a.id, "3"), (b.id, "3")]

@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The Verified leaderboard printed vote counts as decimals (#195).** In the
+  "Verified ✓" scope the Votes column read "3.0", the Status column "27.0 more
+  votes → firm" and the hub card "27.0 more votes", and
+  `/api/leaderboard?verified=true` returned `"n_games": 3.0`, where the default
+  board shows 3 and 27 for the same votes. The verified board passed on the
+  Bradley-Terry fit's game tally, which is a float, without the whole-number
+  conversion the cached boards apply; it now returns whole numbers. Found while
+  pinning `_verified_leaderboard_rows_uncached`'s surviving mutants with
+  exact-value tests.
 - **The all-kingdoms Dataset page counted retired tasks' outputs (#195).** With
   no kingdom chosen, `dataset_composition` did not limit outputs to active
   tasks, so "Model outputs collected", "Provenance types" and the tier and
