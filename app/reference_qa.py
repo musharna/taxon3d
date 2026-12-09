@@ -229,7 +229,12 @@ def composition_applies(inventory: TaxonInventory | None) -> bool:
 def assess_composition(client, photo_png: bytes, *, taxon: str, common: str) -> dict:
     """Direct VLM composition judgment for BODY-PLAN taxa (gourd/fungi) where organ-coverage
     cannot tell fruit-only from complete. Asks whether the photo shows the whole living organism
-    in context vs only an isolated/harvested part. Returns {"isolated": bool, "note": str}."""
+    in context vs only an isolated/harvested part. Returns {"isolated": bool, "note": str}.
+
+    Only an explicit `whole_organism` verdict reads as `isolated=False`. A call with no verdict,
+    or one outside the tool's enum, never said the photo shows the whole organism, so it reads as
+    isolated and fails the check, as an unjudged photo does (#147). This used to test for
+    `isolated_part` instead, which passed every call that carried no verdict at all."""
     import base64
 
     b64 = base64.b64encode(photo_png).decode("ascii")
@@ -266,7 +271,7 @@ def assess_composition(client, photo_png: bytes, *, taxon: str, common: str) -> 
     block = next(b for b in resp.content if getattr(b, "type", None) == "tool_use")
     data = tool_input(block, "record_composition")
     return {
-        "isolated": data.get("shows") == "isolated_part",
+        "isolated": data.get("shows") != "whole_organism",
         "note": data.get("note", ""),
     }
 
