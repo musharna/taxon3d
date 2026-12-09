@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **The all-kingdoms Dataset page counted retired tasks' outputs (#195).** With
+  no kingdom chosen, `dataset_composition` did not limit outputs to active
+  tasks, so "Model outputs collected", "Provenance types" and the tier and
+  provenance bars included outputs of retired tasks, while the kingdom bar
+  under the same "N model outputs" header and every kingdom's own view left
+  them out. Outputs are now limited to active tasks in every scope, so a
+  retired task's outputs no longer appear in any of these numbers. Found while
+  pinning the function's 163 surviving mutants with exact-value tests.
 - **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
   findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
   files, upload filenames or point arrays read them as if well formed. Each now
