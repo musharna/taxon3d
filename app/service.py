@@ -737,7 +737,8 @@ def _verified_leaderboard_rows_uncached(
                 "bt_score": round(result.scores.get(gid, 0.0), 1),
                 "bt_lower": round(result.lower.get(gid, 0.0), 1),
                 "bt_upper": round(result.upper.get(gid, 0.0), 1),
-                "n_games": result.n_games.get(gid, 0),
+                # A count, as the cached boards store it: the fit tallies games as floats (3.0).
+                "n_games": int(result.n_games.get(gid, 0)),
             }
         )
     if not rows:
