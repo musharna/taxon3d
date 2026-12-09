@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A composition check with no verdict passed the reference photo (#195).**
+  `assess_composition` read every `record_composition` call that did not say
+  `isolated_part` as "whole organism", so a call with no `shows` (an empty
+  call, or one with no input at all) or with a value that is neither of the
+  tool's two verdicts passed the gallery QA's composition check exactly as a
+  photo judged whole does: the per-check form of the unjudged photos #147
+  stopped showing. Only an explicit `whole_organism` now passes; anything else
+  fails the check, as an unjudged subject check already did. Calls that carry
+  either verdict are unchanged. Found while pinning the function's 67
+  surviving mutants with exact-value tests.
 - **The Verified leaderboard printed vote counts as decimals (#195).** In the
   "Verified ✓" scope the Votes column read "3.0", the Status column "27.0 more
   votes → firm" and the hub card "27.0 more votes", and
