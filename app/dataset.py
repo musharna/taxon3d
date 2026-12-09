@@ -181,7 +181,8 @@ def dataset_composition(db: Session, category_ids: set[int] | None = None) -> di
     tables (ReconTask, ModelOutput, TaskDifficulty, Category → kingdoms.KINGDOM_OF) —
     nothing is fabricated. `category_ids` optionally scopes to one kingdom's category ids
     (the caller passes `kingdoms.category_ids_for_kingdom(db, request.state.kingdom)`);
-    `None` means "all kingdoms".
+    `None` means "all kingdoms". In every scope the output counts (n_outputs, provenance_types
+    and the three bars) cover the outputs of active tasks only.
     """
     from .kingdoms import KINGDOM_OF, KINGDOMS
 
@@ -194,11 +195,14 @@ def dataset_composition(db: Session, category_ids: set[int] | None = None) -> di
 
     category_slug = dict(db.execute(select(Category.id, Category.slug)).all())
 
+    # Outputs of the tasks selected above, whatever the scope. This filter used to run only when
+    # a kingdom was chosen, so with none the outputs of retired tasks counted everywhere but in
+    # by_kingdom (category_of_task holds active tasks only) and in no kingdom's own view.
     out_q = select(ModelOutput.id, ModelOutput.task_id, ModelOutput.source).where(
-        ModelOutput.hidden_at.is_(None), ModelOutput.is_gold.is_(False)
+        ModelOutput.hidden_at.is_(None),
+        ModelOutput.is_gold.is_(False),
+        ModelOutput.task_id.in_(task_ids),
     )
-    if category_ids is not None:
-        out_q = out_q.where(ModelOutput.task_id.in_(task_ids))
     out_rows = db.execute(out_q).all()
     n_outputs = len(out_rows)
     provenance_types = len({r.source for r in out_rows})

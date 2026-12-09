@@ -194,6 +194,36 @@ def test_each_kingdom_scope_counts_only_its_own_active_tasks(db):
     }
 
 
+def test_all_kingdoms_leaves_out_retired_tasks_as_each_kingdom_does(db):
+    """Regression: with no kingdom chosen, outputs were not limited to active tasks.
+
+    `category_ids=None` skipped the filter that limits outputs to the selected (active) tasks,
+    so a retired task's outputs counted in n_outputs, provenance_types, by_tier and
+    by_provenance but not in by_kingdom, whose legend then summed to less than the "N model
+    outputs" header above it, and in no kingdom's own view. On the unfixed code this corpus
+    gave n_outputs 12 while by_kingdom and the three kingdom views each summed to 11.
+    """
+    cats, gen = _corpus(db)
+    retired = _task(db, cats["plants"], active=False, tier="hard")
+    _outputs(db, gen, retired, "procedural:helios")
+
+    every = dataset.dataset_composition(db, None)
+
+    # The retired task changes nothing, and the live tasks' 11 outputs all still count.
+    assert every == ALL_KINGDOMS
+    assert sum(seg["count"] for seg in every["by_kingdom"]) == every["n_outputs"]
+    per_kingdom = [
+        dataset.dataset_composition(db, ids)["n_outputs"] for ids in _scopes(cats).values()
+    ]
+    assert per_kingdom == [6, 3, 2]
+    assert sum(per_kingdom) == every["n_outputs"]
+
+    # Positive control: the same output counts once its task is active again.
+    retired.active = True
+    db.flush()
+    assert dataset.dataset_composition(db, None)["n_outputs"] == 12
+
+
 def test_provenance_buckets_by_prefix_with_labels_order_and_colours(db):
     """by_provenance groups `source` by the text before its FIRST ':', most outputs first.
 
