@@ -143,3 +143,24 @@ def test_a_tool_input_that_is_not_an_object_is_refused_by_name():
     assert str(refused.value) == "record_composition: tool input is bool, not an object"
     # Positive control: an object input is read.
     assert _assess({"shows": "whole_organism", "note": "n"}) == {"isolated": False, "note": "n"}
+
+
+def test_a_call_with_no_valid_verdict_fails_closed_as_isolated():
+    """Only an explicit `whole_organism` says the photo shows the whole organism. An empty call,
+    one with no input at all (`tool_input` reads that as empty), a note with no verdict and a value
+    outside the tool's enum say nothing of the kind, so each must fail the composition check
+    rather than pass it as a whole-organism verdict does: the per-check form of #147, where an
+    unjudged photo stopped passing. Each of these used to come back `isolated: False`."""
+    unjudged = [
+        ({}, ""),
+        (None, ""),
+        ({"note": "could not tell"}, "could not tell"),
+        ({"shows": None, "note": ""}, ""),
+        ({"shows": "whole organism", "note": ""}, ""),  # outside the enum: a space for the "_"
+        ({"shows": ["whole_organism"], "note": ""}, ""),  # the right word as the wrong type
+    ]
+    for payload, note in unjudged:
+        assert _assess(payload) == {"isolated": True, "note": note}, payload
+    # Positive control: an explicit whole-organism verdict still passes, with a note or without.
+    assert _assess({"shows": "whole_organism", "note": "n"}) == {"isolated": False, "note": "n"}
+    assert _assess({"shows": "whole_organism"}) == {"isolated": False, "note": ""}
