@@ -37,9 +37,10 @@ def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
     """Run an HTTP thunk with exponential backoff over transient failures.
 
     Retries on network/TLS blips (httpx.TransportError — the intermittent SSL "bad record mac"
-    seen against fal/replicate), on retryable status codes (429 rate-limit, 5xx), and on a
-    short budget of 403s (fal's post-top-up lock flap), honouring a numeric Retry-After when
-    present. Non-retryable responses are returned as-is for the caller's own raise_for_status.
+    seen against fal/replicate), on retryable status codes (429 rate-limit; 500, 502, 503, 504),
+    and on a short budget of 403s (fal's post-top-up lock flap), honouring a Retry-After given in
+    whole seconds (ASCII digits; any other value, an HTTP-date included, leaves the backoff in
+    place). Non-retryable responses are returned as-is for the caller's own raise_for_status.
     Bounded so a persistently-down (or genuinely locked) provider still fails loudly.
     """
     last_exc = None
@@ -56,7 +57,10 @@ def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
         retryable = code in _RETRY_STATUS or (code == 403 and i < _FLAKY_403_ATTEMPTS - 1)
         if retryable and i < attempts - 1:
             ra = resp.headers.get("Retry-After") if hasattr(resp, "headers") else None
-            delay = float(ra) if (ra and str(ra).isdigit()) else base_delay * (2**i)
+            # delay-seconds is ASCII digits (RFC 9110, 10.2.3). str.isdigit() alone is also true
+            # of "²" and "①", which float() cannot read.
+            numeric = ra and str(ra).isascii() and str(ra).isdigit()
+            delay = float(ra) if numeric else base_delay * (2**i)
             time.sleep(delay)
             continue
         return resp

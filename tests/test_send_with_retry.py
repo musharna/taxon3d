@@ -360,3 +360,37 @@ def test_a_403_is_asked_again_twice_and_the_third_one_is_returned(trace):
     ok = _resp(200)
     assert image3d._send_with_retry(_Script(trace, _resp(403), _resp(403), ok)) is ok
     assert trace == ["call", 2.0, "call", 4.0, "call"]
+
+
+@pytest.mark.parametrize("status", RETRIED)
+@pytest.mark.parametrize(
+    "header",
+    [b"\xb2", b"\xc2\xb2", b"1\xb2", b"\xb9\xb2\xb3", b"\xe2\x91\xa0", b"\xd9\xa3"],
+    ids=[
+        "superscript-two-as-latin-1",
+        "superscript-two-as-utf-8",
+        "one-then-superscript-two",
+        "three-superscripts",
+        "circled-one",
+        "arabic-indic-three",
+    ],
+)
+def test_digits_that_are_not_ascii_are_not_a_retry_after_and_leave_the_backoff_in_place(
+    trace, status, header
+):
+    """Regression (#195). `str.isdigit()` is true of "²" and "①", which `float()` cannot read, so
+    a retryable reply carrying one ended the retry with a ValueError instead of a wait.
+    delay-seconds is ASCII digits (RFC 9110, 10.2.3); anything else is not a wait the provider
+    named. The odd header rides on the second reply, where the backoff is 4 s."""
+    odd = _resp(status, header)
+    value = odd.headers["Retry-After"]
+    assert value.isdigit() and not value.isascii()  # the trap: isdigit() alone lets it through
+    ok = _resp(200)
+    assert image3d._send_with_retry(_Script(trace, _resp(status), odd, ok)) is ok
+    assert trace == ["call", 2.0, "call", 4.0, "call"]
+
+    # ASCII digits in the same place are still the wait
+    trace.clear()
+    script = _Script(trace, _resp(status), _resp(status, b"7"), ok)
+    assert image3d._send_with_retry(script) is ok
+    assert trace == ["call", 2.0, "call", 7.0, "call"]

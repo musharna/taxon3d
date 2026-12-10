@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **A `Retry-After` of digits that are not ASCII ended an image-to-3D job with a
+  `ValueError` (#195).** The fal, Replicate and NVS transports retry through
+  `image3d._send_with_retry`, which read the header as a wait whenever
+  `str.isdigit()` was true of it. That is also true of "²" or "①", which
+  `float()` cannot read, so a 429, 500, 502, 503 or 504, or a flaky 403,
+  carrying one raised `ValueError: could not convert string to float` instead
+  of being retried. Only ASCII digits (HTTP's delay-seconds) are now read as a
+  wait; any other value leaves the exponential backoff in place, as an
+  HTTP-date already did. Digits of other scripts that `float()` could read ("٣"
+  was a 3 s wait) now get the backoff too. Found while pinning the function's
+  38 surviving mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
