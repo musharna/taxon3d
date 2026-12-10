@@ -15,6 +15,10 @@ The two mutants these leave alive are equivalent: the default a block with no `n
 to (`""`) becomes `None` or `"XXXX"`, and none of the three is the tool's name, so such a block
 is skipped under all of them.
 
+Pinning the flags turned up a bug, and the last test is its regression test: the flags were read
+with `bool()`, so the string "false" came back as True. A flag that is not a boolean is now
+refused.
+
 No test here reaches the network: a response is a plain object holding content blocks.
 """
 
@@ -210,3 +214,38 @@ def test_a_call_missing_a_flag_is_refused_and_names_every_flag_it_lacks():
     )
     # Positive control: with nothing left out, the same call is read.
     _same(_parse(without()), _GRADE)
+
+
+def test_a_flag_that_is_not_a_boolean_is_refused_not_read_by_its_truthiness():
+    """Each flag is the grader's yes or no on one check, and only a JSON boolean says which.
+    `bool()` used to read whatever arrived: the strings "false" and "no" came back True, a yes
+    the grader never gave, and a null came back False, a no it never gave either. A call like
+    that is malformed, as one whose growth form or verdict is outside the tool's enum is, and
+    is refused like it, with a message that names the flag and the type it carries."""
+    not_booleans = [
+        ("false", "str"),
+        ("no", "str"),
+        ("true", "str"),
+        ("", "str"),
+        (0, "int"),
+        (1, "int"),
+        (0.0, "float"),
+        (None, "NoneType"),
+        ([], "list"),
+        ([False], "list"),
+        ({"value": False}, "dict"),
+    ]
+    for flag in ("background_ok", "view_matches_recipe", "fill_ok"):
+        for value, kind in not_booleans:
+            assert _refused({**_CALL, flag: value}) == (
+                f"record_input_grade: '{flag}' is {kind}, not a boolean"
+            ), (flag, value)
+    # Of two flags that are not booleans, the one the tool lists first is named.
+    assert _refused({**_CALL, "fill_ok": None, "view_matches_recipe": "no"}) == (
+        "record_input_grade: 'view_matches_recipe' is str, not a boolean"
+    )
+    # Positive control: the same call with a boolean in each of those flags is read as sent.
+    _same(
+        _parse({**_CALL, "fill_ok": False, "view_matches_recipe": True}),
+        {**_GRADE, "fill_ok": False, "view_matches_recipe": True},
+    )
