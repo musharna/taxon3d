@@ -75,6 +75,19 @@ design spec (internal).
   accessor, the bytes it needs and the size of the chunk. A GLB that was read
   before is read the same. Found while pinning the function's 35 surviving
   mutants with exact-value tests.
+- **A sandbox that could not start was recorded as the model failing (#195).**
+  When the program `run_bpy` was told to run did not exist, it returned status
+  `error`, which is what a model's failed attempt looks like. A commission
+  sweep sent the model "blender binary not found" twice as an error to repair
+  in its script, then recorded an `error` attempt against it, which counts in
+  pass@1 on /procedural and takes the pair's one row for that protocol; a
+  D-Gen run recorded an `error` iteration per round the same way. The message
+  named Blender even when the missing program was the sandbox wrapper.
+  `run_bpy` now raises `HarnessError` when its command cannot be started at
+  all (missing or not executable), so a commission sweep or D-Gen run stops
+  with nothing recorded, as a sweep already does when the sandbox preflight or
+  our own export fails. Found while pinning the function's 112 surviving
+  mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
