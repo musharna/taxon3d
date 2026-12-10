@@ -22,6 +22,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 import tifffile
+from nibabel.cifti2 import cifti2_axes
 
 from app.volume_convert import VolumeConvertError, _load_volume
 
@@ -60,6 +61,23 @@ def _write_tiff(path, array):
     image, which is not the z-stack these tests mean.
     """
     tifffile.imwrite(str(path), array, photometric="minisblack")
+
+
+def _write_cifti(path, *shape):
+    """Write a CIFTI-2 file of `shape`: values per named map and brain structure, no voxel grid.
+
+    The last two axes are three named maps over two grey-matter voxels; a third, leading axis is
+    a time series of that.
+    """
+    grey = np.zeros((2, 2, 2), dtype=bool)
+    grey[0, 0, 0] = grey[1, 1, 1] = True
+    axes = [
+        cifti2_axes.ScalarAxis(["a", "b", "c"]),
+        cifti2_axes.BrainModelAxis.from_mask(grey, affine=np.eye(4), name="thalamus_left"),
+    ]
+    if len(shape) == 3:
+        axes.insert(0, cifti2_axes.SeriesAxis(start=0, step=1, size=shape[0]))
+    nib.save(nib.Cifti2Image(_ramp(*shape, dtype=np.float32), header=axes), str(path))
 
 
 def _check(loaded, voxels, spacing):
@@ -207,6 +225,32 @@ def test_slices_of_different_sizes_are_refused_and_load_once_they_match(tmp_path
     _check(_load_volume(str(tmp_path)), [SLICE_1, SLICE_2], UNIT)
 
 
+@pytest.mark.parametrize(
+    "array, photometric, files, said",
+    [
+        (_ramp(2, 3, 3, dtype=np.uint8), "rgb", 2, "(2, 2, 3, 3)"),
+        (_ramp(2, 3, 4), "minisblack", 1, "(1, 2, 3, 4)"),
+        (_ramp(5), None, 2, "(2, 5)"),  # tifffile reads a 1-D array back as it was written
+    ],
+    ids=["colour slices", "a multipage stack in a directory", "1-D slices"],
+)
+def test_slices_that_are_not_2d_are_refused_with_the_stacks_shape_and_2d_ones_load(
+    tmp_path, array, photometric, files, said
+):
+    # Regression: whatever the files held was stacked and returned, so colour slices and a
+    # multipage stack lying in a directory came back as 4-D arrays, not as a volume.
+    odd, flat = tmp_path / "odd", tmp_path / "flat"
+    odd.mkdir()
+    flat.mkdir()
+    for k in range(files):
+        tifffile.imwrite(str(odd / f"s{k}.tif"), array, photometric=photometric)
+    assert str(_refusal(odd)) == f"{odd}: expected 2-D TIFF slices, got a stack of shape {said}"
+
+    for k in (1, 2):
+        _write_tiff(flat / f"s{k}.tif", _slice(k))
+    _check(_load_volume(str(flat)), [SLICE_1, SLICE_2], UNIT)
+
+
 def test_an_unreadable_nifti_is_refused_in_nibabels_words_and_a_valid_one_loads(tmp_path):
     bad = tmp_path / "bad.nii"
     bad.write_bytes(b"not a nifti")
@@ -225,6 +269,46 @@ def test_an_unreadable_nifti_is_refused_in_nibabels_words_and_a_valid_one_loads(
 
     nib.save(nib.Nifti1Image(_ramp(2, 3, 4, dtype=np.int16), np.eye(4)), str(missing))
     _check(_load_volume(str(missing)), RAMP_2X3X4, UNIT)
+
+
+@pytest.mark.parametrize(
+    "shape, said",
+    [
+        ((6,), "(6,)"),
+        ((2, 3), "(2, 3)"),
+        ((2, 3, 4, 1), "(2, 3, 4, 1)"),
+        ((2, 3, 4, 5), "(2, 3, 4, 5)"),
+    ],
+)
+def test_a_nifti_that_is_not_3d_is_refused_with_its_shape_and_a_3d_one_loads(tmp_path, shape, said):
+    # Regression: the loader returned these arrays as they were, the 1-D and 2-D ones with a
+    # unit spacing it made up, and marching cubes was left to refuse them.
+    affine = np.diag([0.5, 1.25, 2.0, 1.0])
+    flat = tmp_path / "flat.nii"
+    nib.save(nib.Nifti1Image(_ramp(*shape, dtype=np.int16), affine), str(flat))
+    assert str(_refusal(flat)) == f"{flat}: expected a 3-D NIfTI volume, got shape {said}"
+
+    volume = tmp_path / "volume.nii"
+    nib.save(nib.Nifti1Image(_ramp(2, 3, 4, dtype=np.int16), affine), str(volume))
+    _check(_load_volume(str(volume)), RAMP_2X3X4, (0.5, 1.25, 2.0))
+
+
+@pytest.mark.parametrize("shape", [(3, 2), (4, 3, 2)])
+def test_a_cifti_file_is_refused_in_nibabels_words_and_a_nifti_volume_loads(tmp_path, shape):
+    # Regression: a CIFTI-2 file is named .nii and nibabel opens it, but its header has no voxel
+    # sizes to give. Asking for them raised an AttributeError that left the loader as it was,
+    # not as a VolumeConvertError, whether the file held two axes or three.
+    cifti = tmp_path / "map.dscalar.nii"
+    _write_cifti(cifti, *shape)
+    with pytest.raises(AttributeError) as cause:  # nibabel, asked for that file's voxel sizes
+        nib.load(str(cifti)).header.get_zooms()
+    refused = _refusal(cifti)
+    assert str(refused) == f"{cifti}: unreadable NIfTI: {cause.value}"
+    assert type(refused.__cause__) is AttributeError
+
+    volume = tmp_path / "volume.nii"
+    nib.save(nib.Nifti1Image(_ramp(2, 3, 4, dtype=np.int16), np.eye(4)), str(volume))
+    _check(_load_volume(str(volume)), RAMP_2X3X4, UNIT)
 
 
 def test_an_unreadable_tiff_is_refused_in_tifffiles_words_and_a_valid_one_loads(tmp_path):

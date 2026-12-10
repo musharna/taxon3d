@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **A `.nii` or slice directory that is not a 3-D volume crashed, or was
+  refused for the wrong reason (#195).** A CIFTI-2 file (`.dscalar.nii`,
+  `.dtseries.nii`) is named `.nii` and nibabel opens it, but it holds no voxel
+  grid: `volume_to_glb` raised `AttributeError: 'Cifti2Header' object has no
+  attribute 'get_zooms'` instead of the `VolumeConvertError` it documents, so
+  `scripts/source_volumetric.py` counted the file as an error, not a skip. A
+  NIfTI with one, two, four or more axes (a 2-D image, a time series, one
+  volume saved as X by Y by Z by 1) was handed to marching cubes as it was, the
+  1-D and 2-D ones with a unit voxel spacing that was made up, and refused
+  there as "marching cubes produced no surface: Input volume should be a 3D
+  numpy array."; so was a directory whose slices are colour images, or which
+  holds one multipage stack. The loader now refuses each of these itself and
+  says why: `unreadable NIfTI: ...`, `expected a 3-D NIfTI volume, got shape
+  (...)`, `expected 2-D TIFF slices, got a stack of shape (...)`. None of these
+  inputs produced a mesh before, so nothing that converted is refused now, and
+  a 3-D volume loads exactly as before. Found while pinning `_load_volume`'s
+  43 surviving mutants with exact-value tests.
 - **A directory of TIFF slices was stacked in text order, and one of `.TIF`
   slices was refused (#195).** `volume_to_glb` on a directory sorted its `.tif`
   slices as text and then appended the `.tiff` ones, so `s10.tif` was stacked
