@@ -3,24 +3,26 @@
 run_bpy is the sandbox both code-generation paradigms author their mesh through. The six tests
 that drive it against a real Blender (test_commission.py, test_commission_protocol.py,
 test_commission_scenery.py) skip where Blender is not installed, and no CI or nightly workflow
-installs it. There, one test reached the function at all, the missing-binary one, so the nightly
-mutation run left 112 of its 138 mutants alive: the command Blender is started with, the
-environment and directory the model's script runs in, the wall-clock budget, and every result
-but that one (a timeout, a crashed script, a dead Blender, our own export failing, the scenery
-strip, the mesh check) could change with no test failing.
+installs it. There, one test reached the function at all: it named a Blender that does not exist
+and checked for status "error", which was a bug (see "the command itself cannot be started"
+below). So the nightly mutation run left 112 of its 138 mutants alive: the command Blender is
+started with, the environment and directory the model's script runs in, the wall-clock budget,
+and every other result (a timeout, a crashed script, a dead Blender, our own export failing, the
+scenery strip, the mesh check) could change with no test failing.
 
 Here Blender is a stand-in for `subprocess.run`. It records the command it is started with and
 what the throwaway directory holds at that moment, then does what the test told it to: export a
-GLB to the OUT_GLB it was given, exit with a code and a stderr, or not come back in time. The
-clock run_bpy reads stands still except while the stand-in runs, so a duration is an exact
-number. Every test compares whole values, and each test that expects a failure also sees a good
-run succeed.
+GLB to the OUT_GLB it was given, exit with a code and a stderr, not come back in time, or refuse
+to start at all. The clock run_bpy reads stands still except while the stand-in runs, so a
+duration is an exact number. Every test compares whole values, and each test that expects a
+failure also sees a good run succeed.
 
 No test here starts a process, and none needs Blender, a GPU or the network.
 """
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import struct
@@ -310,6 +312,112 @@ def test_our_own_export_failing_stops_the_run_instead_of_scoring_the_model(blend
     assert repr(stderr) in str(raised.value)
     assert not Path(blender.calls[0].kwargs["cwd"]).exists()  # the throwaway directory still goes
     _then_a_good_run_is_ok(blender, tmp_path)
+
+
+# --- the command itself cannot be started --------------------------------------------------------
+
+# How every such refusal ends, after the command and the operating system's reason.
+_NEVER_RAN = (
+    " The model's script never ran: this is OUR sandbox, not the model, so there is nothing to "
+    "record."
+)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "refusal", "said"),
+    [
+        (
+            [],
+            FileNotFoundError(errno.ENOENT, "No such file or directory", "blender"),
+            "cannot execute ['blender'] — [Errno 2] No such file or directory: 'blender'.",
+        ),
+        (
+            ["heavy-run"],
+            FileNotFoundError(errno.ENOENT, "No such file or directory", "heavy-run"),
+            "cannot execute ['heavy-run', 'blender'] — [Errno 2] No such file or directory: "
+            "'heavy-run'.",
+        ),
+        (
+            ["heavy-run"],
+            PermissionError(errno.EACCES, "Permission denied", "heavy-run"),
+            "cannot execute ['heavy-run', 'blender'] — [Errno 13] Permission denied: 'heavy-run'.",
+        ),
+        (
+            [],
+            OSError(errno.ENOEXEC, "Exec format error", "blender"),
+            "cannot execute ['blender'] — [Errno 8] Exec format error: 'blender'.",
+        ),
+    ],
+    ids=["no-blender", "no-wrapper", "wrapper-not-executable", "blender-not-a-program"],
+)
+def test_a_command_that_cannot_be_started_stops_the_run_instead_of_scoring_the_model(
+    blender, tmp_path, prefix, refusal, said
+):
+    """No Blender, no wrapper, a file that cannot be executed: the model's script never ran, so
+    there is no result to return. (A missing program used to come back as status "error", which
+    is what a model's failed attempt looks like, under a message that named Blender even when
+    the wrapper was the program that was missing.)"""
+    blender.will(raises=refusal)
+
+    with pytest.raises(commission.HarnessError) as raised:
+        commission.run_bpy(_SCRIPT, out_glb=tmp_path / "out.glb", sandbox_prefix=prefix)
+
+    assert str(raised.value) == said + _NEVER_RAN
+    (call,) = blender.calls  # asked once, not retried
+    assert not Path(call.kwargs["cwd"]).exists()  # the throwaway directory still goes
+    _then_a_good_run_is_ok(blender, tmp_path)
+
+
+def test_a_run_that_cannot_start_is_not_handed_back_to_the_model_to_repair(blender, tmp_path):
+    """run_with_repair spends a repair round on every run that is not ok. A missing wrapper used
+    to be such a run: the model was sent "blender binary not found: blender" twice and asked to
+    fix its script. The first run now raises, so the model is asked once and nothing comes back
+    to record."""
+    asked = []
+
+    def complete_fn(model_id, prompt):
+        asked.append((model_id, prompt))
+        return _SCRIPT
+
+    def attempt(out):
+        return commission.run_with_repair(
+            complete_fn=complete_fn,
+            run_fn=lambda script, out_glb: commission.run_bpy(
+                script, out_glb=out_glb, sandbox_prefix=["heavy-run"]
+            ),
+            model_id="some/model",
+            prompt="Model a fly agaric.",
+            out_glb=out,
+        )
+
+    blender.will(raises=FileNotFoundError(errno.ENOENT, "No such file or directory", "heavy-run"))
+
+    with pytest.raises(commission.HarnessError) as raised:
+        attempt(tmp_path / "out.glb")
+
+    assert str(raised.value) == (
+        "cannot execute ['heavy-run', 'blender'] — [Errno 2] No such file or directory: "
+        "'heavy-run'." + _NEVER_RAN
+    )
+    assert asked == [("some/model", "Model a fly agaric.")]
+
+    # With the wrapper back, the same attempt passes unaided: one more call, one round.
+    good = tmp_path / "good.glb"
+    blender.will(export=_BOX)
+
+    assert attempt(good) == {
+        "run": {
+            "status": "ok",
+            "stderr": "",
+            "duration_ms": 2500,
+            "glb_path": str(good),
+            "mesh_stats": {"meshes": 1, "vertices": 8, "faces": 12},
+        },
+        "script": _SCRIPT.strip(),
+        "rounds": 1,
+        "status_oneshot": "ok",
+    }
+    assert asked == [("some/model", "Model a fly agaric.")] * 2
 
 
 # --- runs that exit cleanly: the scenery strip, then the mesh check ------------------------------

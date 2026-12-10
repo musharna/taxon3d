@@ -394,8 +394,10 @@ def run_bpy(
 
     Strips secret-looking vars from the child env (containing KEY/TOKEN/SECRET/PASSWORD, or
     BIO3D_DATABASE_URL). Returns a status dict; never raises on script failure — but DOES raise
-    HarnessError when the failure is ours. sandbox_prefix lets the caller wrap the command
-    (e.g. ["heavy-run"] for a memory cap) — kept configurable so tests run bare.
+    HarnessError when the failure is ours: the command cannot be started at all (no Blender, no
+    wrapper, not executable), or our own export fails after the script ran. sandbox_prefix lets
+    the caller wrap the command (e.g. ["heavy-run"] for a memory cap) — kept configurable so
+    tests run bare.
 
     Status is one of: ok | script_error (the model's code raised) | invalid_mesh (it ran and built
     nothing) | timeout | error (Blender itself died)."""
@@ -422,14 +424,15 @@ def run_bpy(
                 "glb_path": None,
                 "mesh_stats": {},
             }
-        except FileNotFoundError:
-            return {
-                "status": "error",
-                "stderr": f"blender binary not found: {blender_bin}",
-                "duration_ms": int((time.monotonic() - start) * 1000),
-                "glb_path": None,
-                "mesh_stats": {},
-            }
+        except OSError as e:
+            # The command was never started (no Blender, no wrapper, a file that is not
+            # executable), so the model's script did not run and there is no result. Returning
+            # status="error" here, as this did for a missing program, gets recorded against the
+            # model by run_batch and handed back to it by run_with_repair to "fix".
+            raise HarnessError(
+                f"cannot execute {[*prefix, blender_bin]!r} — {e}. The model's script never ran: "
+                "this is OUR sandbox, not the model, so there is nothing to record."
+            ) from None
         dur = int((time.monotonic() - start) * 1000)
         status = classify_exit(proc.returncode, stderr=proc.stderr)  # raises on OUR export failing
         if status is not None:
