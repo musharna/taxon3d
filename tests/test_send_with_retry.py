@@ -394,3 +394,47 @@ def test_digits_that_are_not_ascii_are_not_a_retry_after_and_leave_the_backoff_i
     script = _Script(trace, _resp(status), _resp(status, b"7"), ok)
     assert image3d._send_with_retry(script) is ok
     assert trace == ["call", 2.0, "call", 7.0, "call"]
+
+
+@pytest.mark.parametrize("status", RETRIED)
+@pytest.mark.parametrize(
+    "header",
+    [b"61", b"3600", b"9223372037", b"9" * 4301],
+    ids=["a-second-over", "an-hour", "past-what-sleep-accepts", "more-digits-than-int-reads"],
+)
+def test_a_retry_after_of_more_than_a_minute_is_a_wait_of_one_minute(trace, status, header):
+    """Regression (#195). The provider's number was the wait whatever it said: a maintenance
+    page's `Retry-After: 3600` was an hour's sleep on each retry, and from 9223372037 up the real
+    `time.sleep` raised OverflowError instead of sleeping. (4301 digits are one more than `int()`
+    reads by default; `float()` reads any number of them.)"""
+    ok = _resp(200)
+    assert image3d._send_with_retry(_Script(trace, _resp(status, header), ok)) is ok
+    assert trace == ["call", 60.0, "call"]
+
+    # up to a minute, the provider's own number is still the wait
+    trace.clear()
+    script = _Script(trace, _resp(status, b"59"), _resp(status, b"60"), ok)
+    assert image3d._send_with_retry(script) is ok
+    assert trace == ["call", 59.0, "call", 60.0, "call"]
+
+
+def test_a_provider_that_asks_for_an_hour_every_time_gets_four_minutes_in_all(trace):
+    """Regression (#195): four hours used to pass before this 503 came back to the caller."""
+    four_minutes = ["call", 60.0, "call", 60.0, "call", 60.0, "call", 60.0, "call"]
+    last = _resp(503, b"3600")
+    script = _Script(trace, *[_resp(503, b"3600") for _ in range(4)], last)
+    assert image3d._send_with_retry(script) is last
+    assert trace == four_minutes
+
+    # and if it answers on the fifth try, that answer is returned after the same four minutes
+    trace.clear()
+    ok = _resp(200)
+    script = _Script(trace, *[_resp(503, b"3600") for _ in range(4)], ok)
+    assert image3d._send_with_retry(script) is ok
+    assert trace == four_minutes
+
+    # the cap does not hang on the default budget: with two attempts the one wait is a minute too
+    trace.clear()
+    script = _Script(trace, _resp(503, b"3600"), ok)
+    assert image3d._send_with_retry(script, attempts=2, base_delay=0.5) is ok
+    assert trace == ["call", 60.0, "call"]

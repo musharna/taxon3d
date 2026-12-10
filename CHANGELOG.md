@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **A long `Retry-After` held an image-to-3D request for as long as the provider
+  said (#195).** `image3d._send_with_retry` slept the header's number as given,
+  on each retry, so a maintenance page's `Retry-After: 3600` held one fal,
+  Replicate or NVS request for four hours before its 503 came back. The budget
+  of the generate functions (300 s by default) is only checked between polls,
+  so it could not cut the wait short; and a value of 9223372037 or more raised
+  `OverflowError` from `time.sleep`. The wait is now the header's number up to
+  60 s: a longer one waits 60 s and asks again, so a provider that keeps asking
+  for more gets its error back after four waits, 240 s. One case is worse than
+  before: a request the provider would have served after more than four minutes
+  used to complete, however long that took, and now fails at that point. Waits
+  of a minute or less are unchanged.
 - **A `Retry-After` of digits that are not ASCII ended an image-to-3D job with a
   `ValueError` (#195).** The fal, Replicate and NVS transports retry through
   `image3d._send_with_retry`, which read the header as a wait whenever

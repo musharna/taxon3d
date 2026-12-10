@@ -31,6 +31,13 @@ _RETRY_STATUS = {429, 500, 502, 503, 504}
 # balance top-up, then self-heals — retry it a FEW times only (a genuine exhausted balance keeps
 # returning 403 and should fail fast, not retry the full budget).
 _FLAKY_403_ATTEMPTS = 3
+# The longest one Retry-After may hold a request, in seconds. The header is the provider's hint,
+# and unbounded it was the wait whatever it said: a maintenance page's "Retry-After: 3600" slept
+# an hour on each of the four retries, and a value past time.sleep's range raised OverflowError.
+# At 60 s the four waits of one request come to 240 s at most. That bounds one request's waiting,
+# not a job: the generate_* functions check their budget (300 s by default) only between polls,
+# so a job can still overrun it, by minutes where it could be hours.
+_MAX_RETRY_AFTER_S = 60.0
 
 
 def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
@@ -40,8 +47,10 @@ def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
     seen against fal/replicate), on retryable status codes (429 rate-limit; 500, 502, 503, 504),
     and on a short budget of 403s (fal's post-top-up lock flap), honouring a Retry-After given in
     whole seconds (ASCII digits; any other value, an HTTP-date included, leaves the backoff in
-    place). Non-retryable responses are returned as-is for the caller's own raise_for_status.
-    Bounded so a persistently-down (or genuinely locked) provider still fails loudly.
+    place) up to _MAX_RETRY_AFTER_S: a longer one waits that long and asks again.
+    Non-retryable responses are returned as-is for the caller's own raise_for_status.
+    Bounded, in tries and in the length of each wait, so a persistently-down (or genuinely
+    locked) provider still fails loudly.
     """
     last_exc = None
     for i in range(attempts):
@@ -60,7 +69,7 @@ def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
             # delay-seconds is ASCII digits (RFC 9110, 10.2.3). str.isdigit() alone is also true
             # of "²" and "①", which float() cannot read.
             numeric = ra and str(ra).isascii() and str(ra).isdigit()
-            delay = float(ra) if numeric else base_delay * (2**i)
+            delay = min(float(ra), _MAX_RETRY_AFTER_S) if numeric else base_delay * (2**i)
             time.sleep(delay)
             continue
         return resp
