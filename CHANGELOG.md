@@ -10,6 +10,71 @@ design spec (internal).
 
 ### Fixed
 
+- **A gallery check that returned no verdict passed the photo (#195).**
+  `qa_reference_image` turns the gallery QA checks' results into the
+  `passed_qa` a manifest records. It read a species, subject or independence
+  result with no `ok` as approving (`.get("ok", True)`), and a composition
+  result with no `isolated` as not isolated: the default-true reading #147
+  removed from `passed_qa` itself, one step earlier. A result that does not
+  carry its verdict now fails the photo. No check returns such a result today,
+  so no verdict the gallery script writes changes; what is gone is a pass that
+  was waiting for the first check to leave its flag out. Found while pinning
+  the function's 36 surviving mutants with exact-value tests: the last nine
+  could only be killed by asserting that pass.
+- **Rubric sourcing left abstracts it had fetched unread (#195).**
+  `literature_grounded_traits` cut the literature search's results to its cap
+  of five before passing over the ones with no abstract or nothing to cite, so
+  each such result among the first five cost the taxon one of its five
+  readings, and results six to eight, which the live search fetches every time,
+  were never read at all. `scripts/build_trait_rubrics.py --dry-run` estimates
+  the LLM calls as the results with an abstract, capped at five, so a `--live`
+  run could make fewer calls than its dry run printed, down to none, and so
+  write a thinner rubric or refuse to write one. The cap now counts
+  publications read: a `--live` run reads up to five of the results it can
+  use, which is the dry run's estimate, and makes more LLM calls than before
+  only where it used to fall short of that, never more than five per taxon. A
+  taxon whose first five results are all usable is sourced exactly as before.
+  Found while pinning the function's 37 surviving mutants with exact-value
+  tests.
+- **The photo grader read a yes/no flag that was not a boolean by its
+  truthiness (#195).** `_parse_grade` passed the three flags of a
+  `record_input_grade` call (`background_ok`, `view_matches_recipe`,
+  `fill_ok`) through `bool()`, so a call that sent the string `"false"` or
+  `"no"` came back as a yes, with no "VLM: … is false" reason in the grade,
+  and a `null` came back as a no the grader never gave. A flag that is not a
+  JSON boolean is now refused like the call's other malformed fields (a
+  `ValueError` naming the flag and the type it carries), so the input advisor
+  records `vlm_error: ValueError` for that photo and falls back to its
+  heuristic verdict, as it already did for a growth form or verdict outside
+  the tool's enum. Calls whose flags are booleans are unchanged. Found while
+  pinning the function's 35 surviving mutants with exact-value tests.
+- **A negative accessor index in a GLB was read from the end of the accessor
+  list (#195).** `mesh_lod.triangle_count` checked each `indices` and
+  `POSITION` reference only against the number of accessors, and Python reads
+  a negative list index from the end. So `"indices": -1` counted the file's
+  last accessor, whatever it held, as that primitive's triangles, and a
+  number that reached back past the start of the list (any negative one, in a
+  file with no accessors) raised a bare `IndexError`. `check_lod` takes both
+  sides of its 2% triangle floor from this count: a 100,000-triangle source
+  that said `"indices": -1` and whose last accessor held 90 elements read as
+  30 triangles, under the 1,000 below which the floor is waived, and an LOD
+  that kept 300 of them was accepted. A negative reference now names no
+  accessor, the same as one past the end: the primitive is counted from its
+  vertices, or not at all when `POSITION` names none either. A file whose
+  references are all in range counts exactly as before. Found while pinning
+  the function's 44 surviving mutants with exact-value tests.
+- **A GLB whose accessor pointed outside its BIN chunk was not refused as a
+  malformed file (#195).** `hero_points._accessor` checked that an accessor's
+  `count` and byte offsets were non-negative integers, then read that range
+  without comparing it with the bytes the file holds. With a count or offset
+  too large for a C integer, `points_arrays` and `mesh_arrays` raised an
+  `OverflowError` from inside numpy, not the `ValueError` these readers raise
+  for a bad file; with a smaller overrun they raised numpy's "buffer is
+  smaller than requested size", which names neither the fault nor the
+  accessor. Both are now a `MalformedGLB` (a `ValueError`) that names the
+  accessor, the bytes it needs and the size of the chunk. A GLB that was read
+  before is read the same. Found while pinning the function's 35 surviving
+  mutants with exact-value tests.
 - **A sandbox that could not start was recorded as the model failing (#195).**
   When the program `run_bpy` was told to run did not exist, it returned status
   `error`, which is what a model's failed attempt looks like. A commission
