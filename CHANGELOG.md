@@ -130,6 +130,30 @@ design spec (internal).
   now dropped, as an entry with no key, no scored class or no verbatim quote
   already was. Entries that state a value are unchanged. Found while pinning
   the function's 36 surviving mutants with exact-value tests.
+- **An image naming a bufferView the file does not have was relabelled as
+  WebP, or stopped the export (#195).** `texture_downscale.downscale_glb`
+  skipped an image whose `bufferView` index was past the last view and checked
+  nothing else about it. An index of -1 passed, and Python read it as the last
+  view: the image was counted as resized and relabelled `image/webp` while no
+  view's bytes had changed. Any other negative index, and one that is not an
+  integer (`"1"`, `1.0`), raised an IndexError or TypeError; the public export
+  catches ValueError there to name the asset, so these ended it with a
+  traceback that names none. Such an image is now skipped and its entry left
+  as it came, as an index past the end already was, and a file with nothing
+  else to shrink is returned untouched. Files whose images name real views are
+  unchanged. Found while pinning the function's 70 surviving mutants with
+  exact-value tests.
+- **A texture whose transparency is not an alpha channel came back opaque
+  (#195).** `texture_downscale.downscale_glb`, which shrinks textures for the
+  public export and the texture LOD, chose between RGBA and RGB by looking for
+  an alpha band. A PNG can also keep its transparency in a tRNS chunk: a
+  palette with alpha, or one colour or grey level marked see-through. An
+  oversized texture of that kind was re-encoded as opaque RGB, so whatever it
+  cut away came back solid. The choice now follows Pillow's
+  `has_transparency_data`, which covers all three, and the texture keeps its
+  transparency. Textures with an alpha channel and opaque textures encode to
+  the same bytes as before. Found while pinning the function's 70 surviving
+  mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty

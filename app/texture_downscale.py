@@ -101,6 +101,9 @@ def downscale_glb(
 
     Returns the input unchanged when nothing needed resizing, so a texture-free or
     already-small mesh is never rewritten — rewriting costs fidelity and buys no bytes.
+
+    `stats` counts the textures `resized` and the images `skipped`, and gives `bytes_saved`: how
+    many bytes smaller the returned file is than `glb`, or 0 when it is not smaller.
     """
     from PIL import Image
 
@@ -114,7 +117,10 @@ def downscale_glb(
     skipped = 0
     for image in images:
         bv = image.get("bufferView")
-        if bv is None or bv >= len(views):
+        # Read an image only when its index names one of this file's views. An image kept at a
+        # URI has none, and an index past the end, below zero or not an integer names no view:
+        # Python would take -1 for the last one.
+        if type(bv) is not int or not 0 <= bv < len(views):
             skipped += 1
             continue
         v = views[bv]
@@ -126,7 +132,10 @@ def downscale_glb(
             if new_size is None:
                 skipped += 1
                 continue
-            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+            # `has_transparency_data`, not a look for an "A" band: a PNG can also keep its
+            # transparency in a tRNS chunk (a palette's alpha, or one see-through colour), and
+            # Pillow opens that as P, L or RGB with the transparency in `info`.
+            im = im.convert("RGBA" if im.has_transparency_data else "RGB")
             out = io.BytesIO()
             # method=6 is the slowest/best WebP search. This runs offline at release time, so
             # encode cost is irrelevant next to every future visitor's download.
@@ -159,8 +168,11 @@ def downscale_glb(
     if gltf.get("buffers"):
         gltf["buffers"][0]["byteLength"] = len(new_blob)
 
-    return _assemble(gltf, bytes(new_blob)), {
+    rewritten = _assemble(gltf, bytes(new_blob))
+    return rewritten, {
         "resized": len(replacement),
         "skipped": skipped,
-        "bytes_saved": max(0, len(glb) - (12 + len(new_blob))),
+        # Measured on the two files: the JSON chunk and both chunk headers are downloaded too.
+        # A compact source can come back larger from the re-encode, and that saves nothing.
+        "bytes_saved": max(0, len(glb) - len(rewritten)),
     }
