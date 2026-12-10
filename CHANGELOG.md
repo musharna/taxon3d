@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **Rubric sourcing left abstracts it had fetched unread (#195).**
+  `literature_grounded_traits` cut the literature search's results to its cap
+  of five before passing over the ones with no abstract or nothing to cite, so
+  each such result among the first five cost the taxon one of its five
+  readings, and results six to eight, which the live search fetches every time,
+  were never read at all. `scripts/build_trait_rubrics.py --dry-run` estimates
+  the LLM calls as the results with an abstract, capped at five, so a `--live`
+  run could make fewer calls than its dry run printed, down to none, and so
+  write a thinner rubric or refuse to write one. The cap now counts
+  publications read: a `--live` run reads up to five of the results it can
+  use, which is the dry run's estimate, and makes more LLM calls than before
+  only where it used to fall short of that, never more than five per taxon. A
+  taxon whose first five results are all usable is sourced exactly as before.
+  Found while pinning the function's 37 surviving mutants with exact-value
+  tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty

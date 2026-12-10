@@ -311,3 +311,75 @@ def test_a_search_that_finds_nothing_gives_no_traits_and_makes_no_request():
     client = _Client(_reply(1))
     assert _run([_pub(1)], client) == ([_read(1)], [TAXON], [_pub(1)])
     assert client.requests == [_request("Organ 1 is red.")]
+
+
+def test_a_publication_that_cannot_be_read_does_not_use_up_the_cap():
+    """Regression (#195). The cap was cut from the front of the search results before the
+    publications with no text or nothing to cite were passed over, so each of those among
+    the first five cost the taxon one of its five readings."""
+    no_abstract = {"doi": "10.1000/none", "title": "No abstract"}
+    empty_abstract = {"doi": "10.1000/empty", "title": "Empty abstract", "abstractText": ""}
+    no_ids = {"abstractText": "Organ 9 is red."}
+    requests = [_request(f"Organ {n} is red.") for n in range(1, 6)]
+    traits = [_read(n) for n in range(1, 6)]
+
+    # Six readable publications: the first five are read. This held before the fix too.
+    readable = [_pub(n) for n in range(1, 7)]
+    client = _Client(*[_reply(n) for n in range(1, 6)])
+    out, _searched, resolved = _run(readable, client)
+    assert [t["citation"] for t in out] == [f"10.1000/p{n}" for n in range(1, 6)]
+    assert (client.requests, out) == (requests, traits)
+    assert resolved == readable[:5]
+
+    # The same six, with three that cannot be read among the first five: still those five.
+    found = [no_abstract, _pub(1), empty_abstract, _pub(2), _pub(3), no_ids, *readable[3:]]
+    client = _Client(*[_reply(n) for n in range(1, 6)])
+    out, _searched, resolved = _run(found, client)
+    assert [t["citation"] for t in out] == [f"10.1000/p{n}" for n in range(1, 6)]
+    assert (client.requests, out) == (requests, traits)
+    assert resolved == found[:8]  # the looking stops with the fifth reading; the sixth is left
+
+
+def test_a_live_run_reads_as_many_publications_as_its_dry_run_estimates(capsys, monkeypatch):
+    """Regression (#195), as the operator of scripts/build_trait_rubrics.py meets it. The dry
+    run counts the search results that have an abstract and prints `est. LLM calls` as that
+    count capped at five; the live run made fewer calls whenever a result without an abstract
+    sat among the first five, and never read results six to eight at all."""
+    import app.llm
+    import scripts.build_trait_rubrics as rubrics
+
+    def dry_then_live(found):
+        """What `--dry-run` prints for `found`, then the requests and traits of the live
+        literature tier on the same results."""
+        client = _Client(*[_reply(n) for n in range(1, 6)])
+        # No network and no API: the two lookups and the client factory are stand-ins, and with
+        # the key unset the real factory would raise rather than build a client.
+        monkeypatch.setattr(rubrics, "_live_wikidata_sparql", lambda taxon: None)
+        monkeypatch.setattr(rubrics, "_live_lit_search", lambda taxon: found)
+        monkeypatch.setattr(app.llm, "anthropic_client", lambda: client)
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        assert rubrics.dry_run_report([TAXON]) == 0
+        printed = capsys.readouterr().out
+        traits = rubrics.draft_llm_traits(TAXON)
+        return printed, client.requests, traits
+
+    five_requests = [_request(f"Organ {n} is red.") for n in range(1, 6)]
+    five_traits = [_read(n) for n in range(1, 6)]
+
+    # Eight results, the page the live search asks for, all with an abstract: five calls
+    # estimated and five made. This held before the fix too.
+    printed, requests, traits = dry_then_live([_pub(n) for n in range(1, 9)])
+    assert printed == (
+        f"[dry-run] {TAXON}: db traits=0 candidate pubs=8 OA-resolvable=8 est. LLM calls=5\n"
+    )
+    assert len(requests) == 5
+    assert (requests, traits) == (five_requests, five_traits)
+
+    # The first two results have no abstract and six do: five calls estimated, five made.
+    without_abstract = [{"doi": f"10.1000/q{n}", "title": f"Q{n}"} for n in (1, 2)]
+    printed, requests, traits = dry_then_live(without_abstract + [_pub(n) for n in range(1, 7)])
+    assert printed == (
+        f"[dry-run] {TAXON}: db traits=0 candidate pubs=8 OA-resolvable=6 est. LLM calls=5\n"
+    )
+    assert len(requests) == 5
+    assert (requests, traits) == (five_requests, five_traits)
