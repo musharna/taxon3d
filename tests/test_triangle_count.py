@@ -231,3 +231,43 @@ def test_a_reference_past_the_last_accessor_names_no_accessor():
     # 1 is the last accessor, and is read on both paths.
     assert _count(_cube_file({"attributes": {"POSITION": 2}, "indices": 1})) == 12
     assert _count(_cube_file({"attributes": {"POSITION": 1}})) == 12
+
+
+# --------------------------------------------------------------------------- negative references
+
+
+def _with_a_spare_accessor(prim: dict) -> dict:
+    """The cube's file with a third accessor, of 300 elements, that belongs to no primitive."""
+    return {
+        "accessors": [_VERTICES, _INDICES, {"count": 300}],
+        "meshes": [{"primitives": [prim]}],
+    }
+
+
+def test_a_negative_reference_is_not_read_from_the_end_of_the_accessors():
+    """Python reads `accessors[-1]` from the END of the list, and the check that a reference
+    named an accessor had only an upper bound. So -1 passed for "the last accessor": the 300
+    spare elements were counted as 100 triangles of this primitive, on either path.
+
+    A negative number names no accessor, the same as a number past the end.
+    """
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": 0}, "indices": -1})) == 8
+    assert _count(_with_a_spare_accessor({"indices": -1})) == 0
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": -1}})) == 0
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": -1}, "indices": -1})) == 0
+    # The spare accessor is still read by its own number, 2, and the cube by its own two.
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": 0}, "indices": 2})) == 100
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": 2}})) == 100
+    assert _count(_with_a_spare_accessor(_CUBE)) == 12
+
+
+def test_a_negative_reference_past_the_start_of_the_accessors_does_not_raise():
+    """-4 in a file of three accessors, and any negative number in a file of none, escaped as
+    a bare IndexError from inside the count."""
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": 0}, "indices": -4})) == 8
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": -4}})) == 0
+    no_accessors = {"meshes": [{"primitives": [{"attributes": {"POSITION": -1}, "indices": -1}]}]}
+    assert _count(no_accessors) == 0
+    # The same file shape with references that exist.
+    assert _count(_with_a_spare_accessor(_CUBE)) == 12
+    assert _count(_with_a_spare_accessor({"attributes": {"POSITION": 0}})) == 8
