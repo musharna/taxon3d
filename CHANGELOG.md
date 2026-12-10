@@ -61,6 +61,14 @@ design spec (internal).
   the largest stride already was. A stride the caller asks for that finds
   nothing is still refused. Found while pinning the function's surviving
   mutants with exact-value tests.
+- **A face budget of 0 or 1 gave a model with nothing in it (#195).**
+  Decimating a scan's surface to so few faces can leave none, and
+  `volume_to_glb` returned the export of that: a 172-byte GLB with no mesh. Its
+  check for an empty export looked at the bytes, which are never empty. The
+  mesh is now checked instead, and such a budget is refused ("max_faces=1
+  leaves no surface"). A budget the decimator meets with faces left is
+  unaffected. Found on a check no test could reach, while pinning the
+  function's surviving mutants.
 - **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
   findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
   files, upload filenames or point arrays read them as if well formed. Each now

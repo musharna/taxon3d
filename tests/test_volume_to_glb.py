@@ -480,6 +480,23 @@ def test_still_over_budget_at_stride_nine_the_surface_is_decimated_to_the_budget
     assert capsys.readouterr().out == ""
 
 
+def test_a_budget_the_decimator_meets_with_no_faces_at_all_is_refused(tmp_path, decimations):
+    path = _block_in_the_corner(tmp_path)
+
+    # Asked for one face, the decimator collapses the stride-9 surface's 13 until none is left.
+    # That is no model: exported, it is a GLB with no mesh in it, and the page shows nothing.
+    with pytest.raises(VolumeConvertError) as refused:
+        volume_to_glb(path, threshold=127.5, max_faces=1)
+    assert str(refused.value) == f"{path}: max_faces=1 leaves no surface"
+    (call,) = decimations
+    assert (call["faces"], call["kwargs"]) == (13, {"face_count": 1})
+    assert len(call["result"].faces) == 0
+
+    # A budget it can meet and still leave faces converts.
+    faces = _arrays(volume_to_glb(path, threshold=127.5, max_faces=12))[1]
+    assert 0 < len(faces) <= 12
+
+
 def test_a_surface_the_coarser_grid_steps_over_is_decimated_not_refused(
     tmp_path, capsys, decimations
 ):
