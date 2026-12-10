@@ -101,6 +101,9 @@ def downscale_glb(
 
     Returns the input unchanged when nothing needed resizing, so a texture-free or
     already-small mesh is never rewritten — rewriting costs fidelity and buys no bytes.
+
+    `stats` counts the textures `resized` and the images `skipped`, and gives `bytes_saved`: how
+    many bytes smaller the returned file is than `glb`, or 0 when it is not smaller.
     """
     from PIL import Image
 
@@ -159,8 +162,11 @@ def downscale_glb(
     if gltf.get("buffers"):
         gltf["buffers"][0]["byteLength"] = len(new_blob)
 
-    return _assemble(gltf, bytes(new_blob)), {
+    rewritten = _assemble(gltf, bytes(new_blob))
+    return rewritten, {
         "resized": len(replacement),
         "skipped": skipped,
-        "bytes_saved": max(0, len(glb) - (12 + len(new_blob))),
+        # Measured on the two files: the JSON chunk and both chunk headers are downloaded too.
+        # A compact source can come back larger from the re-encode, and that saves nothing.
+        "bytes_saved": max(0, len(glb) - len(rewritten)),
     }
