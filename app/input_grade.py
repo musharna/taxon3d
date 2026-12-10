@@ -112,14 +112,23 @@ def _parse_grade(response) -> dict:
                 raise ValueError(f"invalid growth_form: {gf!r}")
             if not isinstance(verdict, str) or verdict not in {"good", "marginal", "reject"}:
                 raise ValueError(f"invalid verdict: {verdict!r}")
-            missing = [k for k in ("background_ok", "view_matches_recipe", "fill_ok") if k not in d]
+            flags = ("background_ok", "view_matches_recipe", "fill_ok")
+            missing = [k for k in flags if k not in d]
             if missing:
                 raise ValueError(f"record_input_grade: missing {missing}")
+            # A flag is the grader's yes or no on one check, and only a JSON boolean says which.
+            # bool() read whatever arrived by its truthiness: the strings "false" and "no" came
+            # back True and a null came back False, and neither is anything the grader said.
+            for k in flags:
+                if not isinstance(d[k], bool):
+                    raise ValueError(
+                        f"record_input_grade: {k!r} is {type(d[k]).__name__}, not a boolean"
+                    )
             return {
                 "growth_form": d["growth_form"],
-                "background_ok": bool(d["background_ok"]),
-                "view_matches_recipe": bool(d["view_matches_recipe"]),
-                "fill_ok": bool(d["fill_ok"]),
+                "background_ok": d["background_ok"],
+                "view_matches_recipe": d["view_matches_recipe"],
+                "fill_ok": d["fill_ok"],
                 "verdict": d["verdict"],
                 "reasons": d.get("reasons", ""),
             }
