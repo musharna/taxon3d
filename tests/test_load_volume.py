@@ -38,6 +38,11 @@ SLICE_2 = [[20, 21, 22], [23, 24, 25]]
 SLICE_3 = [[30, 31, 32], [33, 34, 35]]
 
 
+def _voxels(k):
+    """The voxels of `_slice(k)`, for stacks too long to write out."""
+    return [[10 * k, 10 * k + 1, 10 * k + 2], [10 * k + 3, 10 * k + 4, 10 * k + 5]]
+
+
 def _ramp(*shape, dtype=np.uint16):
     """An integer volume in which every voxel differs: a swapped axis or a lost page shows."""
     return np.arange(int(np.prod(shape)), dtype=dtype).reshape(shape)
@@ -106,6 +111,63 @@ def test_a_directory_of_slices_is_stacked_in_name_order_as_float32_with_unit_spa
     (tmp_path / "notes.txt").write_text("not a slice")
     (tmp_path / "z003.png").write_bytes(b"not a slice either")
     _check(_load_volume(str(tmp_path)), [SLICE_1, SLICE_2, SLICE_3], UNIT)
+
+
+def test_numbered_slices_are_stacked_by_number_whether_or_not_their_names_are_padded(tmp_path):
+    # Regression: slices were sorted as text, so s10, s11 and s12 were stacked between s1 and s2
+    # and the volume came out scrambled, with no error.
+    padded, bare, fields = tmp_path / "padded", tmp_path / "bare", tmp_path / "fields"
+    for directory in (padded, bare, fields):
+        directory.mkdir()
+    for k in [12, 3, 7, 1, 10, 5, 9, 2, 11, 6, 4, 8]:  # written in no order at all
+        _write_tiff(padded / f"s{k:03d}.tif", _slice(k))
+        _write_tiff(bare / f"s{k}.tif", _slice(k))
+    in_scan_order = [_voxels(k) for k in range(1, 13)]
+    _check(_load_volume(str(padded)), in_scan_order, UNIT)  # control: text order is scan order
+    _check(_load_volume(str(bare)), in_scan_order, UNIT)
+
+    # Every number in a name counts, not only the last one: run 2 comes before run 10, and
+    # within a run slice 9 before slice 10.
+    names = ["r2_s9.tif", "r2_s10.tif", "r10_s9.tif", "r10_s10.tif"]
+    for k in [3, 1, 4, 2]:
+        _write_tiff(fields / names[k - 1], _slice(k))
+    _check(_load_volume(str(fields)), [_voxels(k) for k in (1, 2, 3, 4)], UNIT)
+
+
+def test_tif_and_tiff_slices_in_one_directory_are_stacked_together_by_name(tmp_path):
+    # Regression: every .tif was stacked before any .tiff, so `mixed` came out s2, s4, s1, s3.
+    alike, mixed = tmp_path / "alike", tmp_path / "mixed"
+    alike.mkdir()
+    mixed.mkdir()
+    for k in [3, 2, 4, 1]:
+        _write_tiff(alike / f"s{k}.tif", _slice(k))
+        _write_tiff(mixed / (f"s{k}.tif" if k % 2 == 0 else f"s{k}.tiff"), _slice(k))
+    in_scan_order = [_voxels(k) for k in (1, 2, 3, 4)]
+    _check(_load_volume(str(alike)), in_scan_order, UNIT)  # control: one extension
+    _check(_load_volume(str(mixed)), in_scan_order, UNIT)
+
+
+def test_slices_are_found_whatever_the_case_of_their_extension(tmp_path):
+    # Regression: a directory of .TIF slices was refused as holding "no .tif/.tiff slices",
+    # though a single file named .TIF loaded.
+    lower, upper = tmp_path / "lower", tmp_path / "upper"
+    lower.mkdir()
+    upper.mkdir()
+    for stem, ext, k in [("s002", ".tif", 2), ("s003", ".tiff", 3), ("s001", ".tif", 1)]:
+        _write_tiff(lower / f"{stem}{ext}", _slice(k))
+        _write_tiff(upper / f"{stem}{ext}".upper(), _slice(k))
+    _write_tiff(upper / "s004.Tif", _slice(4))
+    _check(_load_volume(str(lower)), [SLICE_1, SLICE_2, SLICE_3], UNIT)  # control
+    _check(_load_volume(str(upper)), [SLICE_1, SLICE_2, SLICE_3, _voxels(4)], UNIT)
+
+
+def test_names_that_differ_only_in_padding_are_stacked_in_one_fixed_order(tmp_path):
+    # s1, s01, s001 ... all count as slice 1. Their order must not be whatever order the disk
+    # lists them in, so the name as text decides: more padding first.
+    paddings = [3, 1, 6, 2, 5, 4]  # written in no order at all
+    for width in paddings:
+        _write_tiff(tmp_path / f"s{1:0{width}d}.tif", _slice(width))
+    _check(_load_volume(str(tmp_path)), [_voxels(w) for w in (6, 5, 4, 3, 2, 1)], UNIT)
 
 
 def test_a_directory_without_slices_is_refused_by_name_until_it_holds_one(tmp_path):

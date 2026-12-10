@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **A directory of TIFF slices was stacked in text order, and one of `.TIF`
+  slices was refused (#195).** `volume_to_glb` on a directory sorted its `.tif`
+  slices as text and then appended the `.tiff` ones, so `s10.tif` was stacked
+  before `s2.tif` and every `.tif` before any `.tiff`: with unpadded slice
+  numbers, or the two extensions mixed, the volume was scrambled and a mesh
+  still came out, with no error. A directory whose slices end in `.TIF` or
+  `.TIFF` was refused as holding "no .tif/.tiff slices", though a single file
+  of that name loaded. The directory reader now takes every slice whatever the
+  case of its extension, in the order tifffile's own sequence reader uses: by
+  name, each run of digits read as a number. A directory of zero-padded,
+  lowercase slices of one extension loads exactly as before.
+  `scripts/source_volumetric.py` hands the converter files, never a directory,
+  so only a direct call on a directory was affected. Found while pinning
+  `_load_volume`'s 43 surviving mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty

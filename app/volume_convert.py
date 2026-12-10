@@ -22,13 +22,21 @@ class VolumeConvertError(Exception):
 
 
 def _load_volume(src_path: str) -> tuple[np.ndarray, tuple[float, float, float]]:
-    """Return (3-D float array, (z,y,x) voxel spacing). Dispatch by extension."""
+    """Return (3-D float array, (z,y,x) voxel spacing). Dispatch by extension.
+
+    A directory is a stack of TIFF slices: every .tif/.tiff in it, in the order the names count.
+    """
     p = Path(src_path)
     suffixes = "".join(p.suffixes).lower()
     if p.is_dir():
         import tifffile
 
-        slices = sorted(p.glob("*.tif")) + sorted(p.glob("*.tiff"))
+        # Every slice, whatever the case of its extension and .tif and .tiff together, in the
+        # order tifffile's own sequence reader takes them: by name, each run of digits read as a
+        # number (s2 before s10). Sorted as text first, so that names which tie (s01, s1) keep
+        # one order instead of whatever order the disk lists them in.
+        names = sorted(f.name for f in p.glob("*") if f.name.lower().endswith((".tif", ".tiff")))
+        slices = [p / name for name in tifffile.natural_sorted(names)]
         if not slices:
             raise VolumeConvertError(f"{src_path}: no .tif/.tiff slices in directory")
         try:
