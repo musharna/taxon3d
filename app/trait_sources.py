@@ -110,25 +110,28 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
             data = tool_input(block, "record_extracted_traits")
             for r in list_field(data, "traits", "record_extracted_traits"):
                 # Same screen as before, applied to every field this reads: an entry that
-                # cannot become a cited trait (no usable key, class or verbatim quote) is
-                # dropped, as an unscored class or a paraphrased quote already was.
+                # cannot become a cited trait (no usable key, class, expected value or verbatim
+                # quote) is dropped, as an unscored class or a paraphrased quote already was.
                 if not isinstance(r, dict):
                     continue
                 key = r.get("key")
                 tc = r.get("trait_class")
                 quote = r.get("quote", "")
+                expected = r.get("expected")
                 if not isinstance(tc, str) or tc not in SCORED_CLASSES:
                     continue
                 if not isinstance(quote, str) or not quote or quote not in source_text:
                     continue  # anti-hallucination: must be verbatim
                 if not isinstance(key, str) or not key:
                     continue
+                if not isinstance(expected, str) or not expected:
+                    continue  # no stated value: nothing to check a model against
                 out.append(
                     {
                         "key": key,
                         "trait_class": tc,
                         "type": "categorical",
-                        "expected": r.get("expected", ""),
+                        "expected": expected,
                         "visual": True,
                         "citation": citation,
                         "source_detail": source_detail,
@@ -142,17 +145,26 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
 def literature_grounded_traits(
     taxon: str, *, search_fn, resolve_fn, llm_client, max_pubs: int = 5
 ) -> list[dict]:
-    """llm-tier traits: for each of up to max_pubs publications, resolve its source text and
-    have the LLM extract only traits it can quote from that text. Citation = the publication."""
+    """llm-tier traits: read up to max_pubs of the publications search_fn finds, in its order.
+    To read one is to resolve its source text and have the LLM extract only traits it can
+    quote from that text. A publication with no text or nothing to cite costs no LLM call and
+    does not count toward max_pubs; once max_pubs have been read, no later one is resolved.
+    Citation = the publication."""
     traits: list[dict] = []
     seen_keys: set[str] = set()
-    for pub in (search_fn(taxon) or [])[:max_pubs]:
+    # max_pubs caps the publications read (one LLM call each), not the search results looked
+    # at: a result that is passed over must not use up a reading.
+    read = 0
+    for pub in search_fn(taxon) or []:
+        if read >= max_pubs:
+            break
         text = resolve_fn(pub)
         if not text:
             continue
         citation = pub.get("doi") or pub.get("pmid") or pub.get("title")
         if not citation:
             continue
+        read += 1
         resp = llm_client.messages.create(
             model=JUDGE_MODEL,
             max_tokens=1500,

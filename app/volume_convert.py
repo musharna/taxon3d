@@ -22,31 +22,49 @@ class VolumeConvertError(Exception):
 
 
 def _load_volume(src_path: str) -> tuple[np.ndarray, tuple[float, float, float]]:
-    """Return (3-D float array, (z,y,x) voxel spacing). Dispatch by extension."""
+    """Return (3-D float array, (z,y,x) voxel spacing). Dispatch by extension.
+
+    A directory is a stack of TIFF slices: every .tif/.tiff in it, in the order the names count.
+    Whatever is not a readable 3-D volume raises VolumeConvertError.
+    """
     p = Path(src_path)
     suffixes = "".join(p.suffixes).lower()
     if p.is_dir():
         import tifffile
 
-        slices = sorted(p.glob("*.tif")) + sorted(p.glob("*.tiff"))
+        # Every slice, whatever the case of its extension and .tif and .tiff together, in the
+        # order tifffile's own sequence reader takes them: by name, each run of digits read as a
+        # number (s2 before s10). Sorted as text first, so that names which tie (s01, s1) keep
+        # one order instead of whatever order the disk lists them in.
+        names = sorted(f.name for f in p.glob("*") if f.name.lower().endswith((".tif", ".tiff")))
+        slices = [p / name for name in tifffile.natural_sorted(names)]
         if not slices:
             raise VolumeConvertError(f"{src_path}: no .tif/.tiff slices in directory")
         try:
             vol = np.stack([tifffile.imread(str(s)) for s in slices])
         except Exception as e:  # noqa: BLE001
             raise VolumeConvertError(f"{src_path}: unreadable TIFF slices: {e}") from e
+        if vol.ndim != 3:
+            raise VolumeConvertError(
+                f"{src_path}: expected 2-D TIFF slices, got a stack of shape {vol.shape}"
+            )
         return vol.astype(np.float32), (1.0, 1.0, 1.0)
     if suffixes.endswith(".nii") or suffixes.endswith(".nii.gz"):
         import nibabel as nib
 
         try:
             img = nib.load(src_path)
+            # The voxel sizes are read here too: nibabel also opens .nii files that hold no voxel
+            # grid (CIFTI-2), and their header has none to give.
+            zooms = img.header.get_zooms()
             vol = np.asarray(img.get_fdata(), dtype=np.float32)
         except Exception as e:  # noqa: BLE001
             raise VolumeConvertError(f"{src_path}: unreadable NIfTI: {e}") from e
-        zooms = img.header.get_zooms()
-        spacing = tuple(float(z) for z in zooms[:3]) if len(zooms) >= 3 else (1.0, 1.0, 1.0)
-        return vol, spacing
+        if vol.ndim != 3:
+            raise VolumeConvertError(
+                f"{src_path}: expected a 3-D NIfTI volume, got shape {vol.shape}"
+            )
+        return vol, tuple(float(z) for z in zooms)  # one zoom per axis, so three
     if suffixes.endswith(".tif") or suffixes.endswith(".tiff"):
         import tifffile
 
