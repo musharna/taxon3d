@@ -444,22 +444,30 @@ def qa_reference_image(
     'isolated-organ' category over-fires on legitimate single-organ views (e.g. an iconic
     Arabidopsis rosette with the bolt out of frame reads as isolated-organ but is a fine
     reference). It is accepted only for callers that explicitly want the organ-coverage signal;
-    the gallery QA passes composition+species. Any triggered signal fails the image."""
+    the gallery QA passes composition+species. Any triggered signal fails the image.
+
+    A check that was run has to carry its verdict. A `composition` result with no `isolated`, or
+    a `species`, `subject` or `independence` result with no `ok`, never said the photo passes,
+    so it fails it, as an unjudged photo does (#147). These used to read a bare
+    `.get("isolated")` and `.get("ok", True)`, which passed a result that said nothing. A
+    verdict that is there is read by its truth value, as before. A check that was NOT run is
+    passed as None and is not judged. `organ` is read as before too: its `fruit_only` is None
+    when organ coverage cannot tell, which leaves the question to composition."""
     reasons: list[str] = []
     if organ is not None and organ.get("fruit_only"):
         reasons.append("fruit-only / isolated-organ reference (organ-coverage)")
     if organ is not None and organ.get("category") == "fragment":
         reasons.append("fragment — no expected organ visible")
-    if composition is not None and composition.get("isolated"):
+    if composition is not None and composition.get("isolated", True):
         reasons.append("isolated part, not the whole organism (VLM composition)")
-    if species is not None and not species.get("ok", True):
+    if species is not None and not species.get("ok"):
         reasons.append(f"species mismatch — reads as {species.get('top')!r}, not the claimed taxon")
-    if subject is not None and not subject.get("ok", True):
+    if subject is not None and not subject.get("ok"):
         reasons.append(
             f"subject is {subject.get('subject')!r} ({subject.get('verdict')}), "
             "not the claimed organism in the expected form"
         )
-    if independence is not None and not independence.get("ok", True):
+    if independence is not None and not independence.get("ok"):
         reasons.append(
             f"this photo IS a reconstruction input ({independence.get('identity')}) — "
             "showing it as the reference is circular"
