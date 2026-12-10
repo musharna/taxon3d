@@ -69,6 +69,14 @@ design spec (internal).
   leaves no surface"). A budget the decimator meets with faces left is
   unaffected. Found on a check no test could reach, while pinning the
   function's surviving mutants.
+- **A negative face budget raised the decimator's own error (#195).**
+  `volume_to_glb(path, max_faces=-1)` handed the budget on to the quadric
+  decimator, which raised `ValueError` ("``target_count`` must be greater than
+  0"). That is not the `VolumeConvertError` that `source_volumetric` reports as
+  a skipped scan, so it counted the scan as an error. A budget below one face,
+  which no surface can meet, is now refused before the volume is read
+  ("max_faces=-1 leaves no surface"). A budget of 1 or more is unaffected.
+  Found while pinning the function's face budget with exact-value tests.
 - **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
   findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
   files, upload filenames or point arrays read them as if well formed. Each now

@@ -77,12 +77,18 @@ def volume_to_glb(
     a caller-supplied absolute level is often better; the mesh is threshold-dependent and so is
     an approximate, honest surface, not a polished asset. Its triangles face out of the voxels
     above the level: counter-clockwise seen from the darker side, which is glTF's front face.
-    max_faces: quadric-decimate above this budget so the GLB stays web-viable.
+    max_faces: quadric-decimate above this budget so the GLB stays web-viable. At least 1.
     step_size: marching-cubes downsample stride (>1 for very large volumes).
 
     Raises VolumeConvertError on unsupported format, unreadable/flat volume, or empty surface.
     """
     from skimage import filters, measure
+
+    if max_faces < 1:
+        # A surface has at least one face, so none could meet this budget. Said here, before
+        # any work: the decimator would hand back no faces for 0 and raise a ValueError of its
+        # own below that.
+        raise VolumeConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
 
     vol, spacing = _load_volume(src_path)
     if vol.size == 0 or float(vol.min()) == float(vol.max()):

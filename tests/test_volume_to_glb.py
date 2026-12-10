@@ -499,6 +499,28 @@ def test_a_budget_the_decimator_meets_with_no_faces_at_all_is_refused(tmp_path, 
     assert 0 < len(faces) <= 12
 
 
+@pytest.mark.parametrize("budget", [0, -1])
+def test_a_budget_below_one_face_is_refused_and_the_decimator_never_asked(
+    tmp_path, decimations, budget
+):
+    # A surface has at least one face, so no surface can meet a budget below one. That is for
+    # this function to say. The decimator does not say it: asked for 0 faces it hands back a
+    # mesh with none, and asked for fewer it raises a ValueError of its own.
+    path = _tiff(tmp_path, "corner", _lone_voxel((2, 2, 2), (0, 0, 0)))
+
+    with pytest.raises(VolumeConvertError) as refused:
+        volume_to_glb(path, threshold=127.5, max_faces=budget)
+    assert str(refused.value) == f"{path}: max_faces={budget} leaves no surface"
+    assert decimations == []
+
+    # One face is a budget, and this volume's surface, a single triangle, meets it.
+    assert _triangles(volume_to_glb(path, threshold=127.5, max_faces=1)) == (
+        3,
+        _expect([((0.5, 0.0, 0.0), (0.0, 0.5, 0.0), (0.0, 0.0, 0.5))]),
+    )
+    assert decimations == []
+
+
 def test_a_surface_the_coarser_grid_steps_over_is_decimated_not_refused(
     tmp_path, capsys, decimations
 ):
