@@ -480,6 +480,87 @@ def test_still_over_budget_at_stride_nine_the_surface_is_decimated_to_the_budget
     assert capsys.readouterr().out == ""
 
 
+def test_a_surface_the_coarser_grid_steps_over_is_decimated_not_refused(
+    tmp_path, capsys, decimations
+):
+    # A sheet one voxel thick, 20 x 20, on slice 1 of five. Its 400 voxels each put a vertex
+    # above and below, and the 80 edges out of its rim one more each: 880 vertices. Each side is
+    # 19 x 19 cells of two triangles, 76 cells along the rim of two and 4 corner cells of one:
+    # 878 faces a side, 1,756 in all. Read at every second voxel the grid has slices 0, 2 and 4
+    # only, and marching cubes finds no surface at all.
+    voxels = np.zeros((5, 24, 24), np.uint8)
+    voxels[1, 2:22, 2:22] = 255
+    path = _tiff(tmp_path, "sheet", voxels)
+
+    # Within the budget it converts as it is, half a voxel out all round.
+    vertices, faces = _arrays(volume_to_glb(path, threshold=127.5, max_faces=1756))
+    assert (len(vertices), len(faces)) == (880, 1756)
+    assert vertices.min(axis=0).tolist() == [0.5, 1.5, 1.5]
+    assert vertices.max(axis=0).tolist() == [1.5, 21.5, 21.5]
+    assert decimations == []
+
+    # One face over it, the coarser grid has nothing to offer. The volume still has the surface
+    # the first stride found, and that one goes to the decimator with the budget as its target.
+    glb = volume_to_glb(path, threshold=127.5, max_faces=1755)
+
+    (call,) = decimations
+    assert (call["faces"], call["far_corner"]) == (1756, [1.5, 21.5, 21.5])
+    assert (call["args"], call["kwargs"]) == ((), {"face_count": 1755})
+    assert 0 < len(call["result"].faces) <= 1755
+    assert glb == call["result"].export(file_type="glb")
+    assert capsys.readouterr().out == ""
+
+    # A stride the caller asks for is another matter: nothing finer was read to fall back on.
+    with pytest.raises(VolumeConvertError) as refused:
+        volume_to_glb(path, threshold=127.5, step_size=2)
+    assert str(refused.value) == (
+        f"{path}: marching cubes produced no surface: No surface found at the given iso value."
+    )
+
+
+def test_the_surface_kept_is_the_last_one_a_stride_found(tmp_path, monkeypatch, capsys):
+    # A bright voxel on the first of three slices is half an octahedron, four faces, at stride 1
+    # (half a voxel out) and at stride 2 (a whole voxel out). At stride 3 a stack of three
+    # slices has no cube of eight voxels left to walk.
+    path = _tiff(tmp_path, "three", _lone_voxel((3, 5, 5), (0, 2, 2)))
+    asked = []
+
+    def gives_the_mesh_back(mesh, **kwargs):
+        asked.append(kwargs)
+        return mesh
+
+    monkeypatch.setattr(trimesh.Trimesh, "simplify_quadric_decimation", gives_the_mesh_back)
+
+    def half_octahedron(r):
+        tip = (r, 2.0, 2.0)
+        return [
+            (tip, (0.0, 2.0 + r, 2.0), (0.0, 2.0, 2.0 + r)),
+            (tip, (0.0, 2.0, 2.0 + r), (0.0, 2.0 - r, 2.0)),
+            (tip, (0.0, 2.0 - r, 2.0), (0.0, 2.0, 2.0 - r)),
+            (tip, (0.0, 2.0, 2.0 - r), (0.0, 2.0 + r, 2.0)),
+        ]
+
+    # A budget of four faces is met at stride 1.
+    assert _triangles(volume_to_glb(path, threshold=127.5, max_faces=4)) == (
+        5,
+        _expect(half_octahedron(0.5)),
+    )
+    assert asked == []
+    assert capsys.readouterr().out == ""
+
+    # A budget of three is met at no stride: 1 and 2 are both over it and 3 finds nothing. The
+    # stride-2 surface is the one kept, and handed to the decimator (which here gives it back).
+    assert _triangles(volume_to_glb(path, threshold=127.5, max_faces=3)) == (
+        5,
+        _expect(half_octahedron(1.0)),
+    )
+    assert asked == [{"face_count": 3}]
+    assert capsys.readouterr().out == (
+        f"WARNING: {path}: mesh exceeds face budget after decimation "
+        "(4 faces > 3 limit); returning over-budget mesh\n"
+    )
+
+
 class _Stdout(io.StringIO):
     """Remembers what had been written the last time it was flushed."""
 

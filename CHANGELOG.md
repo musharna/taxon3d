@@ -49,6 +49,18 @@ design spec (internal).
   the decimator is handed the triangles reversed. A GLB converted before this
   stays inside out until its volume is converted again. Found while pinning the
   function's 34 surviving mutants with exact-value tests.
+- **A thin scan over the face budget was refused as having no surface (#195).**
+  When a volume's surface has more faces than `max_faces`, `volume_to_glb` reads
+  it again at a coarser stride. If that coarser grid stepped over the whole
+  object (a sheet a voxel or two thick, a stack of fewer slices than the
+  stride), the conversion stopped with "marching cubes produced no surface: No
+  surface found at the given iso value." and `source_volumetric` skipped the
+  scan, although the stride before had found its surface. With every default, a
+  690 x 690 sheet one voxel thick was refused this way. The surface last found
+  is now kept and decimated to the budget, as a surface still over budget at
+  the largest stride already was. A stride the caller asks for that finds
+  nothing is still refused. Found while pinning the function's surviving
+  mutants with exact-value tests.
 - **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
   findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
   files, upload filenames or point arrays read them as if well formed. Each now

@@ -107,6 +107,11 @@ def volume_to_glb(
                 vol, level=threshold, spacing=spacing, step_size=_step
             )
         except (ValueError, RuntimeError) as e:
+            if _step > step_size:
+                # A coarser grid can step over the whole object (a thin sheet, a stack of
+                # fewer slices than the stride). That is no verdict on the volume: the stride
+                # before found its surface, so keep that one and let the decimator have it.
+                break
             raise VolumeConvertError(f"{src_path}: marching cubes produced no surface: {e}") from e
         if len(faces) == 0:
             raise VolumeConvertError(f"{src_path}: empty surface at threshold {threshold}")
