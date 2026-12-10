@@ -93,13 +93,20 @@ def volume_to_glb(
 
     threshold: iso-level. None → Otsu (skimage.filters.threshold_otsu). For low-contrast MRI
     a caller-supplied absolute level is often better; the mesh is threshold-dependent and so is
-    an approximate, honest surface, not a polished asset.
-    max_faces: quadric-decimate above this budget so the GLB stays web-viable.
+    an approximate, honest surface, not a polished asset. Its triangles face out of the voxels
+    above the level: counter-clockwise seen from the darker side, which is glTF's front face.
+    max_faces: quadric-decimate above this budget so the GLB stays web-viable. At least 1.
     step_size: marching-cubes downsample stride (>1 for very large volumes).
 
     Raises VolumeConvertError on unsupported format, unreadable/flat volume, or empty surface.
     """
     from skimage import filters, measure
+
+    if max_faces < 1:
+        # A surface has at least one face, so none could meet this budget. Said here, before
+        # any work: the decimator would hand back no faces for 0 and raise a ValueError of its
+        # own below that.
+        raise VolumeConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
 
     vol, spacing = _load_volume(src_path)
     if vol.size == 0 or float(vol.min()) == float(vol.max()):
@@ -124,6 +131,11 @@ def volume_to_glb(
                 vol, level=threshold, spacing=spacing, step_size=_step
             )
         except (ValueError, RuntimeError) as e:
+            if _step > step_size:
+                # A coarser grid can step over the whole object (a thin sheet, a stack of
+                # fewer slices than the stride). That is no verdict on the volume: the stride
+                # before found its surface, so keep that one and let the decimator have it.
+                break
             raise VolumeConvertError(f"{src_path}: marching cubes produced no surface: {e}") from e
         if len(faces) == 0:
             raise VolumeConvertError(f"{src_path}: empty surface at threshold {threshold}")
@@ -131,16 +143,21 @@ def volume_to_glb(
             break
         _step += 1
 
-    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    # skimage lists each triangle's corners clockwise as seen from the darker side (its
+    # left-hand rule); glTF's front face is the counter-clockwise one. Reversed here, so the
+    # surface faces out of the voxels above the threshold: a viewer culls back faces, and
+    # would otherwise draw the scan inside out.
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces[:, ::-1], process=False)
     if len(mesh.faces) > max_faces:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
+    if len(mesh.faces) == 0:
+        # Only the decimator does this, on a budget so small that it collapses every face.
+        # Checked on the mesh: exported, it is not empty bytes but a GLB with no mesh in it.
+        raise VolumeConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
     if len(mesh.faces) > max_faces:
         print(
             f"WARNING: {src_path}: mesh exceeds face budget after decimation "
             f"({len(mesh.faces)} faces > {max_faces} limit); returning over-budget mesh",
             flush=True,
         )
-    glb = mesh.export(file_type="glb")
-    if not glb:
-        raise VolumeConvertError(f"{src_path}: empty GLB export")
-    return glb
+    return mesh.export(file_type="glb")
