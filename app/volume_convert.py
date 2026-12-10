@@ -22,31 +22,49 @@ class VolumeConvertError(Exception):
 
 
 def _load_volume(src_path: str) -> tuple[np.ndarray, tuple[float, float, float]]:
-    """Return (3-D float array, (z,y,x) voxel spacing). Dispatch by extension."""
+    """Return (3-D float array, (z,y,x) voxel spacing). Dispatch by extension.
+
+    A directory is a stack of TIFF slices: every .tif/.tiff in it, in the order the names count.
+    Whatever is not a readable 3-D volume raises VolumeConvertError.
+    """
     p = Path(src_path)
     suffixes = "".join(p.suffixes).lower()
     if p.is_dir():
         import tifffile
 
-        slices = sorted(p.glob("*.tif")) + sorted(p.glob("*.tiff"))
+        # Every slice, whatever the case of its extension and .tif and .tiff together, in the
+        # order tifffile's own sequence reader takes them: by name, each run of digits read as a
+        # number (s2 before s10). Sorted as text first, so that names which tie (s01, s1) keep
+        # one order instead of whatever order the disk lists them in.
+        names = sorted(f.name for f in p.glob("*") if f.name.lower().endswith((".tif", ".tiff")))
+        slices = [p / name for name in tifffile.natural_sorted(names)]
         if not slices:
             raise VolumeConvertError(f"{src_path}: no .tif/.tiff slices in directory")
         try:
             vol = np.stack([tifffile.imread(str(s)) for s in slices])
         except Exception as e:  # noqa: BLE001
             raise VolumeConvertError(f"{src_path}: unreadable TIFF slices: {e}") from e
+        if vol.ndim != 3:
+            raise VolumeConvertError(
+                f"{src_path}: expected 2-D TIFF slices, got a stack of shape {vol.shape}"
+            )
         return vol.astype(np.float32), (1.0, 1.0, 1.0)
     if suffixes.endswith(".nii") or suffixes.endswith(".nii.gz"):
         import nibabel as nib
 
         try:
             img = nib.load(src_path)
+            # The voxel sizes are read here too: nibabel also opens .nii files that hold no voxel
+            # grid (CIFTI-2), and their header has none to give.
+            zooms = img.header.get_zooms()
             vol = np.asarray(img.get_fdata(), dtype=np.float32)
         except Exception as e:  # noqa: BLE001
             raise VolumeConvertError(f"{src_path}: unreadable NIfTI: {e}") from e
-        zooms = img.header.get_zooms()
-        spacing = tuple(float(z) for z in zooms[:3]) if len(zooms) >= 3 else (1.0, 1.0, 1.0)
-        return vol, spacing
+        if vol.ndim != 3:
+            raise VolumeConvertError(
+                f"{src_path}: expected a 3-D NIfTI volume, got shape {vol.shape}"
+            )
+        return vol, tuple(float(z) for z in zooms)  # one zoom per axis, so three
     if suffixes.endswith(".tif") or suffixes.endswith(".tiff"):
         import tifffile
 
@@ -75,13 +93,20 @@ def volume_to_glb(
 
     threshold: iso-level. None → Otsu (skimage.filters.threshold_otsu). For low-contrast MRI
     a caller-supplied absolute level is often better; the mesh is threshold-dependent and so is
-    an approximate, honest surface, not a polished asset.
-    max_faces: quadric-decimate above this budget so the GLB stays web-viable.
+    an approximate, honest surface, not a polished asset. Its triangles face out of the voxels
+    above the level: counter-clockwise seen from the darker side, which is glTF's front face.
+    max_faces: quadric-decimate above this budget so the GLB stays web-viable. At least 1.
     step_size: marching-cubes downsample stride (>1 for very large volumes).
 
     Raises VolumeConvertError on unsupported format, unreadable/flat volume, or empty surface.
     """
     from skimage import filters, measure
+
+    if max_faces < 1:
+        # A surface has at least one face, so none could meet this budget. Said here, before
+        # any work: the decimator would hand back no faces for 0 and raise a ValueError of its
+        # own below that.
+        raise VolumeConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
 
     vol, spacing = _load_volume(src_path)
     if vol.size == 0 or float(vol.min()) == float(vol.max()):
@@ -106,6 +131,11 @@ def volume_to_glb(
                 vol, level=threshold, spacing=spacing, step_size=_step
             )
         except (ValueError, RuntimeError) as e:
+            if _step > step_size:
+                # A coarser grid can step over the whole object (a thin sheet, a stack of
+                # fewer slices than the stride). That is no verdict on the volume: the stride
+                # before found its surface, so keep that one and let the decimator have it.
+                break
             raise VolumeConvertError(f"{src_path}: marching cubes produced no surface: {e}") from e
         if len(faces) == 0:
             raise VolumeConvertError(f"{src_path}: empty surface at threshold {threshold}")
@@ -113,16 +143,21 @@ def volume_to_glb(
             break
         _step += 1
 
-    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    # skimage lists each triangle's corners clockwise as seen from the darker side (its
+    # left-hand rule); glTF's front face is the counter-clockwise one. Reversed here, so the
+    # surface faces out of the voxels above the threshold: a viewer culls back faces, and
+    # would otherwise draw the scan inside out.
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces[:, ::-1], process=False)
     if len(mesh.faces) > max_faces:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
+    if len(mesh.faces) == 0:
+        # Only the decimator does this, on a budget so small that it collapses every face.
+        # Checked on the mesh: exported, it is not empty bytes but a GLB with no mesh in it.
+        raise VolumeConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
     if len(mesh.faces) > max_faces:
         print(
             f"WARNING: {src_path}: mesh exceeds face budget after decimation "
             f"({len(mesh.faces)} faces > {max_faces} limit); returning over-budget mesh",
             flush=True,
         )
-    glb = mesh.export(file_type="glb")
-    if not glb:
-        raise VolumeConvertError(f"{src_path}: empty GLB export")
-    return glb
+    return mesh.export(file_type="glb")

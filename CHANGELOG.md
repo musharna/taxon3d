@@ -10,6 +10,150 @@ design spec (internal).
 
 ### Fixed
 
+- **A gallery check that returned no verdict passed the photo (#195).**
+  `qa_reference_image` turns the gallery QA checks' results into the
+  `passed_qa` a manifest records. It read a species, subject or independence
+  result with no `ok` as approving (`.get("ok", True)`), and a composition
+  result with no `isolated` as not isolated: the default-true reading #147
+  removed from `passed_qa` itself, one step earlier. A result that does not
+  carry its verdict now fails the photo. No check returns such a result today,
+  so no verdict the gallery script writes changes; what is gone is a pass that
+  was waiting for the first check to leave its flag out. Found while pinning
+  the function's 36 surviving mutants with exact-value tests: the last nine
+  could only be killed by asserting that pass.
+- **Rubric sourcing left abstracts it had fetched unread (#195).**
+  `literature_grounded_traits` cut the literature search's results to its cap
+  of five before passing over the ones with no abstract or nothing to cite, so
+  each such result among the first five cost the taxon one of its five
+  readings, and results six to eight, which the live search fetches every time,
+  were never read at all. `scripts/build_trait_rubrics.py --dry-run` estimates
+  the LLM calls as the results with an abstract, capped at five, so a `--live`
+  run could make fewer calls than its dry run printed, down to none, and so
+  write a thinner rubric or refuse to write one. The cap now counts
+  publications read: a `--live` run reads up to five of the results it can
+  use, which is the dry run's estimate, and makes more LLM calls than before
+  only where it used to fall short of that, never more than five per taxon. A
+  taxon whose first five results are all usable is sourced exactly as before.
+  Found while pinning the function's 37 surviving mutants with exact-value
+  tests.
+- **The photo grader read a yes/no flag that was not a boolean by its
+  truthiness (#195).** `_parse_grade` passed the three flags of a
+  `record_input_grade` call (`background_ok`, `view_matches_recipe`,
+  `fill_ok`) through `bool()`, so a call that sent the string `"false"` or
+  `"no"` came back as a yes, with no "VLM: … is false" reason in the grade,
+  and a `null` came back as a no the grader never gave. A flag that is not a
+  JSON boolean is now refused like the call's other malformed fields (a
+  `ValueError` naming the flag and the type it carries), so the input advisor
+  records `vlm_error: ValueError` for that photo and falls back to its
+  heuristic verdict, as it already did for a growth form or verdict outside
+  the tool's enum. Calls whose flags are booleans are unchanged. Found while
+  pinning the function's 35 surviving mutants with exact-value tests.
+- **A negative accessor index in a GLB was read from the end of the accessor
+  list (#195).** `mesh_lod.triangle_count` checked each `indices` and
+  `POSITION` reference only against the number of accessors, and Python reads
+  a negative list index from the end. So `"indices": -1` counted the file's
+  last accessor, whatever it held, as that primitive's triangles, and a
+  number that reached back past the start of the list (any negative one, in a
+  file with no accessors) raised a bare `IndexError`. `check_lod` takes both
+  sides of its 2% triangle floor from this count: a 100,000-triangle source
+  that said `"indices": -1` and whose last accessor held 90 elements read as
+  30 triangles, under the 1,000 below which the floor is waived, and an LOD
+  that kept 300 of them was accepted. A negative reference now names no
+  accessor, the same as one past the end: the primitive is counted from its
+  vertices, or not at all when `POSITION` names none either. A file whose
+  references are all in range counts exactly as before. Found while pinning
+  the function's 44 surviving mutants with exact-value tests.
+- **A GLB whose accessor pointed outside its BIN chunk was not refused as a
+  malformed file (#195).** `hero_points._accessor` checked that an accessor's
+  `count` and byte offsets were non-negative integers, then read that range
+  without comparing it with the bytes the file holds. With a count or offset
+  too large for a C integer, `points_arrays` and `mesh_arrays` raised an
+  `OverflowError` from inside numpy, not the `ValueError` these readers raise
+  for a bad file; with a smaller overrun they raised numpy's "buffer is
+  smaller than requested size", which names neither the fault nor the
+  accessor. Both are now a `MalformedGLB` (a `ValueError`) that names the
+  accessor, the bytes it needs and the size of the chunk. A GLB that was read
+  before is read the same. Found while pinning the function's 35 surviving
+  mutants with exact-value tests.
+- **A sandbox that could not start was recorded as the model failing (#195).**
+  When the program `run_bpy` was told to run did not exist, it returned status
+  `error`, which is what a model's failed attempt looks like. A commission
+  sweep sent the model "blender binary not found" twice as an error to repair
+  in its script, then recorded an `error` attempt against it, which counts in
+  pass@1 on /procedural and takes the pair's one row for that protocol; a
+  D-Gen run recorded an `error` iteration per round the same way. The message
+  named Blender even when the missing program was the sandbox wrapper.
+  `run_bpy` now raises `HarnessError` when its command cannot be started at
+  all (missing or not executable), so a commission sweep or D-Gen run stops
+  with nothing recorded, as a sweep already does when the sandbox preflight or
+  our own export fails. Found while pinning the function's 112 surviving
+  mutants with exact-value tests.
+- **A `.nii` or slice directory that is not a 3-D volume crashed, or was
+  refused for the wrong reason (#195).** A CIFTI-2 file (`.dscalar.nii`,
+  `.dtseries.nii`) is named `.nii` and nibabel opens it, but it holds no voxel
+  grid: `volume_to_glb` raised `AttributeError: 'Cifti2Header' object has no
+  attribute 'get_zooms'` instead of the `VolumeConvertError` it documents, so
+  `scripts/source_volumetric.py` counted the file as an error, not a skip. A
+  NIfTI with one, two, four or more axes (a 2-D image, a time series, one
+  volume saved as X by Y by Z by 1) was handed to marching cubes as it was, the
+  1-D and 2-D ones with a unit voxel spacing that was made up, and refused
+  there as "marching cubes produced no surface: Input volume should be a 3D
+  numpy array."; so was a directory whose slices are colour images, or which
+  holds one multipage stack. The loader now refuses each of these itself and
+  says why: `unreadable NIfTI: ...`, `expected a 3-D NIfTI volume, got shape
+  (...)`, `expected 2-D TIFF slices, got a stack of shape (...)`. None of these
+  inputs produced a mesh before, so nothing that converted is refused now, and
+  a 3-D volume loads exactly as before. Found while pinning `_load_volume`'s
+  43 surviving mutants with exact-value tests.
+- **A directory of TIFF slices was stacked in text order, and one of `.TIF`
+  slices was refused (#195).** `volume_to_glb` on a directory sorted its `.tif`
+  slices as text and then appended the `.tiff` ones, so `s10.tif` was stacked
+  before `s2.tif` and every `.tif` before any `.tiff`: with unpadded slice
+  numbers, or the two extensions mixed, the volume was scrambled and a mesh
+  still came out, with no error. A directory whose slices end in `.TIF` or
+  `.TIFF` was refused as holding "no .tif/.tiff slices", though a single file
+  of that name loaded. The directory reader now takes every slice whatever the
+  case of its extension, in the order tifffile's own sequence reader uses: by
+  name, each run of digits read as a number. A directory of zero-padded,
+  lowercase slices of one extension loads exactly as before.
+  `scripts/source_volumetric.py` hands the converter files, never a directory,
+  so only a direct call on a directory was affected. Found while pinning
+  `_load_volume`'s 43 surviving mutants with exact-value tests.
+- **One extracted trait with no usable `expected` value stopped a taxon's
+  rubric build (#195).** `parse_extracted` screened the key, class and quote of
+  each entry of a `record_extracted_traits` call and passed `expected` on as it
+  came: missing, empty, null, or a list, number or object. The rubric build
+  (`scripts/build_trait_rubrics.py`) reads `expected` of every trait, so a list
+  or a number there raised a bare `AttributeError` in its de-duplication, and a
+  missing, null or empty value a `ValueError` in its validation; either way the
+  taxon lost every trait the same call had quoted correctly. Such an entry is
+  now dropped, as an entry with no key, no scored class or no verbatim quote
+  already was. Entries that state a value are unchanged. Found while pinning
+  the function's 36 surviving mutants with exact-value tests.
+- **An image naming a bufferView the file does not have was relabelled as
+  WebP, or stopped the export (#195).** `texture_downscale.downscale_glb`
+  skipped an image whose `bufferView` index was past the last view and checked
+  nothing else about it. An index of -1 passed, and Python read it as the last
+  view: the image was counted as resized and relabelled `image/webp` while no
+  view's bytes had changed. Any other negative index, and one that is not an
+  integer (`"1"`, `1.0`), raised an IndexError or TypeError; the public export
+  catches ValueError there to name the asset, so these ended it with a
+  traceback that names none. Such an image is now skipped and its entry left
+  as it came, as an index past the end already was, and a file with nothing
+  else to shrink is returned untouched. Files whose images name real views are
+  unchanged. Found while pinning the function's 70 surviving mutants with
+  exact-value tests.
+- **A texture whose transparency is not an alpha channel came back opaque
+  (#195).** `texture_downscale.downscale_glb`, which shrinks textures for the
+  public export and the texture LOD, chose between RGBA and RGB by looking for
+  an alpha band. A PNG can also keep its transparency in a tRNS chunk: a
+  palette with alpha, or one colour or grey level marked see-through. An
+  oversized texture of that kind was re-encoded as opaque RGB, so whatever it
+  cut away came back solid. The choice now follows Pillow's
+  `has_transparency_data`, which covers all three, and the texture keeps its
+  transparency. Textures with an alpha channel and opaque textures encode to
+  the same bytes as before. Found while pinning the function's 70 surviving
+  mutants with exact-value tests.
 - **A long `Retry-After` held an image-to-3D request for as long as the provider
   said (#195).** `image3d._send_with_retry` slept the header's number as given,
   on each retry, so a maintenance page's `Retry-After: 3600` held one fal,
@@ -60,6 +204,46 @@ design spec (internal).
   them out. Outputs are now limited to active tasks in every scope, so a
   retired task's outputs no longer appear in any of these numbers. Found while
   pinning the function's 163 surviving mutants with exact-value tests.
+- **Volumetric scans were converted inside out (#195).** `volume_to_glb` wrote
+  each triangle of a CT or MRI surface with its corners in the order
+  scikit-image's marching cubes lists them, which is clockwise as seen from
+  outside the specimen; glTF's front face is the counter-clockwise one. The GLB
+  carries no material, so the viewer culls back faces: a converted scan showed
+  the inside of its far wall and none of its near side (a ball drew as a bowl).
+  The triangles are now reversed as the mesh is built, so the surface faces out
+  of the voxels above the threshold. A surface within the face budget keeps its
+  vertex positions exactly; one that is decimated can differ slightly, because
+  the decimator is handed the triangles reversed. A GLB converted before this
+  stays inside out until its volume is converted again. Found while pinning the
+  function's 34 surviving mutants with exact-value tests.
+- **A thin scan over the face budget was refused as having no surface (#195).**
+  When a volume's surface has more faces than `max_faces`, `volume_to_glb` reads
+  it again at a coarser stride. If that coarser grid stepped over the whole
+  object (a sheet a voxel or two thick, a stack of fewer slices than the
+  stride), the conversion stopped with "marching cubes produced no surface: No
+  surface found at the given iso value." and `source_volumetric` skipped the
+  scan, although the stride before had found its surface. With every default, a
+  690 x 690 sheet one voxel thick was refused this way. The surface last found
+  is now kept and decimated to the budget, as a surface still over budget at
+  the largest stride already was. A stride the caller asks for that finds
+  nothing is still refused. Found while pinning the function's surviving
+  mutants with exact-value tests.
+- **A face budget of 0 or 1 gave a model with nothing in it (#195).**
+  Decimating a scan's surface to so few faces can leave none, and
+  `volume_to_glb` returned the export of that: a 172-byte GLB with no mesh. Its
+  check for an empty export looked at the bytes, which are never empty. The
+  mesh is now checked instead, and such a budget is refused ("max_faces=1
+  leaves no surface"). A budget the decimator meets with faces left is
+  unaffected. Found on a check no test could reach, while pinning the
+  function's surviving mutants.
+- **A negative face budget raised the decimator's own error (#195).**
+  `volume_to_glb(path, max_faces=-1)` handed the budget on to the quadric
+  decimator, which raised `ValueError` ("``target_count`` must be greater than
+  0"). That is not the `VolumeConvertError` that `source_volumetric` reports as
+  a skipped scan, so it counted the scan as an error. A budget below one face,
+  which no surface can meet, is now refused before the volume is read
+  ("max_faces=-1 leaves no surface"). A budget of 1 or more is unaffected.
+  Found while pinning the function's face budget with exact-value tests.
 - **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
   findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
   files, upload filenames or point arrays read them as if well formed. Each now
