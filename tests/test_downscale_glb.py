@@ -233,11 +233,31 @@ def test_called_with_no_options_it_caps_at_1536px_and_encodes_at_quality_97():
     assert (td.DEFAULT_MAX_DIM, td.DEFAULT_QUALITY) == (1536, 97)
 
 
-#: Two PNGs with an alpha channel, and three with nothing see-through in them.
-#: Name -> (PNG bytes, the mode Pillow opens it in, the mode it must be encoded from).
+def _left_half_only(im: Image.Image) -> Image.Image:
+    """`im` with its left half painted black: the part a tRNS colour key will make transparent."""
+    im.paste(0, (0, 0, im.width // 2, im.height))
+    return im
+
+
+#: Every way a PNG can say "this part is see-through", and three ways it can say nothing of the
+#: kind. Name -> (PNG bytes, the mode Pillow opens it in, the mode it must be encoded from).
 SOURCES = {
     "an alpha channel": (_png(_cutout((40, 24))), "RGBA", "RGBA"),
     "grey with an alpha channel": (_png(_cutout((40, 24)).convert("LA")), "LA", "RGBA"),
+    "a palette with alpha (tRNS)": (_png(_cutout((40, 24)).quantize(256)), "P", "RGBA"),
+    "one transparent colour (tRNS)": (
+        _png(_left_half_only(_noise("RGB", (40, 24))), transparency=(0, 0, 0)),
+        "RGB",
+        "RGBA",
+    ),
+    "one transparent grey level (tRNS)": (
+        _png(
+            _left_half_only(_noise("L", (40, 24)).point(lambda v: max(v, 1))),
+            transparency=0,
+        ),
+        "L",
+        "RGBA",
+    ),
     "opaque colour": (WIDE, "RGB", "RGB"),
     "opaque grey": (_png(_noise("L", (40, 24))), "L", "RGB"),
     "an opaque palette": (_png(_noise("RGB", (40, 24)).quantize(256)), "P", "RGB"),
@@ -246,7 +266,9 @@ SOURCES = {
 
 @pytest.mark.parametrize("name", SOURCES)
 def test_a_see_through_texture_stays_see_through_and_an_opaque_one_gains_no_alpha(name):
-    """A leaf card whose cut-out comes back opaque is a green rectangle."""
+    """A leaf card whose cut-out comes back opaque is a green rectangle. Only two of the five
+    transparent forms carry an alpha channel; the other three keep it in a tRNS chunk, which
+    Pillow reports in `info`, not in the band names."""
     src, opens_as, encoded_from = SOURCES[name]
     source = Image.open(io.BytesIO(src))
     alpha = source.convert("RGBA").getchannel("A")

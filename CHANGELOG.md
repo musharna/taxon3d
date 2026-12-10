@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **A texture whose transparency is not an alpha channel came back opaque
+  (#195).** `texture_downscale.downscale_glb`, which shrinks textures for the
+  public export and the texture LOD, chose between RGBA and RGB by looking for
+  an alpha band. A PNG can also keep its transparency in a tRNS chunk: a
+  palette with alpha, or one colour or grey level marked see-through. An
+  oversized texture of that kind was re-encoded as opaque RGB, so whatever it
+  cut away came back solid. The choice now follows Pillow's
+  `has_transparency_data`, which covers all three, and the texture keeps its
+  transparency. Textures with an alpha channel and opaque textures encode to
+  the same bytes as before. Found while pinning the function's 70 surviving
+  mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty

@@ -129,7 +129,10 @@ def downscale_glb(
             if new_size is None:
                 skipped += 1
                 continue
-            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+            # `has_transparency_data`, not a look for an "A" band: a PNG can also keep its
+            # transparency in a tRNS chunk (a palette's alpha, or one see-through colour), and
+            # Pillow opens that as P, L or RGB with the transparency in `info`.
+            im = im.convert("RGBA" if im.has_transparency_data else "RGB")
             out = io.BytesIO()
             # method=6 is the slowest/best WebP search. This runs offline at release time, so
             # encode cost is irrelevant next to every future visitor's download.
