@@ -17,13 +17,15 @@ histogram bins, `hi / 512` above the dark value, so the corner sits 1 - 1/512 = 
 
 The GLB is read back here by its own layout (header, JSON chunk, binary chunk), not by the
 library that wrote it, and compared as triangles of coordinates, so the order marching cubes
-happens to emit vertices and faces in is not part of what is pinned. A triangle is compared as
-its three corners, in no order.
+happens to emit vertices and faces in is not part of what is pinned. The order of a triangle's
+own three corners is: glTF draws the side they run counter-clockwise on and a viewer culls the
+other, so a triangle listed the other way round is a different triangle here.
 """
 
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import struct
 import sys
@@ -87,8 +89,11 @@ def _arrays(glb):
 
 
 def _same_triangle(corners):
-    """One form for every way of writing the same triangle."""
-    return tuple(sorted(corners))
+    """One form for the three ways of writing a triangle that faces the same way: its corners
+    in the order given, starting from the one that sorts first. Listed the other way round it
+    is the triangle seen from behind, and compares unequal."""
+    a, b, c = corners
+    return min((a, b, c), (b, c, a), (c, a, b))
 
 
 def _triangles(glb):
@@ -104,19 +109,34 @@ def _expect(triangles):
 
 def _octahedron(centre, lo, hi):
     """The eight triangles of the octahedron around `centre` whose corners on the line through
-    it along axis i are `lo[i]` and `hi[i]`: one triangle per choice of a corner on each axis."""
-    c0, c1, c2 = centre
-    return [
-        ((a, c1, c2), (c0, b, c2), (c0, c1, c))
-        for a in (lo[0], hi[0])
-        for b in (lo[1], hi[1])
-        for c in (lo[2], hi[2])
-    ]
+    it along axis i are `lo[i]` and `hi[i]`: one triangle per choice of a corner on each axis,
+    its corners counter-clockwise as seen from outside the octahedron."""
+    ends = (lo, hi)
+    triangles = []
+    for sides in itertools.product((0, 1), repeat=3):
+        x, y, z = (
+            tuple(ends[side][i] if i == axis else centre[i] for i in range(3))
+            for axis, side in enumerate(sides)
+        )
+        # The corners at the `hi` end of x, y and z, in that order, run counter-clockwise seen
+        # from outside. Each corner moved to the other end of its axis mirrors the triangle,
+        # which turns it round.
+        triangles.append((x, y, z) if sum(sides) % 2 else (x, z, y))
+    return triangles
 
 
 def _ball(centre, radius):
     """An octahedron the same distance out along every axis."""
     return _octahedron(centre, [c - radius for c in centre], [c + radius for c in centre])
+
+
+def _signed_volume(glb):
+    """The volume a closed surface holds, summed from its triangles as the GLB lists them:
+    positive when they face outward (counter-clockwise seen from outside, the side glTF
+    draws), and the same number negative when the surface is inside out."""
+    vertices, faces = _arrays(glb)
+    a, b, c = (vertices[faces[:, corner]].astype(np.float64) for corner in range(3))
+    return float(np.einsum("ij,ij->", a, np.cross(b, c))) / 6
 
 
 @pytest.fixture
@@ -152,6 +172,7 @@ def test_one_bright_voxel_becomes_an_octahedron_at_otsus_level(tmp_path, capsys)
     n_vertices, triangles = _triangles(volume_to_glb(path))
 
     # Defaults throughout: Otsu's level (255/512), every voxel read (stride 1), nothing printed.
+    # Each triangle's corners are written counter-clockwise as seen from outside.
     lo, hi = 1.001953125, 2.998046875  # 2 -/+ (1 - 1/512)
     assert n_vertices == 6
     assert triangles == _expect(
@@ -167,6 +188,30 @@ def test_one_bright_voxel_becomes_an_octahedron_at_otsus_level(tmp_path, capsys)
         ]
     )
     assert capsys.readouterr().out == ""
+
+
+def test_the_surface_faces_out_of_the_bright_side(tmp_path):
+    # glTF draws the side of a triangle its corners run counter-clockwise on, and the site's
+    # viewer culls the other, so the triangles have to face from the voxels above the level
+    # toward those below it. Wound the other way round a scan is inside out on the page: the
+    # near wall is culled and the far wall shows from within.
+    voxels = _lone_voxel((5, 5, 5), (2, 2, 2))
+    solid = volume_to_glb(_tiff(tmp_path, "solid", voxels), threshold=127.5)
+    cavity = volume_to_glb(_tiff(tmp_path, "cavity", 255 - voxels), threshold=127.5)
+
+    # Either way the surface is the octahedron half a voxel out from (2, 2, 2).
+    corners = [
+        *((x, 2.0, 2.0) for x in (1.5, 2.5)),
+        *((2.0, y, 2.0) for y in (1.5, 2.5)),
+        *((2.0, 2.0, z) for z in (1.5, 2.5)),
+    ]
+    for glb in (solid, cavity):
+        assert sorted(map(tuple, _arrays(glb)[0].tolist())) == sorted(corners)
+
+    # It holds (4/3) * (1/2)**3 = 1/6 of a voxel. Around a bright voxel it faces outward...
+    assert _signed_volume(solid) == 1 / 6
+    # ...and around a dark voxel in a bright block it is the wall of a cavity, which faces in.
+    assert _signed_volume(cavity) == -1 / 6
 
 
 def test_a_given_threshold_is_the_level_the_surface_is_cut_at(tmp_path):
@@ -194,7 +239,8 @@ def test_each_axis_is_scaled_by_its_voxel_spacing(tmp_path):
 
 def test_a_bright_voxel_in_the_volumes_corner_is_one_triangle(tmp_path):
     # Only one cube of eight voxels touches it, so its three edges into the volume give one
-    # triangle, half a voxel out along each: the smallest surface there is.
+    # triangle, half a voxel out along each: the smallest surface there is. x, y, z in that
+    # order is counter-clockwise seen from inside the volume, so it faces away from the voxel.
     path = _tiff(tmp_path, "corner", _lone_voxel((2, 2, 2), (0, 0, 0)))
 
     assert _triangles(volume_to_glb(path, threshold=127.5)) == (
@@ -324,7 +370,12 @@ def test_a_volume_marching_cubes_cannot_walk_is_refused_with_its_reason(tmp_path
     assert _triangles(volume_to_glb(two_slices, threshold=127.5)) == (
         5,
         _expect(
-            ((0.5, 1.0, 1.0), (0.0, b, 1.0), (0.0, 1.0, c)) for b in (0.5, 1.5) for c in (0.5, 1.5)
+            [
+                ((0.5, 1.0, 1.0), (0.0, 1.5, 1.0), (0.0, 1.0, 1.5)),
+                ((0.5, 1.0, 1.0), (0.0, 1.0, 1.5), (0.0, 0.5, 1.0)),
+                ((0.5, 1.0, 1.0), (0.0, 0.5, 1.0), (0.0, 1.0, 0.5)),
+                ((0.5, 1.0, 1.0), (0.0, 1.0, 0.5), (0.0, 1.5, 1.0)),
+            ]
         ),
     )
     # And read at every voxel, the one at (1, 1, 1) is found.

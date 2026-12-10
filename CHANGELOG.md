@@ -37,6 +37,18 @@ design spec (internal).
   them out. Outputs are now limited to active tasks in every scope, so a
   retired task's outputs no longer appear in any of these numbers. Found while
   pinning the function's 163 surviving mutants with exact-value tests.
+- **Volumetric scans were converted inside out (#195).** `volume_to_glb` wrote
+  each triangle of a CT or MRI surface with its corners in the order
+  scikit-image's marching cubes lists them, which is clockwise as seen from
+  outside the specimen; glTF's front face is the counter-clockwise one. The GLB
+  carries no material, so the viewer culls back faces: a converted scan showed
+  the inside of its far wall and none of its near side (a ball drew as a bowl).
+  The triangles are now reversed as the mesh is built, so the surface faces out
+  of the voxels above the threshold. A surface within the face budget keeps its
+  vertex positions exactly; one that is decimated can differ slightly, because
+  the decimator is handed the triangles reversed. A GLB converted before this
+  stays inside out until its volume is converted again. Found while pinning the
+  function's 34 surviving mutants with exact-value tests.
 - **Malformed external input crashed with bare tracebacks (#194).** Twelve fuzz
   findings, all one class: functions fed vote logs, VLM tool-call payloads, GLB
   files, upload filenames or point arrays read them as if well formed. Each now

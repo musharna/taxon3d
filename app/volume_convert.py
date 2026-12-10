@@ -75,7 +75,8 @@ def volume_to_glb(
 
     threshold: iso-level. None → Otsu (skimage.filters.threshold_otsu). For low-contrast MRI
     a caller-supplied absolute level is often better; the mesh is threshold-dependent and so is
-    an approximate, honest surface, not a polished asset.
+    an approximate, honest surface, not a polished asset. Its triangles face out of the voxels
+    above the level: counter-clockwise seen from the darker side, which is glTF's front face.
     max_faces: quadric-decimate above this budget so the GLB stays web-viable.
     step_size: marching-cubes downsample stride (>1 for very large volumes).
 
@@ -113,7 +114,11 @@ def volume_to_glb(
             break
         _step += 1
 
-    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    # skimage lists each triangle's corners clockwise as seen from the darker side (its
+    # left-hand rule); glTF's front face is the counter-clockwise one. Reversed here, so the
+    # surface faces out of the voxels above the threshold: a viewer culls back faces, and
+    # would otherwise draw the scan inside out.
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces[:, ::-1], process=False)
     if len(mesh.faces) > max_faces:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
     if len(mesh.faces) > max_faces:
