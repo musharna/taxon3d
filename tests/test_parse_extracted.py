@@ -18,18 +18,21 @@ function's 108 mutants alive under them:
 Every test here compares a whole value: the whole list of traits, or the whole message of a
 refusal, beside a valid input in the same test.
 
-Seven mutants stay alive under these tests. Four are equivalent:
+The four mutants these leave alive are equivalent:
 
 - `getattr(block, "name", None)` and `getattr(block, "name", "XXXX")` for the `""` default: a
   block with no name is skipped under all three, because none of them is the tool's name.
 - `r.get("quote", None)` and `r.get("quote", )` for the `""` default: an entry with no quote
   is dropped under all three, by `not isinstance(quote, str)` instead of by `not quote`.
 
-The other three change the `""` that an entry with no `expected` falls back to. Killing them
-means saying what such an entry comes back as, and that it comes back at all is a bug, so no
-test here pins it.
+Three more survivors changed the `""` that an entry with no `expected` fell back to. Saying
+what such an entry comes back as showed that it should not come back at all: the parser
+screened an entry's key, class and quote and passed `expected` on as it came, and the rubric
+build that reads it stopped on the first one that was not a stated value. Such an entry is now
+dropped like the others; the last two tests are that fix's regression tests.
 
-No test here reaches the network: a response is a plain object built by the test.
+No test here reaches the network: a response is a plain object built by the test, and the
+rubric build in the last test is handed its two trait sources by the test.
 """
 
 from __future__ import annotations
@@ -247,3 +250,58 @@ def test_a_traits_field_that_is_not_an_array_is_refused_by_tool_and_field(traits
     assert str(refused.value) == message
     # Positive control: the same entry in a list is read.
     assert _traits([_RED]) == [_RED_TRAIT]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param(_without(_COMPOUND, "expected"), id="expected-missing"),
+        pytest.param({**_COMPOUND, "expected": None}, id="expected-null"),
+        pytest.param({**_COMPOUND, "expected": ""}, id="expected-empty"),
+        pytest.param({**_COMPOUND, "expected": ["pinnate", "compound"]}, id="expected-list"),
+        pytest.param({**_COMPOUND, "expected": 9}, id="expected-number"),
+        pytest.param({**_COMPOUND, "expected": True}, id="expected-true"),
+        pytest.param({**_COMPOUND, "expected": {"value": "compound"}}, id="expected-object"),
+    ],
+)
+def test_an_entry_with_no_usable_expected_value_is_dropped_like_one_with_no_key(entry):
+    """`expected` is the value a judge later checks a model against, so an entry that states
+    none is no trait. Each of these used to come back as one all the same, carrying "", None
+    or whatever the call sent, and the rubric build that reads `expected` then stopped on it
+    (the test below)."""
+    assert _traits([_RED, entry, _ALTERNATE]) == [_RED_TRAIT, _ALTERNATE_TRAIT]
+    # Positive control: in the same place, the same entry with its value stated is kept.
+    assert _traits([_RED, _COMPOUND, _ALTERNATE]) == [_RED_TRAIT, _COMPOUND_TRAIT, _ALTERNATE_TRAIT]
+
+
+def _rubric(entries):
+    """One taxon's rubric, assembled as scripts/build_trait_rubrics.py assembles it: no db-tier
+    trait, and a literature tier that is what this parser returns for a call listing `entries`.
+    Returns each trait's key and expected value."""
+    import scripts.build_trait_rubrics as rubrics
+
+    built = rubrics.build_rubric_traits(
+        "Testus planta", fetch_db=lambda _taxon: [], draft_llm=lambda _taxon: _traits(entries)
+    )
+    return [(t["key"], t["expected"]) for t in built]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        # Was an AttributeError ('list' object has no attribute 'strip') in the de-duplication.
+        pytest.param({**_COMPOUND, "expected": ["pinnate", "compound"]}, id="expected-list"),
+        # Was a ValueError ("not visually judgeable (no concrete value)") in the validation.
+        pytest.param(_without(_COMPOUND, "expected"), id="expected-missing"),
+    ],
+)
+def test_one_entry_with_no_usable_expected_value_does_not_stop_the_rubric_build(entry):
+    """What the bug cost. The rubric build reads `expected` of every trait this parser returns,
+    and stopped on the first one that was not a stated value: one such entry lost the taxon
+    every trait the same call had quoted correctly."""
+    assert _rubric([entry, _ALTERNATE]) == [("leaf_arrangement", "alternate")]
+    # Positive control: with its value stated, the entry is in the rubric beside the other.
+    assert _rubric([_COMPOUND, _ALTERNATE]) == [
+        ("leaf_shape", "pinnately compound"),
+        ("leaf_arrangement", "alternate"),
+    ]

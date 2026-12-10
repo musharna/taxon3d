@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **One extracted trait with no usable `expected` value stopped a taxon's
+  rubric build (#195).** `parse_extracted` screened the key, class and quote of
+  each entry of a `record_extracted_traits` call and passed `expected` on as it
+  came: missing, empty, null, or a list, number or object. The rubric build
+  (`scripts/build_trait_rubrics.py`) reads `expected` of every trait, so a list
+  or a number there raised a bare `AttributeError` in its de-duplication, and a
+  missing, null or empty value a `ValueError` in its validation; either way the
+  taxon lost every trait the same call had quoted correctly. Such an entry is
+  now dropped, as an entry with no key, no scored class or no verbatim quote
+  already was. Entries that state a value are unchanged. Found while pinning
+  the function's 36 surviving mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
