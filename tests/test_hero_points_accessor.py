@@ -424,3 +424,108 @@ def test_a_component_type_outside_the_six_this_reader_takes_is_refused(accessor,
 def test_a_count_that_is_not_a_non_negative_integer_is_refused(accessor, shown):
     _assert_the_triangle_reads()
     assert _refusal(_doc(accessor=accessor), 1) == f"malformed GLB: accessors[1].count {shown}"
+
+
+# ------------------------------------------------------------------ a range the chunk lacks
+
+
+@pytest.mark.parametrize(
+    ("accessor", "view", "message"),
+    [
+        (
+            {**_INDICES, "count": 4},  # one index too many
+            _VIEWS[1],
+            "malformed GLB: accessors[1] needs 8 bytes from byte 36 of a 42-byte BIN chunk",
+        ),
+        (
+            {**_INDICES, "byteOffset": 2},  # the three indices, starting two bytes late
+            _VIEWS[1],
+            "malformed GLB: accessors[1] needs 6 bytes from byte 38 of a 42-byte BIN chunk",
+        ),
+        (
+            _INDICES,
+            {"byteOffset": 43},  # a view that starts past the chunk's end
+            "malformed GLB: accessors[1] needs 6 bytes from byte 43 of a 42-byte BIN chunk",
+        ),
+        (
+            {**_INDICES, "count": 0},  # and nothing to read there either
+            {"byteOffset": 43},
+            "malformed GLB: accessors[1] needs 0 bytes from byte 43 of a 42-byte BIN chunk",
+        ),
+        (
+            {**_INDICES, "count": 2**61},
+            _VIEWS[1],
+            "malformed GLB: accessors[1] needs 4611686018427387904 bytes from byte 36"
+            " of a 42-byte BIN chunk",
+        ),
+        (
+            # past what a C ssize_t holds, where numpy raised OverflowError, not ValueError
+            {**_INDICES, "count": 10**30},
+            _VIEWS[1],
+            "malformed GLB: accessors[1] needs 2000000000000000000000000000000 bytes"
+            " from byte 36 of a 42-byte BIN chunk",
+        ),
+        (
+            _INDICES,
+            {"byteOffset": 10**30},
+            "malformed GLB: accessors[1] needs 6 bytes from byte"
+            " 1000000000000000000000000000000 of a 42-byte BIN chunk",
+        ),
+    ],
+    ids=[
+        "one-index-too-many",
+        "two-bytes-late",
+        "view-past-the-end",
+        "nothing-to-read-past-the-end",
+        "count-2**61",
+        "count-10**30",
+        "offset-10**30",
+    ],
+)
+def test_an_accessor_the_bin_chunk_does_not_hold_is_refused_by_name(accessor, view, message):
+    # The positive control is the tightest fit there is: the indices are the chunk's last
+    # six bytes, 36 to 42 of 42, and they read.
+    assert len(_BIN) == 42
+    _assert_the_triangle_reads()
+    assert _refusal(_doc(accessor=accessor, view=view), 1) == message
+
+
+def _glb(js: dict, binb: bytes) -> bytes:
+    """A whole GLB file: header, JSON chunk, BIN chunk."""
+    body = json.dumps(js).encode()
+    body += b" " * (-len(body) % 4)
+    return (
+        struct.pack("<III", 0x46546C67, 2, 28 + len(body) + len(binb))
+        + struct.pack("<II", len(body), 0x4E4F534A)
+        + body
+        + struct.pack("<II", len(binb), 0x004E4942)
+        + binb
+    )
+
+
+@pytest.mark.parametrize("reader", [hp.points_arrays, hp.mesh_arrays])
+def test_a_glb_file_whose_accessor_outruns_its_bin_chunk_is_malformed_to_both_readers(reader):
+    """The same refusal from the bytes of a file, through the two readers the bake calls:
+    json.loads gives a count of thirty digits back as an int, and it reached numpy as one."""
+
+    def glb(count: int) -> bytes:
+        js = {
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{**_POSITION, "count": count}],
+            "bufferViews": [_VIEWS[0]],
+        }
+        return _glb(js, _BIN[:36])
+
+    if reader is hp.points_arrays:
+        assert reader(glb(3)).tolist() == _TRIANGLE
+    else:
+        positions, triangles = reader(glb(3))
+        assert positions.tolist() == _TRIANGLE
+        assert triangles.tolist() == [[0, 1, 2]]
+
+    for count, size in ((10**30, "12000000000000000000000000000000"), (4, "48")):
+        with pytest.raises(hp.MalformedGLB) as refused:
+            reader(glb(count))
+        assert str(refused.value) == (
+            f"malformed GLB: accessors[0] needs {size} bytes from byte 0 of a 36-byte BIN chunk"
+        )
