@@ -63,6 +63,18 @@ design spec (internal).
   vertices, or not at all when `POSITION` names none either. A file whose
   references are all in range counts exactly as before. Found while pinning
   the function's 44 surviving mutants with exact-value tests.
+- **A GLB whose accessor pointed outside its BIN chunk was not refused as a
+  malformed file (#195).** `hero_points._accessor` checked that an accessor's
+  `count` and byte offsets were non-negative integers, then read that range
+  without comparing it with the bytes the file holds. With a count or offset
+  too large for a C integer, `points_arrays` and `mesh_arrays` raised an
+  `OverflowError` from inside numpy, not the `ValueError` these readers raise
+  for a bad file; with a smaller overrun they raised numpy's "buffer is
+  smaller than requested size", which names neither the fault nor the
+  accessor. Both are now a `MalformedGLB` (a `ValueError`) that names the
+  accessor, the bytes it needs and the size of the chunk. A GLB that was read
+  before is read the same. Found while pinning the function's 35 surviving
+  mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
