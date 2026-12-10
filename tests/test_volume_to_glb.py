@@ -43,9 +43,11 @@ _DTYPES = {5121: "<u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}  # glTF component
 
 
 def _tiff(tmp_path, name, voxels):
-    """A multipage TIFF stack: unit voxel spacing."""
+    """A multipage greyscale TIFF stack, one page per slice: unit voxel spacing. Left to guess,
+    tifffile stores an 8-bit array with three slices, or with three voxels to a row, as a
+    single RGB image; it reads back as the same array, but it is not the stack a scan is."""
     path = tmp_path / f"{name}.tif"
-    tifffile.imwrite(str(path), voxels)
+    tifffile.imwrite(str(path), voxels, photometric="minisblack")
     return str(path)
 
 
