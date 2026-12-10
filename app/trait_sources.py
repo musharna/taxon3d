@@ -110,25 +110,28 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
             data = tool_input(block, "record_extracted_traits")
             for r in list_field(data, "traits", "record_extracted_traits"):
                 # Same screen as before, applied to every field this reads: an entry that
-                # cannot become a cited trait (no usable key, class or verbatim quote) is
-                # dropped, as an unscored class or a paraphrased quote already was.
+                # cannot become a cited trait (no usable key, class, expected value or verbatim
+                # quote) is dropped, as an unscored class or a paraphrased quote already was.
                 if not isinstance(r, dict):
                     continue
                 key = r.get("key")
                 tc = r.get("trait_class")
                 quote = r.get("quote", "")
+                expected = r.get("expected")
                 if not isinstance(tc, str) or tc not in SCORED_CLASSES:
                     continue
                 if not isinstance(quote, str) or not quote or quote not in source_text:
                     continue  # anti-hallucination: must be verbatim
                 if not isinstance(key, str) or not key:
                     continue
+                if not isinstance(expected, str) or not expected:
+                    continue  # no stated value: nothing to check a model against
                 out.append(
                     {
                         "key": key,
                         "trait_class": tc,
                         "type": "categorical",
-                        "expected": r.get("expected", ""),
+                        "expected": expected,
                         "visual": True,
                         "citation": citation,
                         "source_detail": source_detail,
