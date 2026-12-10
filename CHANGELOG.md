@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **A gallery check that returned no verdict passed the photo (#195).**
+  `qa_reference_image` turns the gallery QA checks' results into the
+  `passed_qa` a manifest records. It read a species, subject or independence
+  result with no `ok` as approving (`.get("ok", True)`), and a composition
+  result with no `isolated` as not isolated: the default-true reading #147
+  removed from `passed_qa` itself, one step earlier. A result that does not
+  carry its verdict now fails the photo. No check returns such a result today,
+  so no verdict the gallery script writes changes; what is gone is a pass that
+  was waiting for the first check to leave its flag out. Found while pinning
+  the function's 36 surviving mutants with exact-value tests: the last nine
+  could only be killed by asserting that pass.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty

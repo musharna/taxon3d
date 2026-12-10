@@ -13,6 +13,10 @@ wording of every reason, the field each reason quotes (the species read, the sub
 verdict, the photo's identity), and the whole `fragment` check could change with no test failing.
 Every test here compares a whole value, so a change to any of those fails one of them.
 
+The nine mutants those tests still left alive all changed the `True` in `.get("ok", True)`,
+which only a check result with no `ok` reaches, and which passed it. The function no longer has
+that default; the last section of this file holds its regression test.
+
 Two of the tests go through the function's one caller, the gallery script, so the result is also
 read where it lands: in the manifest. No test here reaches the network or a GPU. The model client
 is a stub that answers each forced tool call from a table, and the BioCLIP classifier is replaced
@@ -339,3 +343,81 @@ def test_rejudging_independence_twice_records_the_reason_once(tmp_path, monkeypa
         summary = gallery_qa.independence_only("zea_mays", input_photo_ids=inputs)
         assert summary == {"slug": "zea_mays", "n": 3, "flipped": ["2.jpg", "3.jpg"]}
         assert json.loads(manifest.read_text()) == rejudged
+
+
+# --- a check that was run but gave no verdict ------------------------------------------------
+#
+# Composition, species, subject and independence each answer with one flag: `isolated` for the
+# first, `ok` for the others. A result without its flag has not approved the photo. The function
+# used to pass it all the same, through `.get("ok", True)` and a bare `.get("isolated")`. That
+# is the reading #147 removed from the manifest's `passed_qa`, where "nobody judged it" and
+# "judged and passed" were one value. No check returns such a result today, so these inputs are
+# written by hand.
+
+
+def _without(result: dict, flag: str) -> dict:
+    return {key: value for key, value in result.items() if key != flag}
+
+
+@pytest.mark.parametrize(
+    ("check", "flag", "objecting", "approving", "reason", "reason_for_nothing"),
+    [
+        (
+            "composition",
+            "isolated",
+            _COMPOSITION_ISOLATED,
+            _COMPOSITION_WHOLE,
+            _ISOLATED,
+            _ISOLATED,
+        ),
+        (
+            "species",
+            "ok",
+            _SPECIES_MISMATCH,
+            _SPECIES_MATCH,
+            _SPECIES_MAIZE,
+            "species mismatch — reads as None, not the claimed taxon",
+        ),
+        (
+            "subject",
+            "ok",
+            _SUBJECT_OTHER,
+            _SUBJECT_MATCH,
+            _SUBJECT_HERON,
+            "subject is None (None), not the claimed organism in the expected form",
+        ),
+        (
+            "independence",
+            "ok",
+            _IS_AN_INPUT,
+            _INDEPENDENT,
+            _INPUT_27005174,
+            "this photo IS a reconstruction input (None) — showing it as the reference is circular",
+        ),
+    ],
+    ids=["composition", "species", "subject", "independence"],
+)
+def test_a_check_that_gave_no_verdict_fails_the_photo(
+    check, flag, objecting, approving, reason, reason_for_nothing
+):
+    # The check's own objection with only its flag missing: what it found is still on record,
+    # but it never said pass or fail.
+    assert qa(**{check: _without(objecting, flag)}) == {"passed": False, "reasons": [reason]}
+    # A result that says nothing at all. It fails under the wording of a judged failure (there
+    # is no separate "no verdict" wording), with None where the detail would be.
+    assert qa(**{check: {}}) == {"passed": False, "reasons": [reason_for_nothing]}
+    # The same check with its flag present and approving still passes.
+    assert qa(**{check: approving}) == _PASS
+
+
+def test_an_independence_check_that_abstains_has_given_its_verdict_and_passes():
+    """With no reconstruction inputs on record `assess_independence` abstains, and says so with
+    an explicit `ok: True`, so that a run which could not load the inputs does not hide every
+    reference photo. That is a verdict, not a missing one."""
+    photo = {"photo_id": 27005174, "url": f"{_INAT}/27005174/medium.jpg"}
+    abstained = reference_qa.assess_independence(**photo, input_photo_ids=set())
+    assert abstained == {"ok": True, "identity": None, "abstained": True}
+    assert qa(independence=abstained) == _PASS
+    # The same photo, once its id is on record as an input, fails.
+    found = reference_qa.assess_independence(**photo, input_photo_ids={"inat:27005174"})
+    assert qa(independence=found) == {"passed": False, "reasons": [_INPUT_27005174]}
