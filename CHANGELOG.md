@@ -36,6 +36,18 @@ design spec (internal).
   taxon whose first five results are all usable is sourced exactly as before.
   Found while pinning the function's 37 surviving mutants with exact-value
   tests.
+- **The photo grader read a yes/no flag that was not a boolean by its
+  truthiness (#195).** `_parse_grade` passed the three flags of a
+  `record_input_grade` call (`background_ok`, `view_matches_recipe`,
+  `fill_ok`) through `bool()`, so a call that sent the string `"false"` or
+  `"no"` came back as a yes, with no "VLM: … is false" reason in the grade,
+  and a `null` came back as a no the grader never gave. A flag that is not a
+  JSON boolean is now refused like the call's other malformed fields (a
+  `ValueError` naming the flag and the type it carries), so the input advisor
+  records `vlm_error: ValueError` for that photo and falls back to its
+  heuristic verdict, as it already did for a growth form or verdict outside
+  the tool's enum. Calls whose flags are booleans are unchanged. Found while
+  pinning the function's 35 surviving mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
