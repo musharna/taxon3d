@@ -48,6 +48,21 @@ design spec (internal).
   heuristic verdict, as it already did for a growth form or verdict outside
   the tool's enum. Calls whose flags are booleans are unchanged. Found while
   pinning the function's 35 surviving mutants with exact-value tests.
+- **A negative accessor index in a GLB was read from the end of the accessor
+  list (#195).** `mesh_lod.triangle_count` checked each `indices` and
+  `POSITION` reference only against the number of accessors, and Python reads
+  a negative list index from the end. So `"indices": -1` counted the file's
+  last accessor, whatever it held, as that primitive's triangles, and a
+  number that reached back past the start of the list (any negative one, in a
+  file with no accessors) raised a bare `IndexError`. `check_lod` takes both
+  sides of its 2% triangle floor from this count: a 100,000-triangle source
+  that said `"indices": -1` and whose last accessor held 90 elements read as
+  30 triangles, under the 1,000 below which the floor is waived, and an LOD
+  that kept 300 of them was accepted. A negative reference now names no
+  accessor, the same as one past the end: the primitive is counted from its
+  vertices, or not at all when `POSITION` names none either. A file whose
+  references are all in range counts exactly as before. Found while pinning
+  the function's 44 surviving mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
