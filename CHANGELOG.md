@@ -154,6 +154,29 @@ design spec (internal).
   transparency. Textures with an alpha channel and opaque textures encode to
   the same bytes as before. Found while pinning the function's 70 surviving
   mutants with exact-value tests.
+- **A long `Retry-After` held an image-to-3D request for as long as the provider
+  said (#195).** `image3d._send_with_retry` slept the header's number as given,
+  on each retry, so a maintenance page's `Retry-After: 3600` held one fal,
+  Replicate or NVS request for four hours before its 503 came back. The budget
+  of the generate functions (300 s by default) is only checked between polls,
+  so it could not cut the wait short; and a value of 9223372037 or more raised
+  `OverflowError` from `time.sleep`. The wait is now the header's number up to
+  60 s: a longer one waits 60 s and asks again, so a provider that keeps asking
+  for more gets its error back after four waits, 240 s. One case is worse than
+  before: a request the provider would have served after more than four minutes
+  used to complete, however long that took, and now fails at that point. Waits
+  of a minute or less are unchanged.
+- **A `Retry-After` of digits that are not ASCII ended an image-to-3D job with a
+  `ValueError` (#195).** The fal, Replicate and NVS transports retry through
+  `image3d._send_with_retry`, which read the header as a wait whenever
+  `str.isdigit()` was true of it. That is also true of "²" or "①", which
+  `float()` cannot read, so a 429, 500, 502, 503 or 504, or a flaky 403,
+  carrying one raised `ValueError: could not convert string to float` instead
+  of being retried. Only ASCII digits (HTTP's delay-seconds) are now read as a
+  wait; any other value leaves the exponential backoff in place, as an
+  HTTP-date already did. Digits of other scripts that `float()` could read ("٣"
+  was a 3 s wait) now get the backoff too. Found while pinning the function's
+  38 surviving mutants with exact-value tests.
 - **A composition check with no verdict passed the reference photo (#195).**
   `assess_composition` read every `record_composition` call that did not say
   `isolated_part` as "whole organism", so a call with no `shows` (an empty
