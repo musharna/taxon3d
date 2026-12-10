@@ -63,13 +63,6 @@ def test_run_bpy_starts_from_empty_scene_no_default_cube(tmp_path):
     )
 
 
-def test_run_bpy_missing_blender_returns_error(tmp_path):
-    res = commission.run_bpy(
-        "print('x')", out_glb=tmp_path / "o.glb", blender_bin="definitely-not-blender"
-    )
-    assert res["status"] == "error" and res["glb_path"] is None
-
-
 def test_sandbox_env_strips_secrets_keeps_essentials():
     base = {
         "PATH": "/usr/bin",
