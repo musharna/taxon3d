@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **An image naming a bufferView the file does not have was relabelled as
+  WebP, or stopped the export (#195).** `texture_downscale.downscale_glb`
+  skipped an image whose `bufferView` index was past the last view and checked
+  nothing else about it. An index of -1 passed, and Python read it as the last
+  view: the image was counted as resized and relabelled `image/webp` while no
+  view's bytes had changed. Any other negative index, and one that is not an
+  integer (`"1"`, `1.0`), raised an IndexError or TypeError; the public export
+  catches ValueError there to name the asset, so these ended it with a
+  traceback that names none. Such an image is now skipped and its entry left
+  as it came, as an index past the end already was, and a file with nothing
+  else to shrink is returned untouched. Files whose images name real views are
+  unchanged. Found while pinning the function's 70 surviving mutants with
+  exact-value tests.
 - **A texture whose transparency is not an alpha channel came back opaque
   (#195).** `texture_downscale.downscale_glb`, which shrinks textures for the
   public export and the texture LOD, chose between RGBA and RGB by looking for

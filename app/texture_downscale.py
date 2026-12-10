@@ -117,7 +117,10 @@ def downscale_glb(
     skipped = 0
     for image in images:
         bv = image.get("bufferView")
-        if bv is None or bv >= len(views):
+        # Read an image only when its index names one of this file's views. An image kept at a
+        # URI has none, and an index past the end, below zero or not an integer names no view:
+        # Python would take -1 for the last one.
+        if type(bv) is not int or not 0 <= bv < len(views):
             skipped += 1
             continue
         v = views[bv]

@@ -458,10 +458,11 @@ def test_images_that_are_not_embedded_are_skipped():
     assert stats == {"resized": 1, "skipped": 2, "bytes_saved": _saved(glb, out)}
 
 
-@pytest.mark.parametrize("index", [2, 9], ids=repr)
+@pytest.mark.parametrize("index", [2, 9, -1, -3, "1", 1.0, True, [1]], ids=repr)
 def test_an_image_whose_bufferview_is_not_one_of_the_files_views_is_skipped(index):
-    """The file has views 0 and 1. An index past them names no view: the image cannot be read,
-    so its entry is left exactly as it came. 2 is the first index that is one too many."""
+    """The file has views 0 and 1. An index past them, before them, or that is not an integer
+    names no view: the image cannot be read, so its entry is left exactly as it came. Python
+    would have read -1 as "the last view", and True as 1."""
     views, blob = _views([GEOMETRY, WIDE])
     gltf = {
         "asset": {"version": "2.0"},
