@@ -139,12 +139,16 @@ def triangle_count(data: bytes) -> int:
         for prim in mesh.get("primitives", []):
             if prim.get("mode", 4) != 4:  # only TRIANGLES
                 continue
+            # A reference names an accessor only inside [0, len). The lower bound is not
+            # redundant: Python reads accessors[-1] from the END of the list, so with the upper
+            # bound alone a negative reference counted some other accessor's elements as this
+            # primitive's triangles, or raised IndexError.
             idx = prim.get("indices")
-            if idx is not None and idx < len(accessors):
+            if idx is not None and 0 <= idx < len(accessors):
                 total += accessors[idx].get("count", 0) // 3
             else:
                 pos = prim.get("attributes", {}).get("POSITION")
-                if pos is not None and pos < len(accessors):
+                if pos is not None and 0 <= pos < len(accessors):
                     total += accessors[pos].get("count", 0) // 3
     return total
 

@@ -106,6 +106,15 @@ def _accessor(js: dict, binb: bytes, idx: int) -> np.ndarray:
         raise ValueError(
             f"interleaved GLB not supported (byteStride={stride}); accessor {idx} is strided"
         )
+    # count and the two offsets are the file's own claims, and all that is known of them so
+    # far is that they are non-negative integers. Compare the range they add up to with the
+    # bytes that are there: left to np.frombuffer, a range the chunk lacks is a ValueError
+    # that names nothing, and one past a C ssize_t is an OverflowError, not a ValueError.
+    size = count * nc * np.dtype(dtype).itemsize
+    _need(
+        off + size <= len(binb),
+        f"accessors[{idx}] needs {size} bytes from byte {off} of a {len(binb)}-byte BIN chunk",
+    )
     arr = np.frombuffer(binb, dtype=dtype, count=count * nc, offset=off)
     return arr.reshape(count, nc).astype(np.float64)
 

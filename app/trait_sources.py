@@ -145,17 +145,26 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
 def literature_grounded_traits(
     taxon: str, *, search_fn, resolve_fn, llm_client, max_pubs: int = 5
 ) -> list[dict]:
-    """llm-tier traits: for each of up to max_pubs publications, resolve its source text and
-    have the LLM extract only traits it can quote from that text. Citation = the publication."""
+    """llm-tier traits: read up to max_pubs of the publications search_fn finds, in its order.
+    To read one is to resolve its source text and have the LLM extract only traits it can
+    quote from that text. A publication with no text or nothing to cite costs no LLM call and
+    does not count toward max_pubs; once max_pubs have been read, no later one is resolved.
+    Citation = the publication."""
     traits: list[dict] = []
     seen_keys: set[str] = set()
-    for pub in (search_fn(taxon) or [])[:max_pubs]:
+    # max_pubs caps the publications read (one LLM call each), not the search results looked
+    # at: a result that is passed over must not use up a reading.
+    read = 0
+    for pub in search_fn(taxon) or []:
+        if read >= max_pubs:
+            break
         text = resolve_fn(pub)
         if not text:
             continue
         citation = pub.get("doi") or pub.get("pmid") or pub.get("title")
         if not citation:
             continue
+        read += 1
         resp = llm_client.messages.create(
             model=JUDGE_MODEL,
             max_tokens=1500,
