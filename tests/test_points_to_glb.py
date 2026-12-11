@@ -218,3 +218,22 @@ def test_a_file_with_no_vertices_is_refused_by_name_and_one_vertex_is_enough(tmp
     positions, colors = _points(points_to_glb(_ply(tmp_path / "one.ply", one)))
     assert np.array_equal(positions, one)
     assert colors is None
+
+
+def test_a_flat_drawing_is_refused_as_no_point_cloud_and_a_cloud_still_converts(tmp_path):
+    """trimesh reads a DXF as a 2-D Path2D: vertices with two columns, no colours and no
+    `visual` at all. It must reach the (N,3) check and be refused with the module's error, not
+    leak an AttributeError from the colour lookup on the way."""
+    drawing = tmp_path / "line.dxf"
+    drawing.write_text(
+        "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n"
+        "10\n0.0\n20\n0.0\n30\n0.0\n11\n1.0\n21\n2.0\n31\n0.0\n0\nENDSEC\n0\nEOF\n"
+    )
+    with pytest.raises(PointsConvertError) as refused:
+        points_to_glb(str(drawing))
+    assert str(refused.value) == "expected an (N,3) vertex array, got shape (2, 2)"
+
+    verts = _eighths(2)
+    positions, colors = _points(points_to_glb(_ply(tmp_path / "c.ply", verts)))
+    assert np.array_equal(positions, verts)
+    assert colors is None
