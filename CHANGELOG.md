@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **A scan sent in as a mesh with no colour came out grey (#195).**
+  `points_to_glb` turns a `.ply` or `.xyz` scan into the point-cloud GLB the
+  site shows (`scripts/source_scans.py --render points`). For a mesh file it
+  took the points' colours from trimesh's `vertex_colors`, which, for a mesh
+  whose file holds no colour, is trimesh's default grey (102, 102, 102) for
+  every vertex. That grey was written into the GLB as the scan's own colour, so
+  such a scan was drawn dark grey where the same points saved as a cloud were
+  drawn in the viewer's default white. A mesh's colours are now read only when
+  its file defines some; a mesh with vertex or face colours, and every cloud,
+  converts exactly as before. GLBs already hosted are not re-converted. Found
+  while pinning the function's 33 surviving mutants with exact-value tests.
 - **A gallery check that returned no verdict passed the photo (#195).**
   `qa_reference_image` turns the gallery QA checks' results into the
   `passed_qa` a manifest records. It read a species, subject or independence

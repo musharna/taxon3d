@@ -140,6 +140,25 @@ def test_a_mesh_sources_face_colours_become_its_points_colours(tmp_path):
     assert np.array_equal(colors, np.repeat(face_rgba, 3, axis=0))
 
 
+def test_a_mesh_source_with_no_colour_gives_points_with_no_colour(tmp_path):
+    """trimesh answers `vertex_colors` on a mesh that has none with its default grey
+    (102, 102, 102, 255) for every vertex; that grey was written into the GLB as the scan's
+    colour. The same points as a cloud have always come out with no colour."""
+    verts = _eighths(6, offset=4)
+    mesh = _ply(tmp_path / "m.ply", verts, faces=_TWO_TRIANGLES)
+    positions, colors = _points(points_to_glb(mesh))
+    assert np.array_equal(positions, verts)
+    assert colors is None
+    cloud_positions, cloud_colors = _points(points_to_glb(_ply(tmp_path / "c.ply", verts)))
+    assert np.array_equal(cloud_positions, verts)
+    assert cloud_colors is None
+    # Positive control: the same mesh with vertex colours still gives its points those colours.
+    coloured = _ply(tmp_path / "mc.ply", verts, colors=_RGBA, faces=_TWO_TRIANGLES)
+    positions, colors = _points(points_to_glb(coloured))
+    assert np.array_equal(positions, verts)
+    assert np.array_equal(colors, _RGBA)
+
+
 def test_a_textured_mesh_source_gives_points_with_no_colour(tmp_path):
     """A PLY with texture coordinates loads with TextureVisuals, which has no vertex colours."""
     verts = _eighths(6, offset=3)

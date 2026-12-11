@@ -92,7 +92,8 @@ def points_to_glb(
     Raises PointsConvertError if the asset has no vertices. A mesh source is accepted —
     its vertices become the point set (still faithful to the scan). Clouds larger than
     max_points are randomly subsampled (fixed seed → reproducible) so the GLB stays
-    web-renderable; vertex colours, when present, are preserved through the subsample.
+    web-renderable; vertex colours, when present, are preserved through the subsample, and a
+    source with none gives points with none.
 
     up_axis: source up-axis. Default None keeps coordinates as-is. "z" handles +Z-up scans
     (e.g. Crops3D field LiDAR) by rotating −90° about X (Z→Y) and recentring, so the plant
@@ -108,10 +109,11 @@ def points_to_glb(
     if getattr(loaded, "colors", None) is not None and len(loaded.colors) == len(verts):
         colors = np.asarray(loaded.colors)
     else:
+        # A mesh's colours. ColorVisuals answers vertex_colors with trimesh's default grey for
+        # every vertex when the file has none, so it is read only when colours are defined.
         visual = getattr(loaded, "visual", None)
-        vc = getattr(visual, "vertex_colors", None) if visual is not None else None
-        if vc is not None and len(vc) == len(verts):
-            colors = np.asarray(vc)
+        if isinstance(visual, trimesh.visual.ColorVisuals) and visual.defined:
+            colors = np.asarray(visual.vertex_colors)
 
     return array_to_glb(verts, colors, max_points=max_points, seed=seed, up_axis=up_axis)
 
