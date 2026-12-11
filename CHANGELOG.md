@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **`pytest -q` after the README quick start failed four tests.** The
+  `*_crops_wired` tests skip a reference photo only when the corpus is absent,
+  and took "corpus present" from `data/assets` existing. That directory is
+  created by importing `app.database` and filled with demo GLBs by
+  `python -m app.seed`, so following the README's Quick start and then its
+  Tests section failed four tests on a missing `data/assets/reference/*.jpg`.
+  The check now looks at the directory the entry points into, which only the
+  corpus provides; with the corpus present, a missing photo still fails.
 - **One semantic verdict that could not be written lost the rest of its
   chunk (#195).** `semantic.evaluate_outputs` caught a failed database write
   as that output's error and went on, but the failed flush had already rolled
