@@ -56,9 +56,12 @@ would need an independent check (held-out Chamfer where scans exist, or a blind 
 ```
 set -a; . /path/to/.env; set +a           # OPENROUTER_API_KEY (+ ANTHROPIC_API_KEY in env)
 BIO3D_DATABASE_URL="sqlite:///<copy-of-study.db>" PYTHONPATH="$(pwd)" \
-  .venv/bin/python -u scripts/run_dgen.py --model google/gemini-3.1-pro-preview --max-rounds 3
+  .venv/bin/python -u scripts/run_dgen.py --model google/gemini-3.1-pro-preview --max-rounds 3 --apply
 # resume after an interruption: add --run-id <id> (skips taxa already committed)
 ```
+
+`--apply` was added on 2026-12-11: the shared write guard (`app/dbguard.py`) makes the script a
+dry run without it, printing its write target and exiting 2 before writing anything.
 
 The best refined output per taxon is promoted (in the copy DB) as a votable `source="commissioned"`
 output under generator `openrouter-google-gemini-3-1-pro-preview-dgen` (paradigm `procedural_llm`), so it

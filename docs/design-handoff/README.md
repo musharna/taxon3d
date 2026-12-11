@@ -15,7 +15,7 @@ The prototype is built as a "Design Component" (`.dc.html`) that runs on a small
 The one file worth reusing directly is **`viewer.js`** — see the "3D Viewer" section; it is framework-agnostic and wraps `<model-viewer>` / 3Dmol.js.
 
 ### How to open the prototype
-Open `Taxon3D v2.dc.html` in a browser (it loads `support.js` and `viewer.js` from the same folder, plus `<model-viewer>`, fonts, and 3Dmol.js from CDNs). Navigate via the sidebar; toggle theme via the button at the sidebar bottom.
+Open `Bio 3D Arena v2.dc.html` in a browser (it loads `support.js` and `viewer.js` from the same folder, plus React, `<model-viewer>`, fonts, and 3Dmol.js from CDNs, so it needs network access). The file still carries the project's pre-rename name. Navigate via the sidebar; toggle theme via the button at the sidebar bottom.
 
 ---
 
@@ -276,7 +276,7 @@ Reference captures of each screen live in `screenshots/` (dark theme). They show
 *(The arena's live 3D viewer stages sit below the fold and load real GLB assets; the capture shows the top of the screen. See the app for the full stages.)*
 
 ## Files
-- **`Taxon3D v2.dc.html`** — the complete prototype (all screens, shell, logic). This is the source of truth for layout, copy, and behavior. The template markup is between `<x-dc>…</x-dc>`; the logic is the `class Component extends DCLogic { … }` block near the bottom (~line 960+). Theme tokens live in the `themeVars`/`vars` getter (~line 1495). Nav structure is in the sidebar-groups builder (~line 1008).
+- **`Bio 3D Arena v2.dc.html`** — the complete prototype (all screens, shell, logic). This is the source of truth for layout, copy, and behavior. The template markup is between `<x-dc>…</x-dc>`; the logic is the `class Component extends DCLogic { … }` block near the bottom (~line 960+). Theme tokens live in `varsObj()` (~line 1494), bound to the template as `vars`. Nav structure is in the sidebar-groups builder (~line 1008).
 - **`viewer.js`** — the reusable 3D viewer registry (`window.Taxon3DViewer`). Reuse in production.
 - **`support.js`** — the prototype runtime only. **Do not ship.** Included so the HTML opens standalone.
 - **`DESIGN_SYSTEM.md`** — supplementary notes on the visual system (if present).

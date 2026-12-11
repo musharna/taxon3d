@@ -87,9 +87,12 @@ To _earn_ gate on a re-run:
 cp data/study/arena-study.db <copy>                    # never serve/score the real study DB
 BIO3D_DATA_DIR=<mvp-assets-root> BIO3D_DATABASE_URL="sqlite:///<copy>" \
   BIO3D_SEMANTIC_ADMISSIBILITY_MODE=off PYTHONPATH="$(pwd)" \
-  .venv/bin/python scripts/score_semantic.py
+  .venv/bin/python scripts/score_semantic.py --apply
 # then cross-tab admissibility(predicate='semantic') vs completeness.category and output_flag
 ```
+
+`--apply` was added on 2026-12-11: the shared write guard (`app/dbguard.py`) makes the script a
+dry run without it, printing its write target and exiting 2 before writing anything.
 
 ---
 
@@ -143,7 +146,7 @@ verdicts, so the flip is inert. `advisory` and `off` remain available via the en
 cp <study-copy>.db <copy2>.db                          # a copy of the study DB, never the real one
 BIO3D_DATA_DIR=<mvp-assets-root> BIO3D_DATABASE_URL="sqlite:///<copy2>" \
   BIO3D_SEMANTIC_ADMISSIBILITY_MODE=off PYTHONPATH="$(pwd)" \
-  .venv/bin/python scripts/score_semantic.py           # VERSION=semantic-v2 → scores all, stamps v2
+  .venv/bin/python scripts/score_semantic.py --apply   # VERSION=semantic-v2 → scores all, stamps v2
 # cross-tab: rejects on completeness.category='complete' not in output_flag = candidate FPs;
 # eyeball each candidate's renders/<id>_turntable.png before calling it a true FP (304 = 2 trees).
 ```

@@ -54,7 +54,8 @@ Attempted 2026-06-26.
 
   Code: added `PINE_ASSETS` / `ARABIDOPSIS_ASSETS` + `CROPS["pinus"]` / `CROPS["arabidopsis"]`
   to `scripts/generate_sketchfab.py`; ingested via
-  `.venv/bin/python scripts/generate_sketchfab.py --crop {pinus,arabidopsis} --no-score`
+  `.venv/bin/python scripts/generate_sketchfab.py --crop pinus --no-score`, then the same with
+  `--crop arabidopsis` (one crop per run: `--crop` takes a single value)
   (live Sketchfab download + Blender glTF→GLB convert). `--no-score` because the recon scorer
   microservice was not running; objects are hosted regardless and can be backfilled by rescore_all.
 

@@ -112,6 +112,11 @@ timeout 300 .venv/bin/python scripts/paper/cprime_export.py \
   && echo "study DB untouched" || echo "ERROR: study DB was modified"
 ```
 
+Correction 2026-12-11, procedure only (no hypothesis, sample or analysis changes): as registered,
+`tee` opens `data/paper/cprime/export_counts.json` before the export has created
+`data/paper/cprime`, so in a fresh checkout the counts print but are not saved. Run
+`mkdir -p data/paper/cprime` in place of the first line.
+
 The export refuses to run if any sampled output has no cached contact sheet, because skipping one
 would invalidate the inclusion probability recorded for its stratum. As of 2026-09-06, 9 of the
 286 sampled outputs need a sheet rendered first (23 across the whole frame of 784):
@@ -137,4 +142,3 @@ timeout 200 Rscript scripts/paper/fig_cprime_ppv.R \
 
 Nothing in this study writes to the database, and no script here imports a write guard because
 none writes.
-
