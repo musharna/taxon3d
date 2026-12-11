@@ -139,3 +139,31 @@ def test_inserting_a_child_pointing_at_a_missing_parent_is_refused():
     finally:
         db.rollback()
         db.close()
+
+
+def test_suspending_enforcement_leaves_every_pooled_connection_enforcing():
+    """`foreign_keys_suspended` turns enforcement off on the connection its session holds, and
+    the commit at the end hands that connection back to the pool. Turning it on again through
+    the session set it on whichever connection the session checked out next, so the one that
+    was turned off went back to the pool with enforcement off and every later test that drew
+    it ran without foreign keys. Idle connections are put in the pool first, so the next
+    checkout is not the connection just returned (the pool hands them out oldest first)."""
+    from tests.factories import foreign_keys_suspended
+
+    idle = [engine.connect() for _ in range(3)]
+    for conn in idle:
+        conn.close()
+    with SessionLocal() as db:
+        with foreign_keys_suspended(db):
+            # Control: enforcement really was off inside the block.
+            assert db.execute(text("PRAGMA foreign_keys")).scalar() == 0
+
+    pooled = [engine.connect() for _ in range(engine.pool.checkedin())]
+    try:
+        assert [c.execute(text("PRAGMA foreign_keys")).scalar() for c in pooled] == [1] * len(
+            pooled
+        )
+        assert len(pooled) >= 3
+    finally:
+        for conn in pooled:
+            conn.close()

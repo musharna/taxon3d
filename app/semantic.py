@@ -198,7 +198,11 @@ def evaluate_outputs(db: Session, work, *, client, sheet_for, emit_flags: bool) 
     acceptance run reads these rows regardless of mode). Fail-loud per output: an unreadable sheet
     or a VLM error is recorded and the batch continues. If emit_flags AND the verdict rejects, also
     record a NON-HIDING advisory OutputFlag (sentinel threshold) so a human sees it in the ⚑ queue.
-    Caller commits."""
+    An output's verdict and flag are written in one SAVEPOINT, so a write that fails undoes that
+    output's rows only and is one error like the others. Caller commits. On SQLite, when nothing
+    was written earlier in the caller's transaction, pysqlite opens the transaction at the first
+    SAVEPOINT, so releasing it commits: those writes are then durable per output, and a caller's
+    rollback does not undo them."""
     from .structural import upsert_verdict  # function-local: avoids importing numpy in Task-1 core
 
     scored = errors = flagged = 0
@@ -213,16 +217,25 @@ def evaluate_outputs(db: Session, work, *, client, sheet_for, emit_flags: bool) 
             png = sheet_for(oid)
             result = score_semantic(client, png, taxon=item.get("taxon"))
             verdict = verdict_from_code(result["verdict"], result.get("note", ""))
-            upsert_verdict(db, oid, "semantic", verdict, VERSION)
-            scored += 1
-            if emit_flags and not verdict.admit:
-                flags.record_flag(
-                    db, oid, SEMANTIC_FLAG_SESSION, verdict.reason, ADVISORY_NO_HIDE_THRESHOLD
-                )
-                flagged += 1
+            flag = emit_flags and not verdict.admit
+            # One SAVEPOINT per output: a write that fails (an output deleted since the work
+            # list was built fails its foreign key) rolls back this output's verdict and flag
+            # only. Without it the failed flush left the session's transaction rolled back, so
+            # every later output paid for its VLM call and then failed, and the caller's commit
+            # raised, losing the verdicts written before it.
+            with db.begin_nested():
+                upsert_verdict(db, oid, "semantic", verdict, VERSION)
+                if flag:
+                    flags.record_flag(
+                        db, oid, SEMANTIC_FLAG_SESSION, verdict.reason, ADVISORY_NO_HIDE_THRESHOLD
+                    )
         except Exception as e:  # noqa: BLE001 — fail-loud per output, never abort the batch
             errors += 1
             failures.append({"output_id": oid, "error": repr(e)})
+            continue
+        scored += 1
+        if flag:
+            flagged += 1
     return {"scored": scored, "errors": errors, "flagged": flagged, "failures": failures}
 
 

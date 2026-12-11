@@ -10,6 +10,24 @@ design spec (internal).
 
 ### Fixed
 
+- **One semantic verdict that could not be written lost the rest of its
+  chunk (#195).** `semantic.evaluate_outputs` caught a failed database write
+  as that output's error and went on, but the failed flush had already rolled
+  back the session's transaction. An output deleted after
+  `scripts/score_semantic.py` built its work list (each output costs a render
+  and a VLM call, so a run can take hours) fails its verdict's foreign key:
+  every later output in the 25-output chunk then paid for its VLM call and
+  failed, the chunk's summary still counted the verdicts written before it,
+  and the script's commit raised, so those were lost too and the run stopped.
+  A failed write of the advisory flag left the verdict behind without it: the
+  output counted as scored and as an error, and, holding a current verdict, was
+  never queued again, so its flag was never written. Each output's verdict and
+  flag are now written in one SAVEPOINT: a write that fails undoes that
+  output's rows only, it is one error, and the run goes on. On the SQLite
+  database the script uses, each output's rows are now committed when the
+  output finishes rather than at the end of its chunk, so a killed run loses
+  at most the output in flight. Found while pinning the function's 31
+  surviving mutants with exact-value tests.
 - **A scan sent in as a mesh with no colour came out grey (#195).**
   `points_to_glb` turns a `.ply` or `.xyz` scan into the point-cloud GLB the
   site shows (`scripts/source_scans.py --render points`). For a mesh file it
