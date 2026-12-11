@@ -68,12 +68,16 @@ def foreign_keys_suspended(db):
     db.commit()  # end any open transaction; the pragma below is ignored inside one
     db.execute(text("PRAGMA foreign_keys=OFF"))
     if db.execute(text("PRAGMA foreign_keys")).scalar() == 0:
+        # The pragma is per connection, and the commit below hands this one back to the pool.
+        # Restoring it through `db` set it on whichever connection the session checked out
+        # next and left this one off for every later test that drew it, so restore it here.
+        raw = db.connection().connection.dbapi_connection
         try:
             yield
             db.commit()
         finally:
-            db.execute(text("PRAGMA foreign_keys=ON"))
-            db.commit()
+            db.rollback()  # a no-op after the commit; ends what a failed block left open
+            raw.execute("PRAGMA foreign_keys=ON")
         return
 
     # A transaction is already open, so `foreign_keys` is silently ignored — which is why
