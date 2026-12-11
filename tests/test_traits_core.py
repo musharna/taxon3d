@@ -149,3 +149,35 @@ def test_parse_traits_quotes_an_invalid_verdict_in_its_message():
         NS(content=[_tool({"traits": [{"trait_key": "spadix"}]})]), "invalid verdict: None"
     )
     assert traits.parse_traits(NS(content=[_tool({"traits": _ROWS})]), _RUBRIC) == _PARSED
+
+
+def test_parse_traits_refuses_a_rationale_that_is_not_a_string():
+    # A dict rationale used to be returned as is, and trait_judge.run_batch's insert of it
+    # failed at the database, dropping every verdict of the output; D-Gen carried it to
+    # ingest_best's write after its last round. It is now a bad response at the parser.
+    rows = [{"trait_key": "spadix", "verdict": "absent", "rationale": {"why": "hidden"}}]
+    _raises_exactly(
+        NS(content=[_tool({"traits": rows})]),
+        "record_traits: rationale for 'spadix' is dict, not a string",
+    )
+    rows = [{"trait_key": "leaf_shape", "verdict": "absent", "rationale": 3}]
+    _raises_exactly(
+        NS(content=[_tool({"traits": rows})]),
+        "record_traits: rationale for 'leaf_shape' is int, not a string",
+    )
+    # a null rationale is no rationale, as an absent one is; a row outside the rubric is
+    # ignored before its rationale is read; a string rationale is kept as given
+    rows = [
+        {"trait_key": "spadix", "verdict": "absent", "rationale": None},
+        {"trait_key": "stem", "verdict": "absent", "rationale": ["not", "read"]},
+        {"trait_key": "leaf_shape", "verdict": "present_correct", "rationale": " ovate "},
+    ]
+    assert traits.parse_traits(NS(content=[_tool({"traits": rows})]), _RUBRIC) == [
+        {"trait_key": "spadix", "trait_class": "presence", "verdict": "absent", "rationale": ""},
+        {
+            "trait_key": "leaf_shape",
+            "trait_class": "organ_shape",
+            "verdict": "present_correct",
+            "rationale": " ovate ",
+        },
+    ]
