@@ -19,7 +19,7 @@ from app.database import SessionLocal, init_db
 from app.flags import record_flag
 from app.models import Admissibility, ModelOutput, OutputFlag
 from app.semantic import SEMANTIC_TOOL, VERSION, _build_messages, evaluate_outputs
-from tests.factories import make_outputs
+from tests.factories import delete_outputs, make_outputs
 
 
 def setup_module(_m):
@@ -330,3 +330,101 @@ def test_an_empty_work_list_scores_nothing():
         summary = evaluate_outputs(db, [], client=client, sheet_for=_sheet, emit_flags=True)
         assert summary == {"scored": 0, "errors": 0, "flagged": 0, "failures": []}
         assert client.requests == []
+
+
+def test_an_output_whose_verdict_cannot_be_written_does_not_cost_the_rest_of_the_batch():
+    """Regression (#195): an output deleted after the work list was built (a run takes a render
+    and a VLM call per output, so this can be hours) fails its verdict's foreign key. That
+    failure used to leave the session's transaction rolled back: every later output in the
+    chunk paid for its judge call and then failed, the summary still counted the verdicts
+    written before it, and the caller's commit raised, so they were lost too. Now only that
+    output fails, and the outputs on either side of it are written and committed."""
+    with SessionLocal() as db:
+        before, gone, after = (o.id for o in make_outputs(db, 3))
+        work = [{"output_id": o, "taxon": None} for o in (before, gone, after)]
+        delete_outputs(db, [gone])
+        client = _ScriptedClient(
+            {
+                _sheet(before): {"verdict": "multiple", "note": "two"},
+                _sheet(gone): {"verdict": "ok", "note": "whole"},
+                _sheet(after): {"verdict": "sub_part", "note": "a leaf"},
+            }
+        )
+        summary = evaluate_outputs(db, work, client=client, sheet_for=_sheet, emit_flags=True)
+        failures = summary.pop("failures")
+        assert summary == {"scored": 2, "errors": 1, "flagged": 2}
+        assert [f["output_id"] for f in failures] == [gone]
+        # The driver's own message, past the repr's opening; the rest names SQL and parameters.
+        assert failures[0]["error"].startswith(
+            "IntegrityError('(sqlite3.IntegrityError) FOREIGN KEY constraint failed"
+        )
+        db.commit()
+
+    with SessionLocal() as db:
+        assert _rows(db, [before, gone, after]) == {
+            before: (False, "multiple", {"code": "multiple", "note": "two"}, VERSION),
+            after: (False, "sub_part", {"code": "sub_part", "note": "a leaf"}, VERSION),
+        }
+        assert _flags(db, [before, gone, after]) == {
+            before: [("semantic-v2", "multiple")],
+            gone: [],
+            after: [("semantic-v2", "sub_part")],
+        }
+
+
+def test_an_output_whose_flag_cannot_be_written_keeps_no_verdict_and_is_queued_again(
+    monkeypatch,
+):
+    """Regression (#195): the verdict and the advisory flag are one output's writes. When the
+    flag failed after the verdict was written, the verdict stayed: the output was counted as
+    both scored and an error, kept a reject with no flag, and, holding a current verdict, was
+    never queued again, so the flag was never written. Now neither write stays, the output is
+    one error only, and the next run picks it up. The next output in the batch is written with
+    its flag. A failing `record_flag` stands in for a locked database."""
+    from sqlalchemy.exc import OperationalError
+
+    from app import flags
+    from app.semantic import enumerate_semantic_work
+
+    with SessionLocal() as db:
+        locked, fine = (o.id for o in make_outputs(db, 2))
+        real_record_flag = flags.record_flag
+
+        def record_flag_locked_for_one(db_, oid, *args):
+            if oid == locked:
+                raise OperationalError("INSERT INTO output_flag", {}, Exception("locked"))
+            return real_record_flag(db_, oid, *args)
+
+        monkeypatch.setattr(flags, "record_flag", record_flag_locked_for_one)
+        client = _ScriptedClient(
+            {
+                _sheet(locked): {"verdict": "not_the_organism", "note": "a blob"},
+                _sheet(fine): {"verdict": "multiple", "note": "a pair"},
+            }
+        )
+        summary = evaluate_outputs(
+            db,
+            [{"output_id": locked, "taxon": None}, {"output_id": fine, "taxon": None}],
+            client=client,
+            sheet_for=_sheet,
+            emit_flags=True,
+        )
+        db.commit()
+
+        assert summary == {
+            "scored": 1,
+            "errors": 1,
+            "flagged": 1,
+            "failures": [
+                {
+                    "output_id": locked,
+                    "error": "OperationalError('(builtins.Exception) locked')",
+                }
+            ],
+        }
+        assert _rows(db, [locked, fine]) == {
+            fine: (False, "multiple", {"code": "multiple", "note": "a pair"}, VERSION),
+        }
+        assert _flags(db, [locked, fine]) == {locked: [], fine: [("semantic-v2", "multiple")]}
+        queued = {w["output_id"] for w in enumerate_semantic_work(db)}
+        assert (locked in queued, fine in queued) == (True, False)
