@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace as NS
+
+import pytest
+
 from app import traits
 
 
@@ -55,3 +59,93 @@ def test_parse_traits_rejects_unknown_verdict():
         assert False, "expected ValueError"
     except ValueError:
         pass
+
+
+# ---- parse_traits, pinned exactly (#195: 28 of its mutants survived the nightly) ----
+
+_RUBRIC = [
+    {"key": "spadix", "trait_class": "presence", "expected": "present"},
+    {"key": "leaf_shape", "trait_class": "organ_shape", "expected": "ovate"},
+]
+_ROWS = [
+    {"trait_key": "leaf_shape", "verdict": "present_wrong", "rationale": "cordate, not ovate"},
+    {"trait_key": "stem", "verdict": "absent", "rationale": "not in the rubric"},
+    {"trait_key": "spadix", "verdict": "not_assessable", "extra": 1},
+]
+_PARSED = [
+    {
+        "trait_key": "leaf_shape",
+        "trait_class": "organ_shape",
+        "verdict": "present_wrong",
+        "rationale": "cordate, not ovate",
+    },
+    {
+        "trait_key": "spadix",
+        "trait_class": "presence",
+        "verdict": "not_assessable",
+        "rationale": "",
+    },
+]
+
+
+def _tool(data, name="record_traits", type_="tool_use"):
+    return NS(type=type_, name=name, input=data)
+
+
+def _raises_exactly(response, message):
+    with pytest.raises(ValueError) as exc:
+        traits.parse_traits(response, _RUBRIC)
+    assert str(exc.value) == message
+
+
+def test_parse_traits_returns_each_rubric_row_exactly_in_the_models_order():
+    out = traits.parse_traits(NS(content=[_tool({"traits": _ROWS})]), _RUBRIC)
+    # a key outside the rubric is dropped, an extra field is not carried, a row with no
+    # rationale gets "", and the rows keep the order the model gave them
+    assert out == _PARSED
+
+
+def test_parse_traits_reads_only_a_tool_use_block_named_record_traits():
+    decoy = {"traits": [{"trait_key": "spadix", "verdict": "absent", "rationale": "decoy"}]}
+    content = [
+        NS(),  # a block with neither a type nor a name
+        NS(type="text", text="Here are my verdicts."),
+        _tool(decoy, type_="text"),  # the right name on a block that is not a tool call
+        _tool(decoy, name="record_verdict"),  # a tool call, but another tool
+        NS(type="tool_use", input=decoy),  # a tool call with no name
+        _tool({"traits": _ROWS}),
+        _tool(decoy),  # a second record_traits block is not read
+    ]
+    assert traits.parse_traits(NS(content=content), _RUBRIC) == _PARSED
+
+
+def test_parse_traits_with_no_record_traits_block_raises_its_exact_message():
+    message = "no record_traits tool_use block in response"
+    _raises_exactly(NS(), message)  # a response with no content at all
+    _raises_exactly(NS(content=[]), message)
+    _raises_exactly(NS(content=[_tool({"traits": _ROWS}, name="record_verdict")]), message)
+    assert traits.parse_traits(NS(content=[_tool({"traits": _ROWS})]), _RUBRIC) == _PARSED
+
+
+def test_parse_traits_names_the_tool_and_the_type_of_a_malformed_payload():
+    _raises_exactly(NS(content=[_tool(True)]), "record_traits: tool input is bool, not an object")
+    _raises_exactly(
+        NS(content=[_tool({"traits": 1})]), "record_traits: 'traits' is int, not an array"
+    )
+    _raises_exactly(
+        NS(content=[_tool({"traits": [_ROWS[0], 3]})]),
+        "record_traits: entry is int, not an object",
+    )
+    assert traits.parse_traits(NS(content=[_tool({"traits": _ROWS})]), _RUBRIC) == _PARSED
+    # an empty or absent list is an empty verdict set, not an error
+    assert traits.parse_traits(NS(content=[_tool({"traits": []})]), _RUBRIC) == []
+    assert traits.parse_traits(NS(content=[_tool(None)]), _RUBRIC) == []
+
+
+def test_parse_traits_quotes_an_invalid_verdict_in_its_message():
+    bad = {"trait_key": "spadix", "verdict": "banana", "rationale": "r"}
+    _raises_exactly(NS(content=[_tool({"traits": [bad]})]), "invalid verdict: 'banana'")
+    _raises_exactly(
+        NS(content=[_tool({"traits": [{"trait_key": "spadix"}]})]), "invalid verdict: None"
+    )
+    assert traits.parse_traits(NS(content=[_tool({"traits": _ROWS})]), _RUBRIC) == _PARSED
