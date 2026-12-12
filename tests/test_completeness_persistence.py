@@ -11,9 +11,17 @@ def setup_module(_m):
 
 
 def _seed_output(db) -> int:
-    cat = Category(slug="tomato-comp-test", name="Solanum lycopersicum")
-    gen = Generator(slug="gen-comp-test", name="gen-comp-test", paradigm="")
-    db.add_all([cat, gen])
+    # Get-or-create: both slugs are UNIQUE and the DB outlives one pytest run in the same
+    # process (mutmut runs the suite again and again in one process), so a second run must
+    # reuse the rows rather than re-insert them.
+    cat = db.query(Category).filter_by(slug="tomato-comp-test").one_or_none()
+    if cat is None:
+        cat = Category(slug="tomato-comp-test", name="Solanum lycopersicum")
+        db.add(cat)
+    gen = db.query(Generator).filter_by(slug="gen-comp-test").one_or_none()
+    if gen is None:
+        gen = Generator(slug="gen-comp-test", name="gen-comp-test", paradigm="")
+        db.add(gen)
     db.flush()
     task = Task(category_id=cat.id, title="t", prompt="p")
     db.add(task)
