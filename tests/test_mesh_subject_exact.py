@@ -407,3 +407,57 @@ def test_strip_scenery_reads_a_single_mesh_file_as_a_scene(tmp_path):
         "action": "skip_no_scenery",
     }
     assert solo.read_bytes() == before
+
+
+# --- strip_named_geometry_from_glb ----------------------------------------------
+
+
+def test_strip_named_reports_each_action_whole(tmp_path):
+    path = tmp_path / "plinth.glb"
+    before = _write(path, _organism_on_floor())
+    backups = tmp_path / "bak"
+    strip = mesh_subject.strip_named_geometry_from_glb
+
+    assert strip(str(path), ["Cube.001"], apply=True, backup_dir=backups) == {
+        "file": "plinth.glb",
+        "action": "skip_absent",
+    }
+    assert strip(path, ["Body", "Plane", "Stem"], apply=True, backup_dir=backups) == {
+        "file": "plinth.glb",
+        "action": "skip_would_empty",
+        "stripped": ["Body", "Plane", "Stem"],
+    }
+    # The caller's order, not the scene's, and absent names dropped.
+    assert strip(path, ["Stem", "Gone", "Plane"], apply=False, backup_dir=backups) == {
+        "file": "plinth.glb",
+        "action": "would_strip",
+        "stripped": ["Stem", "Plane"],
+        "kept": 1,
+    }
+    assert path.read_bytes() == before and not backups.exists()
+
+    assert strip(path, ["Stem", "Gone", "Plane"], apply=True, backup_dir=backups) == {
+        "file": "plinth.glb",
+        "action": "stripped",
+        "stripped": ["Stem", "Plane"],
+        "kept": 1,
+    }
+    assert _geometry_on_disk(path) == {"Body"}
+    assert (backups / "plinth.glb").read_bytes() == before
+
+
+def test_strip_named_reads_a_single_mesh_file_as_a_scene(tmp_path):
+    # force="scene": a one-mesh PLY loads as a scene holding one geometry
+    # named after the file, so naming it is the would-empty refusal and naming
+    # anything else is absent, not an AttributeError.
+    solo = tmp_path / "solo.ply"
+    trimesh.creation.box((1.0, 1.0, 1.0)).export(str(solo))
+    before = solo.read_bytes()
+    strip = mesh_subject.strip_named_geometry_from_glb
+    assert strip(solo, ["solo.ply"], apply=False) == {
+        "file": "solo.ply",
+        "action": "skip_would_empty",
+        "stripped": ["solo.ply"],
+    }
+    assert strip(solo, ["Other"], apply=False) == {"file": "solo.ply", "action": "skip_absent"}
+    assert solo.read_bytes() == before
