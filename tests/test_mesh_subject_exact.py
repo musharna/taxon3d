@@ -82,3 +82,47 @@ def test_footprint_is_x_extent_times_z_extent():
     # Every coordinate differs, so reading Y for X (or the wrong end) shows.
     assert mesh_subject._footprint(_bounds([1.0, 2.0, 3.0], [5.0, 11.0, 17.0])) == 56.0
     assert mesh_subject._footprint(_bounds([-2.0, 0.0, -1.0], [2.0, 9.0, 0.5])) == 6.0
+
+
+# --- _is_flat_horizontal --------------------------------------------------------
+
+
+def test_is_flat_horizontal_reads_each_axis_from_its_own_coordinates():
+    # x=10, y=0.5, z=8 three times over, offset so that reading Y's low or
+    # high end for X's (or adding the Y ends) gives a different box.
+    flat = mesh_subject._is_flat_horizontal
+    assert flat(_bounds([-3.0, 5.0, 2.0], [7.0, 5.5, 10.0])) is True
+    assert flat(_bounds([2.0, -10.0, 0.0], [12.0, -9.5, 8.0])) is True
+    assert flat(_bounds([0.0, 20.0, 0.0], [10.0, 20.5, 8.0])) is True
+
+
+def test_is_flat_horizontal_refuses_a_box_with_no_width_on_one_horizontal_axis():
+    flat = mesh_subject._is_flat_horizontal
+    # Zero X extent (a line along Z): no area, so not a floor.
+    assert flat(_bounds([1.0, 1.0, 1.0], [1.0, 1.0, 5.0])) is False
+    assert flat(_bounds([1.0, 1.0, 1.0], [5.0, 1.0, 1.0])) is False
+    # The same line given width on X is a floor.
+    assert flat(_bounds([1.0, 1.0, 1.0], [5.0, 1.0, 5.0])) is True
+
+
+def test_is_flat_horizontal_holds_for_a_slab_smaller_than_one_unit():
+    # Scale does not matter: a 0.5 x 0.4 slab 0.01 thick is flat.
+    assert mesh_subject._is_flat_horizontal(_bounds([0.0, 0.0, 0.0], [0.5, 0.01, 0.4])) is True
+
+
+def test_is_flat_horizontal_thinnest_axis_edge():
+    flat = mesh_subject._is_flat_horizontal
+    # Y equal to the narrower horizontal extent still counts as thinnest
+    # (0.5 <= 0.5), and 0.5 < 0.10 * 10, so flat.
+    assert flat(_bounds([0.0, 0.0, 0.0], [10.0, 0.5, 0.5])) is True
+    # Y just past the narrower extent is not thinnest, although it is under
+    # 10% of the wider one.
+    assert flat(_bounds([0.0, 0.0, 0.0], [10.0, 0.75, 0.5])) is False
+
+
+def test_is_flat_horizontal_ratio_edge_is_strict():
+    flat = mesh_subject._is_flat_horizontal
+    # x=10, y=1, z=2: Y is exactly 10% of the wider extent, which is not under it.
+    assert flat(_bounds([1.0, 2.0, 3.0], [11.0, 3.0, 5.0])) is False
+    # A little thinner and it is.
+    assert flat(_bounds([1.0, 2.0, 3.0], [11.0, 2.875, 5.0])) is True
