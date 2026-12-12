@@ -821,7 +821,7 @@ def generator_trend_series(
 
     ref_gens = mode_a_excluded_generator_ids(db)
     records: list[tuple[dt.datetime, int, int, str]] = []  # (created, gen_a, gen_b, winner)
-    gen_paradigm: dict[int, str] = {}
+    gen_rows: dict[int, Generator | None] = {}
     pairs = db.execute(stmt).all()
     out_gen = _output_generator_ids(db, pairs)
     for vote, comparison in pairs:
@@ -837,14 +837,13 @@ def generator_trend_series(
             continue  # a model beating itself is not history — identical guard in
             # _matches_for_scope; same_paradigm(p, p) below is trivially true and can't catch it
         for gid in (gen_a, gen_b):
-            if gid not in gen_paradigm:
-                g = db.get(Generator, gid)
-                # None, not "": "" is an untagged generator's paradigm, so reading a deleted
-                # generator as "" counted its votes against every untagged one.
-                gen_paradigm[gid] = g.paradigm if g else None
-        if gen_paradigm[gen_a] is None or gen_paradigm[gen_b] is None:
+            if gid not in gen_rows:
+                gen_rows[gid] = db.get(Generator, gid)
+        # Judged on the ROW, not a stand-in paradigm: "" is an untagged generator's paradigm and
+        # a healed database can hold a NULL one, so neither value can also mean "deleted".
+        if gen_rows[gen_a] is None or gen_rows[gen_b] is None:
             continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
-        if not same_paradigm(gen_paradigm[gen_a], gen_paradigm[gen_b]):
+        if not same_paradigm(gen_rows[gen_a].paradigm, gen_rows[gen_b].paradigm):
             continue  # never blend cross-paradigm votes into one generator's trend
         records.append((vote.created, gen_a, gen_b, vote.winner))
 
