@@ -13,6 +13,8 @@ subprocess, no network.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import trimesh
 
@@ -234,3 +236,119 @@ def test_scenery_plane_names_never_names_every_geometry():
     # Add the organism and both go.
     both.add_geometry(trimesh.creation.icosphere(radius=1.0), geom_name="Body")
     assert mesh_subject.scenery_plane_names(both) == ["Plane", "Ground"]
+
+
+# --- _rewrite_without -----------------------------------------------------------
+
+
+def _floor_scene() -> trimesh.Scene:
+    return _named(Body=trimesh.creation.icosphere(radius=1.0), Plane=_quad(-3, 3, -3, 3))
+
+
+def _write(path, scene=None):
+    (scene or _floor_scene()).export(str(path))
+    return path.read_bytes()
+
+
+def _geometry_on_disk(path) -> set:
+    return set(trimesh.load(str(path), file_type="glb", force="scene").geometry)
+
+
+def test_rewrite_without_backs_up_into_a_nested_dir_and_reuses_it(tmp_path):
+    backups = tmp_path / "a" / "b" / "bak"  # none of it exists yet
+    first, second = tmp_path / "first.glb", tmp_path / "second.glb"
+    first_bytes, second_bytes = _write(first), _write(second)
+
+    scene = trimesh.load(str(first), force="scene")
+    assert mesh_subject._rewrite_without(first, scene, ["Plane"], ["Body"], str(backups)) is None
+    # The dir now exists; a second file backs up into it too.
+    scene = trimesh.load(str(second), force="scene")
+    mesh_subject._rewrite_without(second, scene, ["Plane"], ["Body"], backups)
+
+    assert sorted(p.name for p in backups.iterdir()) == ["first.glb", "second.glb"]
+    assert (backups / "first.glb").read_bytes() == first_bytes
+    assert (backups / "second.glb").read_bytes() == second_bytes
+    assert _geometry_on_disk(first) == _geometry_on_disk(second) == {"Body"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a", "first.glb", "second.glb"]
+
+
+def test_rewrite_without_swaps_a_sibling_temp_file_in_with_os_replace(tmp_path, monkeypatch):
+    path = tmp_path / "spec.glb"
+    _write(path)
+    calls = []
+    real_replace = mesh_subject.os.replace
+
+    def spy(src, dst):
+        calls.append((src, dst, _geometry_on_disk(src)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(mesh_subject.os, "replace", spy)
+    scene = trimesh.load(str(path), force="scene")
+    mesh_subject._rewrite_without(path, scene, ["Plane"], ["Body"], None)
+
+    assert calls == [(tmp_path / "spec.glb.tmp", path, {"Body"})]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["spec.glb"]
+    assert _geometry_on_disk(path) == {"Body"}
+
+
+def test_rewrite_without_refuses_a_result_whose_geometry_set_changed(tmp_path):
+    path = tmp_path / "spec.glb"
+    before = _write(path)
+
+    # Told to keep a geometry that is not there and not the one that is.
+    scene = trimesh.load(str(path), force="scene")
+    try:
+        mesh_subject._rewrite_without(path, scene, ["Plane"], ["Ghost"], None)
+    except RuntimeError as e:
+        assert str(e) == "spec.glb: kept geometry set changed (-{'Ghost'} +{'Body'})"
+    else:
+        raise AssertionError("no RuntimeError")
+    # Only one side differs.
+    scene = trimesh.load(str(path), force="scene")
+    try:
+        mesh_subject._rewrite_without(path, scene, ["Plane"], ["Body", "Ghost"], None)
+    except RuntimeError as e:
+        assert str(e) == "spec.glb: kept geometry set changed (-{'Ghost'} +set())"
+    else:
+        raise AssertionError("no RuntimeError")
+
+    # Neither landed, and neither left its temp file behind.
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["spec.glb"]
+
+    # The rewrite it was asked for goes through.
+    scene = trimesh.load(str(path), force="scene")
+    mesh_subject._rewrite_without(path, scene, ["Plane"], ["Body"], None)
+    assert _geometry_on_disk(path) == {"Body"}
+
+
+def test_rewrite_without_still_reports_the_set_when_the_temp_file_is_already_gone(
+    tmp_path, monkeypatch
+):
+    # Something else (a cleaner, a second run) removed the temp file between
+    # the reload and the cleanup: the error must still be the one that names
+    # the geometry, not a FileNotFoundError from the cleanup.
+    path = tmp_path / "spec.glb"
+    before = _write(path)
+    real_load = mesh_subject.trimesh.load
+
+    def load_then_vanish(p, **kw):
+        loaded = real_load(p, **kw)
+        os.remove(p)
+        return loaded
+
+    with monkeypatch.context() as m:
+        m.setattr(mesh_subject.trimesh, "load", load_then_vanish)
+        scene = real_load(str(path), force="scene")
+        try:
+            mesh_subject._rewrite_without(path, scene, ["Plane"], ["Ghost"], None)
+        except RuntimeError as e:
+            assert str(e) == "spec.glb: kept geometry set changed (-{'Ghost'} +{'Body'})"
+        else:
+            raise AssertionError("no RuntimeError")
+    assert path.read_bytes() == before
+
+    # With the temp file left alone, the same rewrite with the right set lands.
+    scene = trimesh.load(str(path), force="scene")
+    mesh_subject._rewrite_without(path, scene, ["Plane"], ["Body"], None)
+    assert _geometry_on_disk(path) == {"Body"}
