@@ -352,3 +352,58 @@ def test_rewrite_without_still_reports_the_set_when_the_temp_file_is_already_gon
     scene = trimesh.load(str(path), force="scene")
     mesh_subject._rewrite_without(path, scene, ["Plane"], ["Body"], None)
     assert _geometry_on_disk(path) == {"Body"}
+
+
+# --- strip_scenery_from_glb -----------------------------------------------------
+
+
+def _organism_on_floor() -> trimesh.Scene:
+    return _named(
+        Body=trimesh.creation.icosphere(radius=1.0),
+        Plane=_quad(-3, 3, -3, 3),
+        Stem=_box([-0.1, -1.5, -0.1], [0.1, -0.5, 0.1]),
+    )
+
+
+def test_strip_scenery_reports_each_action_whole(tmp_path):
+    clean = tmp_path / "clean.glb"
+    clean_bytes = _write(clean, _named(Body=trimesh.creation.icosphere(radius=1.0)))
+    floor = tmp_path / "floor.glb"
+    floor_bytes = _write(floor, _organism_on_floor())
+    backups = tmp_path / "bak"
+
+    assert mesh_subject.strip_scenery_from_glb(str(clean), apply=True, backup_dir=backups) == {
+        "file": "clean.glb",
+        "action": "skip_no_scenery",
+    }
+    assert clean.read_bytes() == clean_bytes and not backups.exists()
+
+    assert mesh_subject.strip_scenery_from_glb(floor, apply=False, backup_dir=backups) == {
+        "file": "floor.glb",
+        "action": "would_strip",
+        "stripped": ["Plane"],
+        "kept": 2,
+    }
+    assert floor.read_bytes() == floor_bytes and not backups.exists()
+
+    assert mesh_subject.strip_scenery_from_glb(floor, apply=True, backup_dir=backups) == {
+        "file": "floor.glb",
+        "action": "stripped",
+        "stripped": ["Plane"],
+        "kept": 2,
+    }
+    assert _geometry_on_disk(floor) == {"Body", "Stem"}
+    assert (backups / "floor.glb").read_bytes() == floor_bytes
+
+
+def test_strip_scenery_reads_a_single_mesh_file_as_a_scene(tmp_path):
+    # force="scene": a file trimesh would otherwise hand back as a bare
+    # Trimesh (a one-mesh PLY) is still classified, not an AttributeError.
+    solo = tmp_path / "solo.ply"
+    trimesh.creation.box((1.0, 1.0, 1.0)).export(str(solo))
+    before = solo.read_bytes()
+    assert mesh_subject.strip_scenery_from_glb(solo, apply=False) == {
+        "file": "solo.ply",
+        "action": "skip_no_scenery",
+    }
+    assert solo.read_bytes() == before
