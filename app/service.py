@@ -1408,9 +1408,11 @@ def tier_perceptual_ranking(
         gen_b = gen_by_out.get(jv.output_b_id)
         if gen_a is None or gen_b is None:
             continue  # dangling vote (output deleted) — not a valid comparison
+        if gen_a not in paradigm_by_gen or gen_b not in paradigm_by_gen:
+            continue  # dangling vote (generator deleted) — skipped, as the other boards skip it
         if gen_a in excluded or gen_b in excluded:
             continue
-        if not same_paradigm(paradigm_by_gen.get(gen_a), paradigm_by_gen.get(gen_b)):
+        if not same_paradigm(paradigm_by_gen[gen_a], paradigm_by_gen[gen_b]):
             continue  # never rank across paradigms
         if jv.winner == "a":
             matches_by_tier[tier].append((gen_a, gen_b))

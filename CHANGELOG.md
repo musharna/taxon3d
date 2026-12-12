@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The per-difficulty judge ranking on /difficulty crashed or ranked deleted
+  generators (#195).** `service.tier_perceptual_ranking` let a judge vote
+  through when its outputs' generator rows were gone (paradigm `None`), so a
+  tier holding such a vote beside a live one raised `TypeError` sorting
+  `None` against a paradigm, and on its own the missing generators were
+  ranked and shown by id. Such a vote is now skipped as dangling.
+
 - **A judge vote whose generator row is gone crashed the VLM-judge boards
   (#195).** `service._judge_matches_for_scope` read `.paradigm` off the
   generator of each judged output, so on a database holding an output whose

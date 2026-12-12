@@ -255,7 +255,11 @@ def test_a_dangling_vote_ahead_of_the_others_is_passed_over(db, monkeypatch):
     assert len(calls) == 2
 
 
-def test_generators_whose_rows_are_gone_are_shown_by_id(db, monkeypatch):
+def test_a_vote_whose_generators_are_gone_is_skipped_beside_a_live_one(db, monkeypatch):
+    """Regression: a pair of outputs whose generator rows are gone (a database written with
+    foreign keys off) reached the fit with paradigm None, and a tier holding it beside a live
+    pair raised TypeError sorting None against a paradigm; on its own it was ranked and shown
+    by id. Such a vote is dangling, as on every other board: only the live pair is fitted."""
     from sqlalchemy import delete
 
     from app.models import Generator
@@ -263,23 +267,38 @@ def test_generators_whose_rows_are_gone_are_shown_by_id(db, monkeypatch):
     plants = cat(db, "plants")
     t = task(db, plants)
     _tier(db, t, "hard")
-    ga, gb = gen(db, "ga"), gen(db, "gb")
-    oa, ob = out(db, t, ga), out(db, t, gb)
+    ga, gb, g1, g2 = gen(db, "ga"), gen(db, "gb"), gen(db, "g1", "One"), gen(db, "g2", "Two")
+    oa, ob, o1, o2 = out(db, t, ga), out(db, t, gb), out(db, t, g1), out(db, t, g2)
     c = crit(db, "overall")
-    judge_vote(db, oa, ob, c, "a")
+    judge_vote(db, oa, ob, c, "a")  # both gone
+    judge_vote(db, oa, o1, c, "a")  # side a gone
+    judge_vote(db, o2, ob, c, "b")  # side b gone
+    judge_vote(db, o1, o2, c, "a")
     db.commit()
-    a, b = ga.id, gb.id
+    a, b, one, two = ga.id, gb.id, g1.id, g2.id
     fk_off(db)
-    db.execute(delete(Generator))
+    db.execute(delete(Generator).where(Generator.id.in_([a, b])))
     db.commit()
-    calls = record_bt(monkeypatch, FakeBT(scores={a: 1001.0}, n_games={a: 1}))
+    calls = record_bt(monkeypatch, FakeBT(scores={one: 1001.0}, n_games={one: 1, two: 1}))
     got = service.tier_perceptual_ranking(db, "overall", "multi4")
-    assert calls == [([a, b], [(a, b)], {"bootstrap": 0})]
+    assert calls == [([one, two], [(one, two)], {"bootstrap": 0})]
     assert got[2] == {
         "tier": "hard",
         "rows": [
-            {"generator": str(a), "paradigm": None, "bt_score": 1001.0, "n_games": 1, "rank": 1},
-            {"generator": str(b), "paradigm": None, "bt_score": 1000.0, "n_games": 0, "rank": 2},
+            {
+                "generator": "One",
+                "paradigm": "image_recon",
+                "bt_score": 1001.0,
+                "n_games": 1,
+                "rank": 1,
+            },
+            {
+                "generator": "Two",
+                "paradigm": "image_recon",
+                "bt_score": 1000.0,
+                "n_games": 1,
+                "rank": 2,
+            },
         ],
         "n_matches": 1,
     }
