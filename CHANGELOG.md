@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A judge vote whose generator row is gone crashed the VLM-judge boards
+  (#195).** `service._judge_matches_for_scope` read `.paradigm` off the
+  generator of each judged output, so on a database holding an output whose
+  generator was deleted it raised `AttributeError`, and with it every judge
+  recompute and kingdom judge board that reads that scope. Such a vote is
+  now skipped as dangling, as the human boards already skip it.
+
 - **The leaderboard's trend sparkline counted votes against a deleted
   generator (#195).** `service.generator_trend_series` read a generator row
   that no longer exists as paradigm `""`, which is also an untagged

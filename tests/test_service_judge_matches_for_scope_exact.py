@@ -125,3 +125,24 @@ def test_a_vote_whose_output_is_gone_on_either_side_is_skipped(db):
     db.commit()
     g1, g2 = w["g"][0].id, w["g"][1].id
     assert service._judge_matches_for_scope(db, c.id, "multi4") == [(g2, g1)]
+
+
+def test_a_vote_whose_generator_is_gone_on_either_side_is_skipped(db):
+    """Regression: an output whose generator row is gone (a database written with foreign keys
+    off) made the paradigm check read `.paradigm` off None and raise AttributeError, taking the
+    whole judge board down with it; `_scope_rows` skips the same row on the human side. The
+    live pair voted beside it is the positive control."""
+    from sqlalchemy import text
+
+    w = _world(db)
+    g1, g2, g3 = (g.id for g in w["g"][:3])
+    o1, o2, o3 = w["o"][0], w["o"][1], w["o"][2]
+    c = crit(db, "overall")
+    judge_vote(db, o3, o1, c, "a")  # g3's row will be gone: side a
+    judge_vote(db, o2, o3, c, "b")  # side b
+    judge_vote(db, o1, o2, c, "a")
+    db.commit()
+    fk_off(db)
+    db.execute(text("DELETE FROM generator WHERE id = :i"), {"i": g3})
+    db.commit()
+    assert service._judge_matches_for_scope(db, c.id, "multi4") == [(g1, g2)]

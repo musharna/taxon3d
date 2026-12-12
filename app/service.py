@@ -1088,7 +1088,10 @@ def _judge_matches_for_scope(
             # DB (audit trail) — they are just inert here. The same_paradigm() guard below can't
             # catch this: same_paradigm(p, p) is trivially true.
             continue
-        if not same_paradigm(db.get(Generator, gen_a).paradigm, db.get(Generator, gen_b).paradigm):
+        g_a, g_b = db.get(Generator, gen_a), db.get(Generator, gen_b)
+        if g_a is None or g_b is None:
+            continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
+        if not same_paradigm(g_a.paradigm, g_b.paradigm):
             continue  # never rank across paradigms
         if jv.winner == "a":
             matches.append((gen_a, gen_b))
