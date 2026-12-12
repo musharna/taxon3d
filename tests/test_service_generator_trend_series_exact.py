@@ -209,3 +209,27 @@ def test_a_vote_against_a_deleted_generator_is_skipped_as_the_fit_skips_it(db):
     db.commit()
     assert service.generator_trend_series(db, c.id, n_buckets=1) == {ga.id: [1.0], gb.id: [0.0]}
     assert {(a, b) for a, b, _w, _k in service._scope_rows(db, c.id)} == {(ga.id, gb.id)}
+
+
+def test_a_null_paradigm_is_a_live_generator_not_a_deleted_one(db):
+    """Regression: the deleted-generator skip read a NULL paradigm as "deleted", but
+    `app.database._ensure_columns` re-adds a missing `generator.paradigm` without NOT NULL, so a
+    healed database can hold live generators whose paradigm is NULL. The fit counts their votes
+    (`same_paradigm(None, None)`); the trend must count the same ones."""
+    from app.database import _ensure_columns
+
+    db.commit()
+    db.execute(text("DROP INDEX ix_generator_paradigm"))
+    db.execute(text("ALTER TABLE generator DROP COLUMN paradigm"))
+    db.commit()
+    _ensure_columns(db.get_bind())
+    t = task(db, cat(db, "plants"))
+    ga, gb = gen(db, "ga"), gen(db, "gb")
+    oa, ob = out(db, t, ga), out(db, t, gb)
+    c = crit(db)
+    for _ in range(4):
+        vote(db, oa, ob, c, "a", created=h(0))
+    db.execute(text("UPDATE generator SET paradigm = NULL"))
+    db.commit()
+    assert {(a, b) for a, b, _w, _k in service._scope_rows(db, c.id)} == {(ga.id, gb.id)}
+    assert service.generator_trend_series(db, c.id, n_buckets=1) == {ga.id: [1.0], gb.id: [0.0]}
