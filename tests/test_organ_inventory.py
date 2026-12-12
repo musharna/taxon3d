@@ -1,5 +1,5 @@
 # tests/test_organ_inventory.py
-from app.organ_inventory import ORGAN_INVENTORY, inventory_for
+from app.organ_inventory import ORGAN_INVENTORY, Organ, TaxonInventory, _inv, inventory_for
 
 PLANT_TAXA = {
     "Solanum lycopersicum",
@@ -87,3 +87,48 @@ def test_single_body_scope_is_fungi_only():
 def test_inventory_for_unknown_taxon_is_none():
     assert inventory_for("Homo sapiens") is None
     assert inventory_for("Zea mays").taxon == "Zea mays"
+
+
+# _inv is the plant inventory builder. It runs at import to fill ORGAN_INVENTORY, so the tests
+# below call it in their own bodies: a call made only at import is credited by mutmut to whichever
+# test happens to run first, and no test here would be run against its mutants (#195).
+def test_inv_builds_axis_and_foliage_required_and_the_reproductive_organ_optional():
+    inv = _inv("Taxon one", "a green stem", "flat leaves", "reproductive_berry", "red berries")
+
+    assert inv == TaxonInventory(
+        taxon="Taxon one",
+        organs=(
+            Organ("vegetative_axis", "a green stem", True, 1),
+            Organ("foliage", "flat leaves", True, 1),
+            Organ("reproductive_berry", "red berries", False, 1),
+        ),
+    )
+    # == alone takes 1 for True and 0 for False; the flags must be the bools themselves.
+    assert [o.required for o in inv.organs] == [True, True, False]
+    assert all(type(o.required) is bool for o in inv.organs)
+
+
+def test_inv_makes_the_reproductive_organ_required_when_asked():
+    inv = _inv(
+        "Taxon two",
+        "a woody stem",
+        "needles",
+        "reproductive_cone",
+        "woody cones",
+        repro_required=True,
+    )
+
+    assert inv == TaxonInventory(
+        taxon="Taxon two",
+        organs=(
+            Organ("vegetative_axis", "a woody stem", True, 1),
+            Organ("foliage", "needles", True, 1),
+            Organ("reproductive_cone", "woody cones", True, 1),
+        ),
+    )
+    assert all(o.required is True for o in inv.organs)
+    # The same call without the flag keeps that organ optional, and nothing else moves.
+    default = _inv("Taxon two", "a woody stem", "needles", "reproductive_cone", "woody cones")
+    assert default.organs[:2] == inv.organs[:2]
+    assert default.organs[2] == Organ("reproductive_cone", "woody cones", False, 1)
+    assert default.organs[2].required is False
