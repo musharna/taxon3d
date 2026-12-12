@@ -116,8 +116,11 @@ def test_vertices_with_no_faces_are_not_valid(tmp_path):
     """A triangle list whose index list is empty loads as three vertices and no faces."""
     p = tmp_path / "no_faces.glb"
     p.write_bytes(_primitive_glb(_TRIANGLE, []))
+    good = tmp_path / "tri.glb"
+    good.write_bytes(_primitive_glb(_TRIANGLE, [0, 1, 2]))
 
     assert commission.is_valid_mesh(p) == (False, {"meshes": 1, "vertices": 3, "faces": 0})
+    assert commission.is_valid_mesh(good) == (True, {"meshes": 1, "vertices": 3, "faces": 1})
 
 
 def test_faces_are_counted_not_judged(tmp_path):
@@ -133,8 +136,11 @@ def test_a_glb_with_no_geometry_loads_but_is_not_valid_and_says_so(tmp_path):
     """It loaded, so it reports zero of everything (not the empty dict of a load failure)."""
     p = tmp_path / "nothing.glb"
     p.write_bytes(_no_geometry())
+    good = tmp_path / "box.glb"
+    good.write_bytes(_BOX)
 
     assert commission.is_valid_mesh(p) == (False, {"meshes": 0, "vertices": 0, "faces": 0})
+    assert commission.is_valid_mesh(good) == (True, {"meshes": 1, "vertices": 8, "faces": 12})
 
 
 def test_a_missing_file_is_not_valid_and_reports_nothing(tmp_path):

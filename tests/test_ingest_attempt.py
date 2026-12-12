@@ -212,6 +212,14 @@ def test_an_ok_run_without_a_mesh_path_enters_nothing(db, tmp_path):
 
     assert [(r["status"], r["output_id"]) for r in _attempts(db)] == [("ok", None), ("ok", None)]
     assert _outputs(db) == [] and not (tmp_path / "a").exists()
+    # the same cell with its mesh path is entered (re-measured under another protocol)
+    run = {"status": "ok", "glb_path": _glb(tmp_path, "g.glb", _BOX)}
+    commission.ingest_attempt(
+        db, task_id=5, model_id="m", run=run, script="s", asset_dir=tmp_path / "a", protocol="lift"
+    )
+    assert [(o["task_id"], o["asset_path"]) for o in _outputs(db)] == [
+        (5, "commissioned/openrouter-m_5.glb")
+    ]
 
 
 def test_a_failed_run_carrying_a_mesh_path_enters_nothing(db, tmp_path):
@@ -223,6 +231,12 @@ def test_a_failed_run_carrying_a_mesh_path_enters_nothing(db, tmp_path):
 
     assert [r["output_id"] for r in _attempts(db)] == [None]
     assert _outputs(db) == [] and not (tmp_path / "a").exists()
+    # the same mesh from a run that ended ok is entered (re-measured under another protocol)
+    ok = {**run, "status": "ok"}
+    commission.ingest_attempt(
+        db, task_id=5, model_id="m", run=ok, script="s", asset_dir=tmp_path / "a", protocol="lift"
+    )
+    assert [o["asset_path"] for o in _outputs(db)] == ["commissioned/openrouter-m_5.glb"]
 
 
 def test_a_cell_that_already_has_an_entrant_keeps_it_and_its_mesh(db, tmp_path):

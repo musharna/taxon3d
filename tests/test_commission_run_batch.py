@@ -396,3 +396,9 @@ def test_a_harness_error_from_the_sandbox_stops_the_run_unchanged(db, tmp_path):
 
     assert caught.value is ours
     assert _rows(db) == []
+    # the same cell with a sandbox that runs is recorded
+    h = _Harness({("a/m", 10): ["ok"]})
+    assert _batch(db, h, tmp_path, roster=["a/m"], taxon_tasks=[_ZEA]) == _zeros(
+        ok=1, pass_oneshot=1
+    )
+    assert _rows(db) == [("a/m", 10, "repair", "ok", "ok", 1, 1)]
