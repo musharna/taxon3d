@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The per-difficulty judge ranking fitted a generator against itself
+  (#195).** `service.tier_perceptual_ranking` had no same-generator check, so
+  a judge vote between two outputs of one generator reached the
+  Bradley-Terry fit as a model beating itself, adding games to its count on
+  /difficulty. The VLM-judge and human boards already skip such a vote; this
+  ranking now does too.
+
 - **The per-difficulty judge ranking on /difficulty crashed or ranked deleted
   generators (#195).** `service.tier_perceptual_ranking` let a judge vote
   through when its outputs' generator rows were gone (paradigm `None`), so a

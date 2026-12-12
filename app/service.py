@@ -1412,6 +1412,8 @@ def tier_perceptual_ranking(
             continue  # dangling vote (generator deleted) — skipped, as the other boards skip it
         if gen_a in excluded or gen_b in excluded:
             continue
+        if gen_a == gen_b:
+            continue  # a model beating itself — skipped, as _judge_matches_for_scope skips it
         if not same_paradigm(paradigm_by_gen[gen_a], paradigm_by_gen[gen_b]):
             continue  # never rank across paradigms
         if jv.winner == "a":
