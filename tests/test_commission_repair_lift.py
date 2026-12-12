@@ -13,15 +13,25 @@ failed cells so the lift is provable without re-running the whole sweep.
 
 from __future__ import annotations
 
+import pytest
 import trimesh
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app import commission
-from app.database import SessionLocal, init_db
-from app.models import Category, Task, TraitRubric
+from app.models import Base, Category, Task, TraitRubric
 
 
-def setup_module(_m):
-    init_db()
+@pytest.fixture
+def db():
+    """A private database: the suite's shared one holds commission rows other modules commit
+    (test_commission_ingest.py's "m1" attempts among them), so a test that reads them back passed
+    or failed with the order the modules ran in."""
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        yield session
+    engine.dispose()
 
 
 def test_build_prompt_names_the_bpy_api_pitfalls_that_actually_broke_the_sweep():
@@ -66,39 +76,38 @@ def _rubric_task(db, taxon, slug):
     return t.id
 
 
-def test_failed_pairs_returns_only_the_non_ok_cells(tmp_path):
+def test_failed_pairs_returns_only_the_non_ok_cells(db, tmp_path):
     """The re-measurement needs the exact (model, task) cells that failed under the source protocol
     — an ok cell must never be re-run (it already has an entrant and would be a wasted call)."""
-    with SessionLocal() as db:
-        t = _rubric_task(db, "Zea mays", "fp-src")
-        assets = tmp_path / "fp"
-        commission.ingest_attempt(
-            db,
-            task_id=t,
-            model_id="good/m",
-            protocol="repair",
-            run={
-                "status": "ok",
-                "stderr": "",
-                "duration_ms": 1,
-                "glb_path": str(_box(tmp_path)),
-                "mesh_stats": {"vertices": 8},
-            },
-            script="import bpy",
-            asset_dir=assets,
-        )
-        commission.ingest_attempt(
-            db,
-            task_id=t,
-            model_id="bad/m",
-            protocol="repair",
-            run={"status": "script_error", "stderr": "boom", "duration_ms": 1, "glb_path": None},
-            script="import bpy",
-            asset_dir=assets,
-        )
+    t = _rubric_task(db, "Zea mays", "fp-src")
+    assets = tmp_path / "fp"
+    commission.ingest_attempt(
+        db,
+        task_id=t,
+        model_id="good/m",
+        protocol="repair",
+        run={
+            "status": "ok",
+            "stderr": "",
+            "duration_ms": 1,
+            "glb_path": str(_box(tmp_path)),
+            "mesh_stats": {"vertices": 8},
+        },
+        script="import bpy",
+        asset_dir=assets,
+    )
+    commission.ingest_attempt(
+        db,
+        task_id=t,
+        model_id="bad/m",
+        protocol="repair",
+        run={"status": "script_error", "stderr": "boom", "duration_ms": 1, "glb_path": None},
+        script="import bpy",
+        asset_dir=assets,
+    )
 
-        fp = commission.failed_pairs(db, "repair")
-        assert fp == {("bad/m", t)}
+    fp = commission.failed_pairs(db, "repair")
+    assert fp == {("bad/m", t)}
 
 
 def _box(tmp_path):
@@ -107,42 +116,41 @@ def _box(tmp_path):
     return p
 
 
-def test_run_batch_pairs_filter_attempts_only_the_named_cells(tmp_path):
+def test_run_batch_pairs_filter_attempts_only_the_named_cells(db, tmp_path):
     """A targeted re-measurement of just the previously-failed cells must run EXACTLY those
     (model, task) pairs and leave every other pair untouched — otherwise measuring the lift would
     re-generate (and re-bill) the whole roster."""
-    with SessionLocal() as db:
-        t1 = _rubric_task(db, "Zea mays", "pf-1")
-        t2 = _rubric_task(db, "Solanum lycopersicum", "pf-2")
+    t1 = _rubric_task(db, "Zea mays", "pf-1")
+    t2 = _rubric_task(db, "Solanum lycopersicum", "pf-2")
 
-        attempted = []
+    attempted = []
 
-        def complete_fn(model_id, prompt):
-            attempted.append((model_id, prompt))
-            return "```python\nimport bpy\n```"
+    def complete_fn(model_id, prompt):
+        attempted.append((model_id, prompt))
+        return "```python\nimport bpy\n```"
 
-        def run_fn(script, out_glb):
-            trimesh.creation.box().export(str(out_glb))
-            return {
-                "status": "ok",
-                "stderr": "",
-                "duration_ms": 5,
-                "glb_path": str(out_glb),
-                "mesh_stats": {"vertices": 8},
-            }
+    def run_fn(script, out_glb):
+        trimesh.creation.box().export(str(out_glb))
+        return {
+            "status": "ok",
+            "stderr": "",
+            "duration_ms": 5,
+            "glb_path": str(out_glb),
+            "mesh_stats": {"vertices": 8},
+        }
 
-        res = commission.run_batch(
-            db,
-            complete_fn=complete_fn,
-            run_fn=run_fn,
-            roster=["m1"],
-            taxon_tasks=[("Zea mays", t1), ("Solanum lycopersicum", t2)],
-            asset_dir=tmp_path / "a",
-            pairs={("m1", t1)},
-        )
-        assert res["ok"] == 1
-        assert len(attempted) == 1  # only the one named pair ever hit the model
-        from app.models import CommissionAttempt
+    res = commission.run_batch(
+        db,
+        complete_fn=complete_fn,
+        run_fn=run_fn,
+        roster=["m1"],
+        taxon_tasks=[("Zea mays", t1), ("Solanum lycopersicum", t2)],
+        asset_dir=tmp_path / "a",
+        pairs={("m1", t1)},
+    )
+    assert res["ok"] == 1
+    assert len(attempted) == 1  # only the one named pair ever hit the model
+    from app.models import CommissionAttempt
 
-        rows = db.query(CommissionAttempt).filter_by(model_id="m1").all()
-        assert {r.task_id for r in rows} == {t1}
+    rows = db.query(CommissionAttempt).filter_by(model_id="m1").all()
+    assert {r.task_id for r in rows} == {t1}
