@@ -147,12 +147,22 @@ def parse_traits(response, traits: list[dict]) -> list[dict]:
                     continue  # ignore keys not in the rubric
                 if not isinstance(verdict, str) or verdict not in VERDICTS:
                     raise ValueError(f"invalid verdict: {verdict!r}")
+                # stored in TraitVerdict.rationale, a NOT NULL text column: an absent or
+                # null rationale is none given, any other non-string is a bad response
+                rationale = r.get("rationale")
+                if rationale is None:
+                    rationale = ""
+                elif not isinstance(rationale, str):
+                    raise ValueError(
+                        f"record_traits: rationale for {key!r} is "
+                        f"{type(rationale).__name__}, not a string"
+                    )
                 out.append(
                     {
                         "trait_key": key,
                         "trait_class": cls_by_key[key],
                         "verdict": verdict,
-                        "rationale": r.get("rationale", ""),
+                        "rationale": rationale,
                     }
                 )
             return out
