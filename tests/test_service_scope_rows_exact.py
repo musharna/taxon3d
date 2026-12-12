@@ -227,3 +227,29 @@ def test_a_bad_vote_skips_only_itself(db):
     vote(db, o1, o2, c, "bad")
     v = vote(db, o1, o2, c, "a")
     assert service._scope_rows(db, c.id) == [(g1.id, g2.id, "a", -v.comparison_id)]
+
+
+def test_a_one_sided_dangling_vote_is_skipped_when_the_live_side_has_a_null_paradigm(db):
+    """`app.database._ensure_columns` re-adds a missing `generator.paradigm` without NOT NULL, so
+    a healed database can hold live generators whose paradigm is NULL. A vote whose other output
+    is gone then reads `(None, None)` for that side, which `same_paradigm` would pass against the
+    live NULL side: it is the dangling-output skip alone that keeps it out of the fit."""
+    from app.database import _ensure_columns
+
+    db.commit()
+    db.execute(text("DROP INDEX ix_generator_paradigm"))
+    db.execute(text("ALTER TABLE generator DROP COLUMN paradigm"))
+    db.commit()
+    _ensure_columns(db.get_bind())
+    t = task(db, cat(db, "plants"))
+    g1, g2 = gen(db, "g1"), gen(db, "g2")
+    o1, o2, gone = out(db, t, g1), out(db, t, g2), out(db, t, g2)
+    c = crit(db)
+    keep = vote(db, o1, o2, c, "a")
+    vote(db, gone, o2, c, "b")  # output deleted (a), live NULL-paradigm b
+    vote(db, o1, gone, c, "a")  # output deleted (b), live NULL-paradigm a
+    db.execute(text("UPDATE generator SET paradigm = NULL"))
+    fk_off(db)
+    db.execute(text("DELETE FROM model_output WHERE id = :i"), {"i": gone.id})
+    db.commit()
+    assert service._scope_rows(db, c.id) == [(g1.id, g2.id, "a", -keep.comparison_id)]
