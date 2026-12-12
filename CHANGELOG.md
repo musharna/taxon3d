@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A commissioned GLB holding points or lines crashed the mesh check
+  (#195).** `commission.is_valid_mesh` read `.faces` off every geometry in
+  the file, but trimesh loads a glTF POINTS or LINES primitive as a
+  `PointCloud` or `Path3D`, which have none, so such a file raised
+  `AttributeError` instead of being measured. `run_batch` took that for a
+  dispatch failure: no attempt row, counted `dispatch_failed`, and the cell
+  billed again on the next run. Only triangle meshes are counted now: points
+  or lines alone are an `invalid_mesh` with zero counts, and beside a mesh
+  they are left out of its counts.
+
 - **A trait verdict whose rationale was not a string reached the database
   (#195).** `traits.parse_traits` reads the trait judge's `record_traits`
   call and checked each row's key and verdict, but returned its `rationale`
