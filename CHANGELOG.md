@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The leaderboard's trend sparkline counted votes against a deleted
+  generator (#195).** `service.generator_trend_series` read a generator row
+  that no longer exists as paradigm `""`, which is also an untagged
+  generator's paradigm, so on a database holding such orphan rows a vote
+  between an untagged generator and an output whose generator was deleted
+  was drawn in the sparkline (and the missing generator got a series of its
+  own), while the Bradley-Terry fit beside it skips that vote. The sparkline
+  now skips it too, so the trend and the rank are computed from the same
+  votes.
+
 - **A commissioned GLB holding points or lines crashed the mesh check
   (#195).** `commission.is_valid_mesh` read `.faces` off every geometry in
   the file, but trimesh loads a glTF POINTS or LINES primitive as a

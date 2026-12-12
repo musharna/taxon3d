@@ -186,3 +186,26 @@ def test_a_deleted_output_is_skipped_even_beside_an_untagged_generator(db):
     db.execute(text("DELETE FROM model_output WHERE id = :i"), {"i": gone.id})
     db.commit()
     assert service.generator_trend_series(db, c.id, n_buckets=1) == {ga.id: [1.0], gb.id: [0.0]}
+
+
+def test_a_vote_against_a_deleted_generator_is_skipped_as_the_fit_skips_it(db):
+    """Regression: a generator row that is gone was read as paradigm "", the value an untagged
+    generator has, so a vote between an untagged generator and an output whose generator was
+    deleted reached the sparkline (and gave the missing generator a series of its own) while
+    `_scope_rows` skipped it for the fit drawn beside it. Positive control: the votes between
+    the two live generators are counted, and the fit and the trend see the same ones."""
+    t = task(db, cat(db, "plants"))
+    ga, gb = gen(db, "ga", paradigm=""), gen(db, "gb", paradigm="")
+    oa, ob = out(db, t, ga), out(db, t, gb)
+    doomed = out(db, t, gen(db, "doomed", paradigm=""))
+    c = crit(db)
+    for _ in range(4):
+        vote(db, oa, ob, c, "a", created=h(0))
+    for _ in range(4):
+        vote(db, oa, doomed, c, "b", created=h(0))
+        vote(db, doomed, ob, c, "b", created=h(0))
+    fk_off(db)
+    db.execute(text("DELETE FROM generator WHERE id = :i"), {"i": doomed.generator_id})
+    db.commit()
+    assert service.generator_trend_series(db, c.id, n_buckets=1) == {ga.id: [1.0], gb.id: [0.0]}
+    assert {(a, b) for a, b, _w, _k in service._scope_rows(db, c.id)} == {(ga.id, gb.id)}
