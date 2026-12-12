@@ -839,7 +839,11 @@ def generator_trend_series(
         for gid in (gen_a, gen_b):
             if gid not in gen_paradigm:
                 g = db.get(Generator, gid)
-                gen_paradigm[gid] = g.paradigm if g else ""
+                # None, not "": "" is an untagged generator's paradigm, so reading a deleted
+                # generator as "" counted its votes against every untagged one.
+                gen_paradigm[gid] = g.paradigm if g else None
+        if gen_paradigm[gen_a] is None or gen_paradigm[gen_b] is None:
+            continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
         if not same_paradigm(gen_paradigm[gen_a], gen_paradigm[gen_b]):
             continue  # never blend cross-paradigm votes into one generator's trend
         records.append((vote.created, gen_a, gen_b, vote.winner))
