@@ -13,12 +13,14 @@ stalk and a goldfish for its PAIRED pectoral fins.
 """
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app import commission
 from app.agentic import critique_prompt
 from app.commission import build_prompt, common_name, resolve_taxon_tasks
-from app.database import SessionLocal, init_db
-from app.models import Category, Task, TraitRubric
+from app.database import init_db
+from app.models import Base, Category, Task, TraitRubric
 from app.organ_inventory import ORGAN_INVENTORY
 
 PLANT_WORDS = ("plant", "leaf", "leaves", "stem", "trunk", "needle", "botanical")
@@ -41,8 +43,15 @@ def test_common_name_is_fail_loud_for_an_unknown_taxon():
 
 
 def test_roster_reaches_fungi_and_animals(tmp_path):
-    """resolve_taxon_tasks must return fungus and animal tasks, not only the 6 plants."""
-    with SessionLocal() as db:
+    """resolve_taxon_tasks must return fungus and animal tasks, not only the 6 plants.
+
+    On a private database: the suite's shared one holds rubrics other modules commit (a
+    "Solanum lycopersicum" one from test_commission_repair_lift.py among them), and
+    resolve_taxon_tasks takes the first rubric per taxon, so on the shared one this test passed
+    or failed with the order the modules ran in."""
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
         cat = Category(slug="organism-roster", name="Organism roster")
         db.add(cat)
         db.flush()
@@ -60,7 +69,7 @@ def test_roster_reaches_fungi_and_animals(tmp_path):
         assert pairs.get("Amanita muscaria") == found["Amanita muscaria"], "fungus unreachable"
         assert pairs.get("Carassius auratus") == found["Carassius auratus"], "animal unreachable"
         assert pairs.get("Solanum lycopersicum") == found["Solanum lycopersicum"]
-        db.rollback()
+    engine.dispose()
 
 
 def test_fungus_prompt_asks_for_a_cap_not_a_stem():
