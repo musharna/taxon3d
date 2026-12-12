@@ -9,6 +9,7 @@ or the exact error, and every test of a refusal also shows a valid input going t
 
 from __future__ import annotations
 
+import builtins
 import json
 
 import pytest
@@ -150,3 +151,66 @@ def test_split_parses_a_20_byte_header_and_fails_on_its_empty_json_not_on_the_co
 
     # The same header with a JSON document after it is read.
     assert td._split(_file(_chunk(JSON_TYPE, b"{}"))) == ({}, b"")
+
+
+# --------------------------------------------------------------------- _assemble
+
+
+def test_assemble_writes_this_exact_file():
+    """Worked by hand: `{"a":1}` is 7 bytes of compact JSON and takes one space of padding; the
+    3-byte buffer takes one zero. 12 header + 8 + 8 JSON + 8 + 4 BIN = 40 bytes."""
+    want = (
+        b"glTF" + b"\x02\x00\x00\x00" + b"\x28\x00\x00\x00"
+        + b"\x08\x00\x00\x00" + b"JSON" + b'{"a":1} '
+        + b"\x04\x00\x00\x00" + b"BIN\x00" + b"\x01\x02\x03\x00"
+    )  # fmt: skip
+    assert td._assemble({"a": 1}, b"\x01\x02\x03") == want
+
+
+def _rounded_up_to_4(n: int) -> int:
+    return (n + 3) // 4 * 4
+
+
+@pytest.mark.parametrize("key", ["k", "kk", "kkk", "kkkk"])  # JSON of 11, 12, 13 and 14 bytes
+@pytest.mark.parametrize("blob_len", [0, 1, 2, 3, 4, 5])
+def test_assemble_pads_each_chunk_up_to_the_next_multiple_of_4_and_no_further(key, blob_len):
+    gltf = {key: [1, 2]}
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    assert len(text) == 10 + len(key)
+    blob = bytes(range(1, blob_len + 1))
+    jlen, blen = _rounded_up_to_4(len(text)), _rounded_up_to_4(blob_len)
+
+    out = td._assemble(gltf, blob)
+
+    assert out == (
+        b"glTF"
+        + (2).to_bytes(4, "little")
+        + (12 + 8 + jlen + 8 + blen).to_bytes(4, "little")
+        + jlen.to_bytes(4, "little")
+        + b"JSON"
+        + text
+        + b" " * (jlen - len(text))
+        + blen.to_bytes(4, "little")
+        + b"BIN\x00"
+        + blob
+        + b"\x00" * (blen - blob_len)
+    )
+    # And `_split` reads it back: the JSON exactly, the buffer with its padding zeros.
+    assert td._split(out) == (gltf, blob + b"\x00" * (blen - blob_len))
+
+
+def test_assemble_writes_lengths_as_unsigned_32_bit_words(monkeypatch):
+    """GLB lengths are uint32, so a file of 2 to 4 GiB is legal and its lengths have the top bit
+    set. Building one for real takes gigabytes, so here every length `_assemble` measures reads
+    2 GiB more than it is (through the module's own `len`); the padding, a multiple of 4 either
+    way, does not change. A signed word would refuse every one of these lengths."""
+    over = 2**31
+    monkeypatch.setattr(td, "len", lambda obj: builtins.len(obj) + over, raising=False)
+
+    out = td._assemble({"a": 1}, b"\x01\x02\x03")
+
+    assert out == (
+        b"glTF" + b"\x02\x00\x00\x00" + (40 + over).to_bytes(4, "little")
+        + (8 + over).to_bytes(4, "little") + b"JSON" + b'{"a":1} '
+        + (4 + over).to_bytes(4, "little") + b"BIN\x00" + b"\x01\x02\x03\x00"
+    )  # fmt: skip
