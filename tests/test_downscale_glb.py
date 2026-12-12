@@ -589,43 +589,44 @@ def test_a_view_in_a_buffer_outside_the_glb_is_neither_read_nor_moved():
     the chunk's bytes into it, and an image kept there cannot be read from this chunk at all.
 
     Here the side file's two views sit at the same offsets as bytes in the chunk: an image there
-    would decode the chunk's texture as if it were its own, and a moved geometry view would point
-    past the end of the 64-byte side file."""
+    would decode the chunk's texture as if it were its own, and a moved geometry view would be
+    filled with the chunk's bytes. Both come before the chunk's own view, and the side image
+    after an image kept at a URI, so a skip must count on and move on to what follows it."""
     side_image = {"buffer": 1, "byteOffset": 0, "byteLength": len(WIDE)}
     side_geometry = {"buffer": 1, "byteOffset": 16, "byteLength": 48, "name": "in geo.bin"}
     gltf = {
         "asset": {"version": "2.0"},
         "buffers": [{"byteLength": len(WIDE)}, {"uri": "geo.bin", "byteLength": len(WIDE)}],
         "bufferViews": [
-            {"buffer": 0, "byteOffset": 0, "byteLength": len(WIDE)},
             side_image,
             side_geometry,
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(WIDE)},
         ],
-        "accessors": [{"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC3"}],
-        "images": [{"bufferView": 1, "mimeType": "image/png"}],
+        "accessors": [{"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"}],
+        "images": [{"uri": "bark.png"}, {"bufferView": 0, "mimeType": "image/png"}],
     }
     glb = _glb(gltf, WIDE)
 
     out, stats = td.downscale_glb(glb, max_dim=CAP, quality=QUALITY)
 
-    # The only image is in the side file, so there is nothing here to rewrite.
+    # No image is in the GLB's own buffer, so there is nothing here to rewrite.
     assert out is glb
-    assert stats == {"resized": 0, "skipped": 1, "bytes_saved": 0}
+    assert stats == {"resized": 0, "skipped": 2, "bytes_saved": 0}
 
-    # Positive control: the texture in the GLB's own buffer is rewritten, and both side-file
-    # views come back exactly as they went in.
-    gltf["images"] = [{"bufferView": 0, "mimeType": "image/png"}, *gltf["images"]]
+    # Positive control: a texture in the GLB's own buffer, after them, is rewritten, and both
+    # side-file views come back exactly as they went in.
+    gltf["images"].append({"bufferView": 2, "mimeType": "image/png"})
     glb = _glb(gltf, WIDE)
 
     out, stats = td.downscale_glb(glb, max_dim=CAP, quality=QUALITY)
 
     want = copy.deepcopy(gltf)
-    want["bufferViews"][0]["byteLength"] = len(WIDE_WEBP)
+    want["bufferViews"][2]["byteLength"] = len(WIDE_WEBP)
     want["buffers"][0]["byteLength"] = len(WIDE_WEBP)
-    want["images"][0]["mimeType"] = "image/webp"
-    assert want["bufferViews"][1:] == [side_image, side_geometry]
+    want["images"][2]["mimeType"] = "image/webp"
+    assert want["bufferViews"][:2] == [side_image, side_geometry]
     assert _read(out) == (want, WIDE_WEBP + b"\x00" * (-len(WIDE_WEBP) % 4))
-    assert stats == {"resized": 1, "skipped": 1, "bytes_saved": _saved(glb, out)}
+    assert stats == {"resized": 1, "skipped": 2, "bytes_saved": _saved(glb, out)}
 
 
 def test_a_view_that_names_no_buffer_is_read_as_the_glb_s_own():
