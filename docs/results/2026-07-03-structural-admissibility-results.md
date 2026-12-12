@@ -54,6 +54,9 @@ establishes the pluggable machinery.
 ```
 cp data/study/arena-study.db <copy>            # never serve/scored the real study DB
 BIO3D_DATA_DIR=<assets-root> BIO3D_DATABASE_URL="sqlite:///<copy>" \
-  PYTHONPATH="$(pwd)" .venv/bin/python scripts/score_structural.py
+  PYTHONPATH="$(pwd)" .venv/bin/python scripts/score_structural.py --apply
 # then cross-tab admissibility(predicate='structural', admit=0) vs completeness.category + output_flag
 ```
+
+`--apply` was added on 2026-12-11: the shared write guard (`app/dbguard.py`) makes the script a
+dry run without it, printing its write target and exiting 2 before writing anything.

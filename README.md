@@ -185,8 +185,13 @@ stack. Measured once on a clean venv on 2026-07-23 (not re-run since), a runtime
 sizes: it fails if serving the public app imports the research stack, or if an app import is
 missing from the runtime requirements.
 
+The research scripts that render contact sheets (`scripts/render_one_sheet.py`, the VLM judges)
+drive a headless browser through Playwright, which none of the three files installs:
+`pip install playwright && playwright install chromium` before running them.
+
 Open <http://127.0.0.1:8000> to vote, `/leaderboard` for rankings, `/tasks` to
-browse benchmark tasks, `/admin` for admin tools (token below).
+browse benchmark tasks, and `/admin/login` to sign in to the admin tools with the token below
+(`/admin` itself answers 401 until you have).
 
 ## Configuration
 
@@ -274,7 +279,7 @@ there rather than at `flyctl deploy`.
 ## Tests
 
 ```bash
-pytest -q        # ranking, vote integrity, licensing gates, scale-out seams (~2,000 tests)
+pytest -q        # ranking, vote integrity, licensing gates, scale-out seams (~2,700 tests)
 ```
 
 ## Other 3D formats

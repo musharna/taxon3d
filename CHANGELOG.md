@@ -22,6 +22,25 @@ design spec (internal).
   again on the next run. A null rationale is now `""`, as an absent one
   already was. Rows outside the rubric are still ignored unread. Found while
   pinning the function's 28 surviving mutants with exact-value tests.
+- **`pytest -q` after the README quick start failed four tests.** The
+  `*_crops_wired` tests skip a reference photo only when the corpus is absent,
+  and took "corpus present" from `data/assets` existing. That directory is
+  created by importing `app.database` and filled with demo GLBs by
+  `python -m app.seed`, so following the README's Quick start and then its
+  Tests section failed four tests on a missing `data/assets/reference/*.jpg`.
+  The check now looks at the directory the entry points into, which only the
+  corpus provides; with the corpus present, a missing photo still fails.
+- **Documented commands that no longer ran as written.** A docs check ran every
+  command in `README.md` and `docs/` in a fresh checkout. The fixes: the reproduce
+  commands for `score_semantic.py`, `score_structural.py` and `run_dgen.py` gain
+  the `--apply` that `app/dbguard.py` now requires (without it each is a dry run
+  that exits 2); the Study C′ export's `tee` could not create
+  `export_counts.json` (a dated procedural correction in the preregistration);
+  the design handoff named a prototype file that does not exist; the coverage
+  log's `--crop {pinus,arabidopsis}` expands to two values for a one-value flag. The README now says how to reach the admin tools
+  (`/admin/login`; `/admin` answers 401 until you sign in), that rendering
+  contact sheets needs Playwright (in no requirements file), and gives the test
+  count as ~2,700, not ~2,000.
 - **One semantic verdict that could not be written lost the rest of its
   chunk (#195).** `semantic.evaluate_outputs` caught a failed database write
   as that output's error and went on, but the failed flush had already rolled
