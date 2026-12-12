@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **A trait verdict whose rationale was not a string reached the database
+  (#195).** `traits.parse_traits` reads the trait judge's `record_traits`
+  call and checked each row's key and verdict, but returned its `rationale`
+  as the model sent it. A non-string rationale (an object, a number) failed
+  `scripts/trait_judge.py`'s insert with a database binding error that
+  named no tool or field, and in D-Gen it was carried through scoring to
+  `ingest_best`'s write. It is now refused at the parser with a `ValueError`
+  naming the trait and the type, as a malformed verdict already was; the
+  output's verdicts are not written, as before, and the output is judged
+  again on the next run. A null rationale is now `""`, as an absent one
+  already was. Rows outside the rubric are still ignored unread. Found while
+  pinning the function's 28 surviving mutants with exact-value tests.
 - **`pytest -q` after the README quick start failed four tests.** The
   `*_crops_wired` tests skip a reference photo only when the corpus is absent,
   and took "corpus present" from `data/assets` existing. That directory is
