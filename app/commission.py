@@ -239,7 +239,11 @@ def _sandbox_env(out_glb, base_env=None) -> dict:
 
 
 def is_valid_mesh(glb_path) -> tuple[bool, dict]:
-    """Load a GLB and report whether it has real geometry. (False, {}) on any load failure."""
+    """Load a GLB and report whether it has real geometry. (False, {}) on any load failure.
+
+    Only triangle meshes count. A GLB can also hold POINTS and LINES primitives, which trimesh
+    loads as a PointCloud and a Path3D: neither has faces, so they are left out of every count
+    rather than read as if they were meshes."""
     p = Path(glb_path)
     if not p.exists() or p.stat().st_size == 0:
         return False, {}
@@ -247,11 +251,11 @@ def is_valid_mesh(glb_path) -> tuple[bool, dict]:
         scene = trimesh.load(str(p), force="scene")
     except Exception:  # noqa: BLE001 — any parse/load failure means invalid mesh
         return False, {}
-    geoms = list(getattr(scene, "geometry", {}).values())
-    vertices = sum(len(g.vertices) for g in geoms)
-    faces = sum(len(g.faces) for g in geoms)
+    meshes = [g for g in getattr(scene, "geometry", {}).values() if isinstance(g, trimesh.Trimesh)]
+    vertices = sum(len(g.vertices) for g in meshes)
+    faces = sum(len(g.faces) for g in meshes)
     ok = vertices > 0 and faces > 0
-    return ok, {"meshes": len(geoms), "vertices": vertices, "faces": faces}
+    return ok, {"meshes": len(meshes), "vertices": vertices, "faces": faces}
 
 
 class HarnessError(RuntimeError):

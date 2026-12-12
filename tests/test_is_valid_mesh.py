@@ -174,3 +174,35 @@ def test_a_file_that_does_not_parse_is_not_valid_and_reports_nothing(tmp_path):
 
     assert commission.is_valid_mesh(bad) == (False, {})
     assert commission.is_valid_mesh(good) == (True, {"meshes": 1, "vertices": 8, "faces": 12})
+
+
+# --- points and lines are not meshes ---------------------------------------------------------
+#
+# A GLB can hold POINTS and LINES primitives besides triangles; trimesh loads them as a PointCloud
+# and a Path3D, neither of which has faces. is_valid_mesh read `.faces` off every geometry, so
+# such a file raised AttributeError out of the mesh check instead of being measured. Under
+# run_batch that exception was taken for a dispatch failure: no row, counted "dispatch_failed",
+# and the cell billed again on the next run.
+
+_POINTS = trimesh.PointCloud([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+_LINES = trimesh.load_path(np.array([[[0, 0, 0], [1, 0, 0]], [[1, 0, 0], [1, 1, 0]]], dtype=float))
+
+
+def test_a_glb_of_only_points_or_lines_is_not_a_mesh(tmp_path):
+    points = tmp_path / "points.glb"
+    points.write_bytes(_scene(Points=_POINTS))
+    lines = tmp_path / "lines.glb"
+    lines.write_bytes(_scene(Lines=_LINES))
+    box = tmp_path / "box.glb"
+    box.write_bytes(_BOX)
+
+    assert commission.is_valid_mesh(points) == (False, {"meshes": 0, "vertices": 0, "faces": 0})
+    assert commission.is_valid_mesh(lines) == (False, {"meshes": 0, "vertices": 0, "faces": 0})
+    assert commission.is_valid_mesh(box) == (True, {"meshes": 1, "vertices": 8, "faces": 12})
+
+
+def test_points_and_lines_beside_a_mesh_are_left_out_of_its_counts(tmp_path):
+    p = tmp_path / "mixed.glb"
+    p.write_bytes(_scene(Points=_POINTS, Box=trimesh.creation.box(), Lines=_LINES))
+
+    assert commission.is_valid_mesh(p) == (True, {"meshes": 1, "vertices": 8, "faces": 12})
