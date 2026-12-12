@@ -126,3 +126,111 @@ def test_is_flat_horizontal_ratio_edge_is_strict():
     assert flat(_bounds([1.0, 2.0, 3.0], [11.0, 3.0, 5.0])) is False
     # A little thinner and it is.
     assert flat(_bounds([1.0, 2.0, 3.0], [11.0, 2.875, 5.0])) is True
+
+
+# --- scenery_plane_names --------------------------------------------------------
+
+
+def _quad(x0, x1, z0, z1, y=0.0) -> trimesh.Trimesh:
+    """A flat horizontal quad (2 faces) over [x0, x1] x [z0, z1] at height y."""
+    return trimesh.Trimesh(
+        vertices=[[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]],
+        faces=[[0, 1, 2], [0, 2, 3]],
+        process=False,
+    )
+
+
+def _grid(cells_x: int, cells_z: int, half: float = 3.0) -> trimesh.Trimesh:
+    """A flat horizontal grid of 2 * cells_x * cells_z faces, 2*half square."""
+    xs = np.linspace(-half, half, cells_x + 1)
+    zs = np.linspace(-half, half, cells_z + 1)
+    verts = [[x, 0.0, z] for z in zs for x in xs]
+    faces = []
+    for j in range(cells_z):
+        for i in range(cells_x):
+            a = j * (cells_x + 1) + i
+            b, c, d = a + 1, a + cells_x + 2, a + cells_x + 1
+            faces += [[a, b, c], [a, c, d]]
+    return trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+
+
+def _box(lo, hi) -> trimesh.Trimesh:
+    lo, hi = np.array(lo, dtype=float), np.array(hi, dtype=float)
+    return trimesh.creation.box(
+        extents=hi - lo, transform=trimesh.transformations.translation_matrix((lo + hi) / 2)
+    )
+
+
+def _named(**geoms) -> trimesh.Scene:
+    s = trimesh.Scene()
+    for name, geom in geoms.items():
+        s.add_geometry(geom, geom_name=name)
+    return s
+
+
+def test_scenery_plane_names_face_cap_is_inclusive():
+    body = trimesh.creation.icosphere(radius=1.0)
+    at_cap = _grid(10, 10)
+    over_cap = _grid(101, 1)
+    assert (len(at_cap.faces), len(over_cap.faces)) == (200, 202)
+    assert mesh_subject.scenery_plane_names(_named(Body=body, Plane=at_cap)) == ["Plane"]
+    assert mesh_subject.scenery_plane_names(_named(Body=body, Plane=over_cap)) == []
+
+
+def test_scenery_plane_names_strips_two_floors_in_scene_order_but_not_three():
+    body = trimesh.creation.icosphere(radius=1.0)
+    two = _named(Ground=_quad(-3, 3, -3, 3), Body=body, Plane=_quad(-3, 3, -3, 3, y=-0.5))
+    assert mesh_subject.scenery_plane_names(two) == ["Ground", "Plane"]
+    three = _named(
+        Ground=_quad(-3, 3, -3, 3),
+        Body=body,
+        Plane=_quad(-3, 3, -3, 3, y=-0.5),
+        Soil=_quad(-3, 3, -3, 3, y=-1.0),
+    )
+    assert mesh_subject.scenery_plane_names(three) == []
+
+
+def test_scenery_plane_names_measures_the_scene_on_x_and_z():
+    # Scene bounds (0, -50, 0)-(4, 0, 4): a tall organism standing on a 4x4
+    # floor that covers the whole X*Z footprint (16). Reading Y into the X
+    # extent gives 0 or 54 instead of 4, and the floor would be dropped.
+    s = _named(Body=_box([1, -50, 1], [3, 0, 3]), Plane=_quad(0, 4, 0, 4))
+    assert s.bounds.tolist() == [[0.0, -50.0, 0.0], [4.0, 0.0, 4.0]]
+    assert mesh_subject.scenery_plane_names(s) == ["Plane"]
+
+
+def test_scenery_plane_names_compares_the_floor_with_the_scene_area_not_a_ratio():
+    # Scene footprint 4 x 8 = 32; a 2x2 Plane (4) is under half of it, so it is
+    # a part of the organism, not a floor. (X / Z would be 0.5, and 4 >= 0.25.)
+    s = _named(Body=_box([0, 0, 0], [4, 3, 8]), Plane=_quad(1, 3, 1, 3, y=1.5))
+    assert mesh_subject.scenery_plane_names(s) == []
+    # The same Plane over the whole footprint is the floor.
+    s = _named(Body=_box([0, 0, 0], [4, 3, 8]), Plane=_quad(0, 4, 0, 8))
+    assert mesh_subject.scenery_plane_names(s) == ["Plane"]
+
+
+def test_scenery_plane_names_half_the_scene_footprint_is_enough():
+    # Scene footprint 4 x 2 = 8; a Plane over x in [-2, 2], z in [-1, 0] is 4,
+    # exactly half: still a floor.
+    s = _named(Body=_box([-2, 0, -1], [2, 3, 1]), Plane=_quad(-2, 2, -1, 0))
+    assert mesh_subject.scenery_plane_names(s) == ["Plane"]
+    # A little under half is not.
+    s = _named(Body=_box([-2, 0, -1], [2, 3, 1]), Plane=_quad(-2, 1.875, -1, 0))
+    assert mesh_subject.scenery_plane_names(s) == []
+
+
+def test_scenery_plane_names_strips_a_floor_under_a_scene_smaller_than_one_unit():
+    # Scale does not matter: the scene footprint here is 0.64.
+    s = _named(Body=trimesh.creation.icosphere(radius=0.2), Plane=_quad(-0.4, 0.4, -0.4, 0.4))
+    assert mesh_subject.scenery_plane_names(s) == ["Plane"]
+
+
+def test_scenery_plane_names_never_names_every_geometry():
+    # A floor alone in the scene: stripping it would leave nothing.
+    assert mesh_subject.scenery_plane_names(_named(Plane=_quad(-3, 3, -3, 3))) == []
+    # Two floors and nothing else: the same.
+    both = _named(Plane=_quad(-3, 3, -3, 3), Ground=_quad(-3, 3, -3, 3, y=-1.0))
+    assert mesh_subject.scenery_plane_names(both) == []
+    # Add the organism and both go.
+    both.add_geometry(trimesh.creation.icosphere(radius=1.0), geom_name="Body")
+    assert mesh_subject.scenery_plane_names(both) == ["Plane", "Ground"]
