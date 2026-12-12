@@ -46,3 +46,19 @@ def test_existing_pairs_are_the_cells_measured_under_the_protocol_whatever_their
     assert commission.existing_pairs(db, "legacy") == {("b/m", 1)}
     assert commission.existing_pairs(db, protocol="lift") == {("c/m", 3)}
     assert commission.existing_pairs(db, "none-such") == set()
+
+
+# --- failed_pairs ----------------------------------------------------------------------------
+
+
+def test_failed_pairs_are_the_cells_under_the_protocol_that_did_not_end_ok(db):
+    _attempt(db, "a/m", 1, status="ok")
+    _attempt(db, "a/m", 2, status="script_error")
+    _attempt(db, "b/m", 1, status="invalid_mesh")
+    _attempt(db, "b/m", 2, status="timeout")
+    _attempt(db, "c/m", 1, protocol="legacy", status="error")
+    _attempt(db, "c/m", 2, protocol="legacy", status="ok")
+
+    assert commission.failed_pairs(db, "repair") == {("a/m", 2), ("b/m", 1), ("b/m", 2)}
+    assert commission.failed_pairs(db, "legacy") == {("c/m", 1)}
+    assert commission.failed_pairs(db, "lift") == set()
