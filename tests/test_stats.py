@@ -58,6 +58,9 @@ def test_api_significance_shape():
 
 
 def test_api_bias_audit():
+    # Cast its own votes: it used to read the ones test_api_significance_shape cast, so run
+    # alone, or in mutmut's per-function selection, it found none and failed.
+    _cast_biased_votes()
     bias = client.get("/api/bias").json()
     assert bias["decisive"] > 0
     assert 0.0 <= bias["left_win_rate"] <= 1.0
