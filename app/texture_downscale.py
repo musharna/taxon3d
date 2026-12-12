@@ -124,6 +124,11 @@ def downscale_glb(
             skipped += 1
             continue
         v = views[bv]
+        # Only buffer 0 is this file's binary chunk. A view into another buffer addresses a file
+        # beside the GLB, and the same offset in this chunk is some other view's bytes.
+        if v.get("buffer", 0) != 0:
+            skipped += 1
+            continue
         off = v.get("byteOffset", 0)
         data = blob[off : off + v.get("byteLength", 0)]
         try:
@@ -151,9 +156,12 @@ def downscale_glb(
 
     # Rebuild the binary chunk. Views are re-laid-out in their existing index order, each 4-byte
     # aligned, with offsets rewritten — the only safe way to change a view's length, since every
-    # later view would otherwise overlap it.
+    # later view would otherwise overlap it. A view in another buffer is left exactly as it is:
+    # its offset addresses that buffer, which this rewrite does not touch.
     new_blob = bytearray()
     for i, v in enumerate(views):
+        if v.get("buffer", 0) != 0:
+            continue
         pad = -len(new_blob) % 4
         new_blob.extend(b"\x00" * pad)
         if i in replacement:

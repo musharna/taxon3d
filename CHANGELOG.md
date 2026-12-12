@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Downscaling a GLB's textures moved views that live outside it
+  (#195).** `texture_downscale.downscale_glb` read and re-laid-out every
+  bufferView as if it were in the GLB's own binary chunk. A view in a second
+  buffer (a `.bin` file beside the GLB) had its `byteOffset` rewritten to a
+  place in the chunk and the chunk's bytes at its old offset copied in, so the
+  geometry it held pointed at the wrong bytes of its own file, silently. An
+  image kept there was decoded from the chunk's bytes instead. Views in other
+  buffers are now left exactly as they are, and their images are skipped. A
+  GLB whose views are all in its own buffer comes out byte for byte as before.
 - **A commissioned GLB holding points or lines crashed the mesh check
   (#195).** `commission.is_valid_mesh` read `.faces` off every geometry in
   the file, but trimesh loads a glTF POINTS or LINES primitive as a
