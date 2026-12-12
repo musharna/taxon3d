@@ -73,3 +73,12 @@ def test_world_bounds_of_a_single_placement_apply_its_transform():
     lo, hi = world["Slab"]
     # Rotating 90 degrees about X swaps the Y (8) and Z (0.5) extents.
     assert np.allclose(lo, [2.0, -4.25, 3.0]) and np.allclose(hi, [4.0, -3.75, 11.0])
+
+
+# --- _footprint ---------------------------------------------------------------
+
+
+def test_footprint_is_x_extent_times_z_extent():
+    # Every coordinate differs, so reading Y for X (or the wrong end) shows.
+    assert mesh_subject._footprint(_bounds([1.0, 2.0, 3.0], [5.0, 11.0, 17.0])) == 56.0
+    assert mesh_subject._footprint(_bounds([-2.0, 0.0, -1.0], [2.0, 9.0, 0.5])) == 6.0
