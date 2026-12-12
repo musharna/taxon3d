@@ -302,3 +302,44 @@ def test_a_vote_whose_generators_are_gone_is_skipped_beside_a_live_one(db, monke
         ],
         "n_matches": 1,
     }
+
+
+def test_a_generator_is_never_fitted_against_itself(db, monkeypatch):
+    """Regression: two outputs of one generator judged against each other reached the fit as a
+    (G, G) match, a model beating itself, which `_judge_matches_for_scope` and `_scope_rows`
+    both skip and the fit cannot identify. The pair of different generators voted beside it
+    is the positive control."""
+    plants = cat(db, "plants")
+    t = task(db, plants)
+    _tier(db, t, "easy")
+    g1, g2 = gen(db, "g1", "One"), gen(db, "g2", "Two")
+    o1, o1b, o2 = out(db, t, g1), out(db, t, g1), out(db, t, g2)
+    c = crit(db, "overall")
+    judge_vote(db, o1, o1b, c, "a")
+    judge_vote(db, o1b, o1, c, "tie")
+    judge_vote(db, o2, o1, c, "b")
+    db.commit()
+    one, two = g1.id, g2.id
+    calls = record_bt(monkeypatch, FakeBT(scores={one: 1002.0}, n_games={one: 1, two: 1}))
+    got = service.tier_perceptual_ranking(db, "overall", "multi4")
+    assert calls == [([one, two], [(one, two)], {"bootstrap": 0})]
+    assert got[0] == {
+        "tier": "easy",
+        "rows": [
+            {
+                "generator": "One",
+                "paradigm": "image_recon",
+                "bt_score": 1002.0,
+                "n_games": 1,
+                "rank": 1,
+            },
+            {
+                "generator": "Two",
+                "paradigm": "image_recon",
+                "bt_score": 1000.0,
+                "n_games": 1,
+                "rank": 2,
+            },
+        ],
+        "n_matches": 1,
+    }
