@@ -181,3 +181,26 @@ def test_an_extent_of_any_size_is_judged_by_the_same_ratio(extent):
     lo = np.array([[-extent / 2, 0.0, 0.0]])
     assert needs_reorient(np.vstack([lo, lo + [extent, 0, 0]]) + [0.04 * extent, 0, 0]) is False
     assert needs_reorient(np.vstack([lo, lo + [extent, 0, 0]]) + [0.06 * extent, 0, 0]) is True
+
+
+# ---------------------------------------------------------------- reorient_glb_bytes
+
+
+def test_a_raw_cloud_comes_back_turned_and_recentred_with_its_colours():
+    verts, rgba = np.array([[8, 8, 8], [9, 10, 12], [11, 9, 10]], dtype=float), _rgba(3)
+    positions, colors = glb_points(reorient_glb_bytes(array_to_glb(verts, rgba)))
+    lo, hi = np.array([8, 8, -10]), np.array([11, 12, -8])  # bounds of (x, z, -y)
+    expect = np.column_stack([verts[:, 0], verts[:, 2], -verts[:, 1]]) - (lo + hi) / 2
+    assert np.array_equal(positions, expect)
+    assert np.array_equal(colors, rgba)
+    # Positive control: the same cloud already centred is left alone.
+    assert reorient_glb_bytes(array_to_glb(stand_up_z(verts), rgba)) is None
+
+
+def test_a_raw_cloud_above_the_ingest_cap_keeps_every_point():
+    """The rewrite must not cut a cloud again: max_points is its own length, not the default."""
+    verts = _eighths(200_001, offset=8)
+    assert needs_reorient(verts) is True
+    positions, colors = glb_points(reorient_glb_bytes(array_to_glb(verts, max_points=200_001)))
+    assert np.array_equal(positions, stand_up_z(verts))
+    assert colors is None
