@@ -239,3 +239,35 @@ def test_logits_of_one_label_is_a_one_element_array(fake_torch):
     out = species_id._logits(_bundle("cpu"), _png(), ["a photo of Rosa canina."])
     assert out.dtype == np.float64 and out.shape == (1,)
     np.testing.assert_allclose(out, [80.0], rtol=0, atol=1e-4)
+
+
+# --- zero_shot ----------------------------------------------------------------------------
+
+
+def _logits_returning(monkeypatch, z):
+    """Replace _logits with a recorder that answers `z`; returns the list of calls."""
+    calls = []
+
+    def fake(bundle, png, labels):
+        calls.append((bundle, png, labels))
+        return np.array(z, dtype=np.float64)
+
+    monkeypatch.setattr(species_id, "_logits", fake)
+    return calls
+
+
+def test_zero_shot_is_a_softmax_that_survives_large_logits(monkeypatch):
+    # exp(700) is finite but exp(1400) is not: the max must be taken off before exp.
+    calls = _logits_returning(monkeypatch, [0.0, 700.0, 699.0])
+    bundle, png, labels = object(), b"png-bytes", ["x", "y", "z"]
+    out = species_id.zero_shot(bundle, png, labels)
+    d = 1.0 + np.exp(-1.0)
+    assert list(out) == ["x", "y", "z"]
+    assert out == {
+        "x": pytest.approx(np.exp(-700.0) / d, rel=1e-12, abs=0),
+        "y": pytest.approx(1.0 / d, rel=1e-12, abs=0),
+        "z": pytest.approx(np.exp(-1.0) / d, rel=1e-12, abs=0),
+    }
+    assert all(type(v) is float for v in out.values())
+    assert len(calls) == 1
+    assert calls[0][0] is bundle and calls[0][1] is png and calls[0][2] is labels
