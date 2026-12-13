@@ -51,3 +51,18 @@ def test_new_state_is_32_urlsafe_characters_and_fresh_each_call():
     assert len(a) == 32 and len(b) == 32
     assert set(a + b) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
     assert a != b
+
+
+# --- authorize_url ------------------------------------------------------------------------
+
+
+def test_authorize_url_is_the_whole_expected_url(monkeypatch):
+    monkeypatch.setattr(config, "HF_CLIENT_ID", "cid-1")
+    assert auth.authorize_url("st8", "https://arena.example/auth/callback?x=1") == (
+        "https://huggingface.co/oauth/authorize"
+        "?client_id=cid-1"
+        "&redirect_uri=https%3A%2F%2Farena.example%2Fauth%2Fcallback%3Fx%3D1"
+        "&scope=openid+profile"
+        "&response_type=code"
+        "&state=st8"
+    )
