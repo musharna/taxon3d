@@ -66,3 +66,46 @@ def test_authorize_url_is_the_whole_expected_url(monkeypatch):
         "&response_type=code"
         "&state=st8"
     )
+
+
+# --- _post_form / _get_json ---------------------------------------------------------------
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _record_urlopen(monkeypatch, body: bytes) -> list:
+    """Replace urlopen with a recorder; every call appends (request, kwargs)."""
+    calls = []
+
+    def fake_urlopen(*args, **kwargs):
+        calls.append((args, kwargs))
+        return _FakeResponse(body)
+
+    monkeypatch.setattr(auth._req, "urlopen", fake_urlopen)
+    return calls
+
+
+def test_post_form_posts_the_urlencoded_form_and_parses_the_json(monkeypatch):
+    calls = _record_urlopen(monkeypatch, b'{"access_token": "tok", "n": [1, 2]}')
+    got = auth._post_form("https://h.example/token", {"a": "1 2", "b": "x&y"})
+    assert got == {"access_token": "tok", "n": [1, 2]}
+
+    assert len(calls) == 1
+    (req,), kwargs = calls[0]
+    assert kwargs == {"timeout": 10}
+    assert req.full_url == "https://h.example/token"
+    assert req.get_method() == "POST"
+    assert req.data == b"a=1+2&b=x%26y"
+    assert req.header_items() == [("Content-type", "application/x-www-form-urlencoded")]
