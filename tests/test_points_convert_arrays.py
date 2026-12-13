@@ -232,3 +232,20 @@ def test_an_npy_that_is_not_n_by_3_is_refused_by_name_and_shape_and_n_by_3_conve
     positions, colors = glb_points(npy_to_glb(_npy(tmp_path, verts)))
     assert np.array_equal(positions, verts)
     assert colors is None
+
+
+def test_an_npy_of_xyz_records_is_refused_by_its_shape_and_plain_xyz_converts(tmp_path):
+    """A cloud saved as x/y/z records is a (N,) array, not (N,3). The float cast ran before the
+    shape check, so it raised numpy's TypeError ("Cannot cast array data from dtype(...)")
+    instead of the PointsConvertError the docstring promises for a non-(N,3) array."""
+    records = np.zeros(4, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4")])
+    src = _npy(tmp_path, records, "records.npy")
+    with pytest.raises(PointsConvertError) as refused:
+        npy_to_glb(src)
+    assert str(refused.value) == f"{src}: expected (N,3) array, got shape (4,)"
+
+    # Positive control: the same points as a plain (N,3) array convert.
+    verts = _eighths(4)
+    positions, colors = glb_points(npy_to_glb(_npy(tmp_path, verts, "plain.npy")))
+    assert np.array_equal(positions, verts)
+    assert colors is None
