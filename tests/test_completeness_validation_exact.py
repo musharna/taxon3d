@@ -7,7 +7,9 @@ so a ground-truth label read from the wrong field, a kappa over every output rel
 
 from __future__ import annotations
 
-from app.completeness_validation import _binary, gt_by_output
+import pytest
+
+from app.completeness_validation import _binary, agreement, gt_by_output
 
 
 def test_gt_by_output_reads_a_keyword_from_the_verdict_and_tolerates_missing_fields():
@@ -71,4 +73,56 @@ def test_binary_splits_complete_from_every_incompleteness_category():
         "isolated-organ": "incomplete",
         "partial-organism": "incomplete",
         "malformed": "incomplete",
+    }
+
+
+def test_agreement_scores_only_the_shared_outputs_and_counts_the_dropped():
+    gt = {
+        1: "isolated-organ",
+        2: "complete",
+        3: "complete",
+        4: "isolated-organ",
+        5: "fragment",
+        6: "isolated-organ",
+        9: "complete",  # no prediction: dropped
+    }
+    pred = {
+        1: "isolated-organ",
+        2: "complete",
+        3: "fragment",
+        4: "complete",
+        5: "fragment",
+        6: "isolated-organ",
+        7: "complete",  # no ground truth: ignored, not counted as dropped
+    }
+    # Binary over 1..6: gt I C C I I I, pred I C I C I I. Observed 4/6, expected
+    # (2*2 + 4*4)/36 = 5/9, so kappa = (2/3 - 5/9) / (4/9) = 1/4.
+    # Four-way: observed 4/6; gt complete 2, fragment 1, isolated 3 and pred 2, 2, 2
+    # give expected 12/36 = 1/3, so kappa = (2/3 - 1/3) / (2/3) = 1/2.
+    # Isolated recall: 1 and 6 caught, 4 missed.
+    assert agreement(pred, gt) == {
+        "n": 6,
+        "binary_kappa": pytest.approx(1 / 4),
+        "fourway_kappa": pytest.approx(1 / 2),
+        "isolated_recall": pytest.approx(2 / 3),
+        "dropped": 1,
+    }
+
+
+def test_agreement_without_isolated_outputs_or_overlap_reports_none():
+    # No isolated-organ ground truth: recall is None, not a division by zero.
+    assert agreement({1: "complete", 2: "complete"}, {1: "complete", 2: "fragment"}) == {
+        "n": 2,
+        "binary_kappa": pytest.approx(0.0),
+        "fourway_kappa": pytest.approx(0.0),
+        "isolated_recall": None,
+        "dropped": 0,
+    }
+    # Nothing shared: no kappa at all, and every ground-truth output is dropped.
+    assert agreement({5: "complete"}, {1: "complete", 2: "isolated-organ"}) == {
+        "n": 0,
+        "binary_kappa": None,
+        "fourway_kappa": None,
+        "isolated_recall": None,
+        "dropped": 2,
     }
