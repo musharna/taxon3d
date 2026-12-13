@@ -3,6 +3,7 @@ from app.organ_inventory import (
     ORGAN_INVENTORY,
     Organ,
     TaxonInventory,
+    _animal_inv,
     _body_inv,
     _inv,
     inventory_for,
@@ -141,8 +142,8 @@ def test_inv_makes_the_reproductive_organ_required_when_asked():
     assert default.organs[2].required is False
 
 
-# _body_inv builds the fungus inventories, also only at import, so the same rule applies: call
-# it here and compare whole inventories (#195).
+# _body_inv and _animal_inv build the fungus and animal inventories, also only at import, so the
+# same rule applies: call them here and compare whole inventories (#195).
 def test_body_inv_makes_the_body_the_sole_required_organ_and_each_feature_optional():
     inv = _body_inv(
         "Fungus one",
@@ -173,3 +174,24 @@ def test_body_inv_without_features_is_the_body_alone():
         taxon="Fungus two", organs=(Organ("fruiting_body", "a bracket", True, 1),)
     )
     assert inv.organs[0].required is True
+
+
+def test_animal_inv_requires_every_part_with_its_complement():
+    inv = _animal_inv(
+        "Animal one",
+        ("head", "a head", 1),
+        ("leg", "a leg", 4),
+        ("wing", "a wing", 2),
+    )
+
+    assert inv == TaxonInventory(
+        taxon="Animal one",
+        organs=(
+            Organ("head", "a head", True, 1),
+            Organ("leg", "a leg", True, 4),
+            Organ("wing", "a wing", True, 2),
+        ),
+    )
+    assert type(inv.organs) is tuple
+    assert all(o.required is True for o in inv.organs)
+    assert [o.complement for o in inv.organs] == [1, 4, 2]
