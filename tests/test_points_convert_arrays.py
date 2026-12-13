@@ -14,7 +14,13 @@ import numpy as np
 import pytest
 import trimesh
 
-from app.points_convert import PointsConvertError, _as_xyz, array_to_glb, stand_up_z
+from app.points_convert import (
+    PointsConvertError,
+    _as_xyz,
+    array_to_glb,
+    npy_to_glb,
+    stand_up_z,
+)
 from tests._glb_points import glb_points
 
 
@@ -160,3 +166,69 @@ def test_an_empty_export_is_refused_in_words_and_a_real_one_is_returned(monkeypa
     with pytest.raises(PointsConvertError) as refused:
         array_to_glb(verts)
     assert str(refused.value) == "empty GLB export"
+
+
+# ---------------------------------------------------------------- npy_to_glb
+
+
+def _npy(tmp_path, arr, name="gt.npy"):
+    path = tmp_path / name
+    np.save(path, arr)
+    return str(path)
+
+
+def test_an_npy_cloud_becomes_its_own_points_with_no_colour(tmp_path):
+    verts = _eighths(5)
+    for arr in (verts, verts.astype(np.float32), (verts * 8).astype(np.int64)):
+        positions, colors = glb_points(npy_to_glb(_npy(tmp_path, arr)))
+        expect = verts * 8 if arr.dtype == np.int64 else verts
+        assert np.array_equal(positions, expect), arr.dtype
+        assert colors is None
+
+
+def test_by_default_an_npy_cloud_is_cut_to_200_000_points_chosen_with_seed_0(tmp_path):
+    verts = _eighths(200_001)
+    positions, colors = glb_points(npy_to_glb(_npy(tmp_path, verts)))
+    idx = np.random.RandomState(0).choice(200_001, size=200_000, replace=False)
+    assert np.array_equal(positions, verts[idx])
+    assert colors is None
+
+    positions, _ = glb_points(npy_to_glb(_npy(tmp_path, verts[:200_000], "cap.npy")))
+    assert np.array_equal(positions, verts[:200_000])
+
+
+def test_an_npy_cut_follows_the_cap_and_seed_it_is_given(tmp_path):
+    verts = _eighths(6)
+    src = _npy(tmp_path, verts)
+    for seed, cap in ((5, 3), (7, 2), (0, 4)):
+        idx = np.random.RandomState(seed).choice(6, size=cap, replace=False)
+        positions, colors = glb_points(npy_to_glb(src, max_points=cap, seed=seed))
+        assert np.array_equal(positions, verts[idx]), (seed, cap)
+        assert colors is None
+    # The seeds above choose different points, so a seed that is dropped cannot pass for one.
+    chosen = {tuple(np.random.RandomState(s).choice(6, size=3, replace=False)) for s in (0, 5)}
+    assert len(chosen) == 2
+
+
+def test_an_npy_cloud_turns_upright_only_with_up_axis_z(tmp_path):
+    verts = np.array([[0, 0, 0], [1, 2, 4], [3, 1, 2]], dtype=float) / 8
+    src = _npy(tmp_path, verts)
+    lo, hi = np.array([0, 0, -2]) / 8, np.array([3, 4, 0]) / 8  # bounds of (x, z, -y)
+    expect = np.column_stack([verts[:, 0], verts[:, 2], -verts[:, 1]]) - (lo + hi) / 2
+    positions, _ = glb_points(npy_to_glb(src, up_axis="z"))
+    assert np.array_equal(positions, expect)
+    positions, _ = glb_points(npy_to_glb(src))
+    assert np.array_equal(positions, verts)
+
+
+def test_an_npy_that_is_not_n_by_3_is_refused_by_name_and_shape_and_n_by_3_converts(tmp_path):
+    for shape in ((10, 4), (10, 2), (6,), (2, 3, 1)):
+        src = _npy(tmp_path, np.zeros(shape), f"bad{len(shape)}{shape[-1]}.npy")
+        with pytest.raises(PointsConvertError) as refused:
+            npy_to_glb(src)
+        assert str(refused.value) == f"{src}: expected (N,3) array, got shape {shape}"
+
+    verts = _eighths(2)
+    positions, colors = glb_points(npy_to_glb(_npy(tmp_path, verts)))
+    assert np.array_equal(positions, verts)
+    assert colors is None
