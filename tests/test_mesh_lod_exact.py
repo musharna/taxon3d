@@ -107,3 +107,16 @@ def test_the_floor_applies_from_exactly_1000_triangles_and_is_inclusive():
     with pytest.raises(mesh_lod.LodCollapsed, match=r"\ALOD kept only 19 of 1,000 triangles "):
         mesh_lod.check_lod(_glb(1_000), _glb(19))
     assert mesh_lod.check_lod(_glb(999), _glb(0)) is None
+
+
+# --------------------------------------------------------------------------- weld_command
+
+
+def test_weld_command_is_the_whole_argv_with_paths_as_text():
+    assert mesh_lod.weld_command("node", Path("cli.js"), Path("in.glb"), Path("out.glb")) == [
+        "node",
+        "cli.js",
+        "weld",
+        "in.glb",
+        "out.glb",
+    ]
