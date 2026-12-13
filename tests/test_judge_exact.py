@@ -17,3 +17,10 @@ def test_swap_group_id_is_the_first_16_hex_of_sha1_of_the_sorted_key():
     assert judge.swap_group_id(1, 20, 10, 3, "multi4") == "798419287ffe3503"
     # sha1("7:5:9:2:single") = 3c1cf4a4fae75db1e4e1aac18752c3e74cba4229
     assert judge.swap_group_id(7, 9, 5, 2, "single") == "3c1cf4a4fae75db1"
+
+
+def test_img_is_a_base64_png_image_block():
+    assert judge._img("QUFB") == {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": "QUFB"},
+    }
