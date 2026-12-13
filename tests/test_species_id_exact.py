@@ -297,3 +297,59 @@ def test_species_rep_score_is_the_species_labels_probability(monkeypatch):
         "a clear, identifiable photo of tomato (Solanum lycopersicum)",
         "an unrelated or unidentifiable image",
     ]
+
+
+# --- classify_species ---------------------------------------------------------------------
+
+
+def _approx(x):
+    return pytest.approx(x, rel=1e-12, abs=0)
+
+
+def test_classify_species_ranks_a_panel_of_three(monkeypatch):
+    # softmax of (0, ln 4, ln 2) is (1/7, 4/7, 2/7)
+    calls = _logits_returning(monkeypatch, [0.0, np.log(4.0), np.log(2.0)])
+    bundle, png = object(), b"png-bytes"
+    out = species_id.classify_species(bundle, png, ["Zea mays", "Rosa canina", "Pinus sylvestris"])
+    assert out == {
+        "top": "Rosa canina",
+        "prob": _approx(4 / 7),
+        "margin": _approx(2 / 7),  # top minus the runner-up, not minus the last
+        "ranked": [
+            ("Rosa canina", _approx(4 / 7)),
+            ("Pinus sylvestris", _approx(2 / 7)),
+            ("Zea mays", _approx(1 / 7)),
+        ],
+    }
+    assert len(calls) == 1
+    assert calls[0][0] is bundle and calls[0][1] is png
+    assert calls[0][2] == [
+        "a photo of Zea mays.",
+        "a photo of Rosa canina.",
+        "a photo of Pinus sylvestris.",
+    ]
+
+
+def test_classify_species_of_two_takes_the_margin_over_the_other(monkeypatch):
+    calls = _logits_returning(monkeypatch, [0.0, np.log(3.0)])  # (1/4, 3/4)
+    out = species_id.classify_species(
+        object(), b"png", ["Zea mays", "Rosa canina"], template="{} in the field"
+    )
+    assert out == {
+        "top": "Rosa canina",
+        "prob": _approx(0.75),
+        "margin": _approx(0.5),
+        "ranked": [("Rosa canina", _approx(0.75)), ("Zea mays", _approx(0.25))],
+    }
+    assert calls[0][2] == ["Zea mays in the field", "Rosa canina in the field"]
+
+
+def test_classify_species_of_one_has_no_runner_up(monkeypatch):
+    _logits_returning(monkeypatch, [5.0])
+    out = species_id.classify_species(object(), b"png", ["Zea mays"])
+    assert out == {
+        "top": "Zea mays",
+        "prob": _approx(1.0),
+        "margin": _approx(1.0),  # against a runner-up of 0
+        "ranked": [("Zea mays", _approx(1.0))],
+    }
