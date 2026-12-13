@@ -24,3 +24,22 @@ def test_valid_semantic_mode_names_the_variable_the_choices_and_the_bad_value():
         "advisory",
         "gate",
     ]
+
+
+# --- is_safe_test_db_target ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # /tmp/ alone marks a throwaway: no :memory:, no bio3d_test_, no "test" path token
+        ("sqlite:////tmp/arena.db", True),
+        ("sqlite:////var/tmp/arena.db", True),
+        ("SQLITE:////TMP/ARENA.DB", True),
+        # "tmp" that is not the /tmp/ directory is not a marker
+        ("sqlite:////srv/tmpdata/arena.db", False),
+        ("sqlite:////srv/data/tmp", False),
+    ],
+)
+def test_is_safe_test_db_target_takes_a_tmp_directory_as_throwaway(value, expected):
+    assert config.is_safe_test_db_target(value) is expected
