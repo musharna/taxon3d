@@ -45,3 +45,48 @@ def test_breadcrumbs_is_the_three_step_trail_with_absolute_urls():
             },
         ],
     }
+
+
+def _org(n_outputs, paradigms):
+    return {
+        "binomial": "Zea mays",
+        "n_outputs": n_outputs,
+        "models": [{"paradigm": p} for p in paradigms],
+    }
+
+
+def test_meta_description_counts_outputs_generators_and_methods_in_plural():
+    text = organisms.meta_description(_org(5, ["image_recon", "image_recon", "text_native"]))
+
+    assert text == (
+        "Zea mays: 5 AI-generated 3D models from 3 generators, across 2 generation methods, "
+        "compared blind against reference photographs of the real organism on Taxon3D."
+    )
+
+
+def test_meta_description_uses_the_singular_for_exactly_one():
+    text = organisms.meta_description(_org(1, ["image_recon"]))
+
+    assert text == (
+        "Zea mays: 1 AI-generated 3D model from 1 generator, across 1 generation method, "
+        "compared blind against reference photographs of the real organism on Taxon3D."
+    )
+
+
+def test_meta_description_leaves_out_the_methods_clause_when_no_model_has_a_paradigm():
+    # Untagged generators ("" paradigm) are not a generation method.
+    text = organisms.meta_description(_org(2, ["", ""]))
+    assert text == (
+        "Zea mays: 2 AI-generated 3D models from 2 generators, "
+        "compared blind against reference photographs of the real organism on Taxon3D."
+    )
+    # Zero is plural too, and a page with no models has no methods clause either.
+    assert organisms.meta_description(_org(0, [])) == (
+        "Zea mays: 0 AI-generated 3D models from 0 generators, "
+        "compared blind against reference photographs of the real organism on Taxon3D."
+    )
+    # One tagged model among untagged ones is one method.
+    assert organisms.meta_description(_org(3, ["", "video", ""])) == (
+        "Zea mays: 3 AI-generated 3D models from 3 generators, across 1 generation method, "
+        "compared blind against reference photographs of the real organism on Taxon3D."
+    )
