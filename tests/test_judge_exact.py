@@ -124,3 +124,70 @@ def test_parse_verdict_refusals_name_the_problem_beside_a_verdict_it_accepts():
         judge.parse_verdict(NS(content=[_verdict_block(["a"])]))
     with pytest.raises(ValueError, match=_exactly("invalid winner: None")):
         judge.parse_verdict(NS(content=[NS(type="tool_use", name="record_verdict", input=None)]))
+
+
+class _RecordingClient:
+    """Stands in for anthropic.Anthropic: records every messages.create call's kwargs and
+    answers with one verdict block."""
+
+    def __init__(self, response):
+        self.calls = []
+        self._response = response
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return self._response
+
+
+def test_judge_pair_sends_one_forced_tool_call_and_returns_its_verdict():
+    client = _RecordingClient(NS(content=[_verdict_block("b", "B keeps the stolons.")]))
+    out = judge.judge_pair(
+        client,
+        species="Fragaria vesca",
+        prompt="Generate a strawberry plant",
+        criterion_name="Stolons",
+        criterion_desc="Runners present and attached",
+        sheet_a_b64="QUFB",
+        sheet_b_b64="QkJC",
+    )
+    assert out == ("b", "B keeps the stolons.")
+    assert client.calls == [
+        {
+            "model": "claude-sonnet-4-6",
+            "max_tokens": 400,
+            "tools": [
+                {
+                    "name": "record_verdict",
+                    "description": "Record which 3D model better satisfies the criterion.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "winner": {
+                                "type": "string",
+                                "enum": ["a", "b", "tie", "bad"],
+                                "description": "a=Model A better, b=Model B better, tie=equal, "
+                                "bad=both unusable for this criterion",
+                            },
+                            "rationale": {
+                                "type": "string",
+                                "description": "One sentence justification.",
+                            },
+                        },
+                        "required": ["winner", "rationale"],
+                    },
+                }
+            ],
+            "tool_choice": {"type": "tool", "name": "record_verdict"},
+            # build_messages' text is pinned word for word above; here each argument must
+            # reach it in its own place.
+            "messages": judge.build_messages(
+                "Fragaria vesca",
+                "Generate a strawberry plant",
+                "Stolons",
+                "Runners present and attached",
+                "QUFB",
+                "QkJC",
+            ),
+        }
+    ]
