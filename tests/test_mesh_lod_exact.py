@@ -33,3 +33,15 @@ def test_a_glb_of_exactly_the_minimum_size_is_a_candidate_and_one_byte_less_is_n
     assert mesh_lod.is_lod_candidate("a.glb", floor - 1) is False
     assert mesh_lod.is_lod_candidate("A.GLB", floor) is True
     assert mesh_lod.is_lod_candidate("a.lod.glb", floor) is False
+
+
+# --------------------------------------------------------------------------- worth_keeping
+
+
+def test_worth_keeping_refuses_an_empty_lod_and_keeps_one_exactly_at_the_ratio():
+    assert mesh_lod.LOD_MIN_USEFUL_RATIO == 1.5
+    assert mesh_lod.worth_keeping(10, 0) is False  # an empty file earns nothing
+    assert mesh_lod.worth_keeping(10, -1) is False
+    assert mesh_lod.worth_keeping(2, 1) is True  # a 1-byte LOD is still a real file
+    assert mesh_lod.worth_keeping(150, 100) is True  # exactly 1.5x
+    assert mesh_lod.worth_keeping(149, 100) is False
