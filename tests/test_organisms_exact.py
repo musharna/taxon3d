@@ -22,9 +22,13 @@ from app import config, organisms, service
 from app.models import (
     Base,
     Category,
+    Comparison,
+    Criterion,
     Generator,
     ModelOutput,
     Task,
+    TaskDifficulty,
+    Vote,
 )
 
 
@@ -283,6 +287,323 @@ def test_organism_index_of_an_empty_corpus_is_empty(db):
     _task(db, _category(db, "fungi"), "Morchella esculenta — recon")
     db.commit()
     assert [r["slug"] for r in organisms.organism_index(db)] == ["morchella-esculenta"]
+
+
+def _vote(db, task, out_a, out_b, crit, *, gold=False):
+    c = _add(
+        db,
+        Comparison(
+            task_id=task.id,
+            output_a_id=out_a.id,
+            output_b_id=out_b.id,
+            criterion_id=crit.id,
+            session_id="s",
+            is_gold=gold,
+        ),
+    )
+    return _add(db, Vote(comparison_id=c.id, winner="a", session_id="s"))
+
+
+@pytest.fixture
+def zea(db, monkeypatch):
+    """One organism on two live tasks, plus everything build_organism must leave out.
+
+    The two tasks spell the binomial differently ("Zea mays", "zea mays": one slug) and sit in
+    different categories, so which task supplies the binomial and the kingdom is visible.
+    """
+    plants = _category(db, "plants", "Plants Fixture")
+    fungi = _category(db, "fungi", "Fungi Fixture")
+    t1 = _task(db, plants, "Zea mays — recon", prompt="p1")
+    t2 = _task(db, fungi, "zea mays — plausibility", prompt="p2")
+    retired = _task(db, plants, "Zea mays — old", active=False)
+    rosa = _task(db, plants, "Rosa — recon")
+
+    alpha = _gen(db, "alpha", "alpha")  # image_recon
+    beta = _gen(db, "beta", "Beta")  # image_recon, ties alpha on votes: name decides, folded
+    gamma = _gen(db, "gamma", "Gamma", "text_native")  # more votes than ccc, sorts after by name
+    ccc = _gen(db, "ccc", "Ccc", "text_native")
+    delta = _gen(db, "delta", "Delta", "")  # untagged: after every known paradigm
+    eps = _gen(db, "eps", "Epsilon", "custom_x")  # unknown paradigm: shown raw, ranked last
+    hidden = _gen(db, "hidden-gen", "Hidden")
+
+    a1 = _out(db, t1, alpha, n_comparisons=3)
+    b1 = _out(db, t1, beta, n_comparisons=7)
+    _out(db, t1, gamma, n_comparisons=1)
+    _out(db, t1, delta, n_comparisons=2)
+    _out(db, t1, eps)
+    # An app-hidden generator's output is counted among the task's outputs but not credited
+    # to a model, and so is one whose generator row is gone.
+    _out(db, t1, hidden, n_comparisons=50)
+    _out(db, t1, None, n_comparisons=50)
+    _out(db, t1, alpha, gold=True, n_comparisons=100)
+    _out(db, t1, beta, hidden=True, n_comparisons=100)
+    # A gold output and an app-hidden generator's AHEAD of t2's visible ones: skipping either
+    # must not end the task's walk.
+    _out(db, t2, gamma, gold=True, n_comparisons=100)
+    _out(db, t2, hidden, n_comparisons=50)
+    a2 = _out(db, t2, alpha, n_comparisons=4)
+    _out(db, t2, gamma, n_comparisons=2)
+    c2 = _out(db, t2, ccc, n_comparisons=1)
+    _out(db, retired, alpha, n_comparisons=100)
+    r1 = _out(db, rosa, alpha, n_comparisons=100)
+
+    crit = _add(db, Criterion(slug="fidelity", name="Fidelity"))
+    _vote(db, t1, a1, b1, crit)
+    _vote(db, t1, b1, a1, crit)
+    _vote(db, t1, a1, b1, crit, gold=True)  # a gold check is not a human vote
+    _vote(db, t2, a2, c2, crit)
+    _vote(db, rosa, r1, r1, crit)  # another organism's
+    _add(  # a comparison never voted on
+        db,
+        Comparison(
+            task_id=t1.id,
+            output_a_id=a1.id,
+            output_b_id=b1.id,
+            criterion_id=crit.id,
+            session_id="s",
+        ),
+    )
+    _add(db, TaskDifficulty(task_id=t2.id, tier="hard"))
+    _add(db, TaskDifficulty(task_id=rosa.id, tier="easy"))
+    db.commit()
+
+    refs = {
+        t1.id: [
+            {"url": "u1", "credit": "c1"},
+            {"url": "", "credit": "no url"},
+            {"credit": "no url key"},
+            {"url": "u2", "credit": "c2"},
+        ],
+        t2.id: [{"url": "u1", "credit": "the same photo again"}, {"url": "u3", "credit": "c3"}],
+    }
+
+    def references(session, task):
+        assert session is db  # the page's own session, not None
+        return refs.get(task.id, [])
+
+    monkeypatch.setattr(service, "reference_images_for_task", references)
+    return {"t1": t1.id, "t2": t2.id}
+
+
+def test_build_organism_returns_the_whole_page(db, zea):
+    org = organisms.build_organism(db, "zea-mays")
+
+    assert org == {
+        "slug": "zea-mays",
+        "binomial": "Zea mays",
+        "kingdom": "plants",
+        "kingdom_label": "Plants",
+        "kingdom_emoji": "🌿",
+        "category": "Plants Fixture",
+        "tier": "hard",
+        "tasks": [
+            {
+                "id": zea["t1"],
+                "title": "Zea mays — recon",
+                "prompt": "p1",
+                "tier": None,
+                "votes": 2,
+                "n_outputs": 7,
+            },
+            {
+                "id": zea["t2"],
+                "title": "zea mays — plausibility",
+                "prompt": "p2",
+                "tier": "hard",
+                "votes": 1,
+                "n_outputs": 4,
+            },
+        ],
+        "models": [
+            {
+                "slug": "alpha",
+                "name": "alpha",
+                "paradigm": "image_recon",
+                "paradigm_display": "Image→3D reconstruction",
+                "outputs": 2,
+                "votes": 7,
+            },
+            {
+                "slug": "beta",
+                "name": "Beta",
+                "paradigm": "image_recon",
+                "paradigm_display": "Image→3D reconstruction",
+                "outputs": 1,
+                "votes": 7,
+            },
+            {
+                "slug": "gamma",
+                "name": "Gamma",
+                "paradigm": "text_native",
+                "paradigm_display": "Text→3D (native)",
+                "outputs": 2,
+                "votes": 3,
+            },
+            {
+                "slug": "ccc",
+                "name": "Ccc",
+                "paradigm": "text_native",
+                "paradigm_display": "Text→3D (native)",
+                "outputs": 1,
+                "votes": 1,
+            },
+            {
+                "slug": "delta",
+                "name": "Delta",
+                "paradigm": "",
+                "paradigm_display": "",
+                "outputs": 1,
+                "votes": 2,
+            },
+            {
+                "slug": "eps",
+                "name": "Epsilon",
+                "paradigm": "custom_x",
+                "paradigm_display": "custom_x",
+                "outputs": 1,
+                "votes": 0,
+            },
+        ],
+        "references": [
+            {"url": "u1", "credit": "c1"},
+            {"url": "u2", "credit": "c2"},
+            {"url": "u3", "credit": "c3"},
+        ],
+        "n_outputs": 11,
+        "votes": 3,
+    }
+
+
+def test_build_organism_names_each_model_by_its_display_name_or_else_its_own(db, zea, monkeypatch):
+    real = service.generator_display_names
+
+    def display_names(session):
+        names = real(session)
+        alpha_id = next(gid for gid, name in names.items() if name == "alpha")
+        return {alpha_id: "Alpha via fal"}  # every other generator falls back to Generator.name
+
+    monkeypatch.setattr(service, "generator_display_names", display_names)
+
+    org = organisms.build_organism(db, "zea-mays")
+
+    assert [m["name"] for m in org["models"]] == [
+        "Alpha via fal",
+        "Beta",
+        "Gamma",
+        "Ccc",
+        "Delta",
+        "Epsilon",
+    ]
+
+
+def test_build_organism_of_a_task_with_no_category_or_tier_is_kingdomless(db, monkeypatch):
+    monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
+    gen = _gen(db, "g", "G")
+    # A category row that is gone (SQLite does not enforce the key here) and no difficulty tier.
+    t = _add(db, Task(category_id=9999, title="Orphanus — recon", prompt="p"))
+    _out(db, t, gen)
+    _task(db, _category(db, "fungi"), "Fungus — recon")
+    db.commit()
+
+    org = organisms.build_organism(db, "orphanus")
+
+    assert org == {
+        "slug": "orphanus",
+        "binomial": "Orphanus",
+        "kingdom": "all",
+        "kingdom_label": "All kingdoms",
+        "kingdom_emoji": "🧬",
+        "category": "",
+        "tier": None,
+        "tasks": [
+            {
+                "id": t.id,
+                "title": "Orphanus — recon",
+                "prompt": "p",
+                "tier": None,
+                "votes": 0,
+                "n_outputs": 1,
+            }
+        ],
+        "models": [
+            {
+                "slug": "g",
+                "name": "G",
+                "paradigm": "image_recon",
+                "paradigm_display": "Image→3D reconstruction",
+                "outputs": 1,
+                "votes": 0,
+            }
+        ],
+        "references": [],
+        "n_outputs": 1,
+        "votes": 0,
+    }
+    # The index files it under "all" too, after every kingdom.
+    assert organisms.organism_index(db) == [
+        {"slug": "fungus", "binomial": "Fungus", "kingdom": "fungi", "n_tasks": 1, "n_outputs": 0},
+        {
+            "slug": "orphanus",
+            "binomial": "Orphanus",
+            "kingdom": "all",
+            "n_tasks": 1,
+            "n_outputs": 1,
+        },
+    ]
+    # The other organism in the same database is its own page, and an unknown slug is none.
+    assert organisms.build_organism(db, "fungus")["kingdom"] == "fungi"
+    assert organisms.build_organism(db, "nope") is None
+
+
+def test_build_organism_ignores_a_retired_task_even_when_it_is_the_only_one(db, monkeypatch):
+    monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
+    plants = _category(db, "plants")
+    _task(db, plants, "Hordeum vulgare — recon", active=False)
+    _task(db, plants, "Rosa — recon")
+    db.commit()
+
+    assert organisms.build_organism(db, "hordeum-vulgare") is None
+    assert organisms.build_organism(db, "rosa")["binomial"] == "Rosa"
+
+
+def test_build_organism_in_a_category_no_kingdom_claims_is_under_all(db, monkeypatch):
+    monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
+    _task(db, _category(db, "molecules", "Molecules"), "Insulin — fold")
+    db.commit()
+
+    org = organisms.build_organism(db, "insulin")
+
+    assert (org["kingdom"], org["kingdom_label"], org["kingdom_emoji"], org["category"]) == (
+        "all",
+        "All kingdoms",
+        "🧬",
+        "Molecules",
+    )
+    # Positive control: a mapped category names its kingdom.
+    _task(db, _category(db, "animals", "Animals"), "Canis lupus — recon")
+    db.commit()
+    dog = organisms.build_organism(db, "canis-lupus")
+    assert (dog["kingdom"], dog["kingdom_label"], dog["kingdom_emoji"]) == (
+        "animals",
+        "Animals",
+        "🐾",
+    )
+
+
+def test_build_organism_breaks_a_tie_on_the_name_folded_to_lower_case(db, monkeypatch):
+    monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
+    t = _task(db, _category(db, "plants"), "Rosa — recon")
+    # Same paradigm, same votes. Folded to lower case "a_x" < "aax" < "b"; by code point, or
+    # folded to upper case, the order differs.
+    for slug, name in (("g1", "aax"), ("g2", "B"), ("g3", "a_x")):
+        _out(db, t, _gen(db, slug, name), n_comparisons=1)
+    db.commit()
+
+    assert [m["name"] for m in organisms.build_organism(db, "rosa")["models"]] == [
+        "a_x",
+        "aax",
+        "B",
+    ]
 
 
 def test_active_tasks_loads_categories_outputs_and_generators_in_two_queries(db):
