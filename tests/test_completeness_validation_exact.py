@@ -7,7 +7,7 @@ so a ground-truth label read from the wrong field, a kappa over every output rel
 
 from __future__ import annotations
 
-from app.completeness_validation import gt_by_output
+from app.completeness_validation import _binary, gt_by_output
 
 
 def test_gt_by_output_reads_a_keyword_from_the_verdict_and_tolerates_missing_fields():
@@ -58,3 +58,17 @@ def test_gt_by_output_keeps_the_worst_category_in_any_row_order():
         4: "partial-organism",
     }
     assert gt_by_output([]) == {}
+
+
+def test_binary_splits_complete_from_every_incompleteness_category():
+    # scripts/validate_completeness.py prints its confusion matrix from these exact labels.
+    assert {
+        cat: _binary(cat)
+        for cat in ("complete", "fragment", "isolated-organ", "partial-organism", "malformed")
+    } == {
+        "complete": "complete",
+        "fragment": "incomplete",
+        "isolated-organ": "incomplete",
+        "partial-organism": "incomplete",
+        "malformed": "incomplete",
+    }
