@@ -21,3 +21,15 @@ def test_lod_path_renames_only_a_glb_and_keeps_its_stem_and_case():
     assert mesh_lod.lod_path("outputs/a.ply") == "outputs/a.ply"
     assert mesh_lod.lod_path("outputs/a.nii.gz") == "outputs/a.nii.gz"
     assert mesh_lod.lod_path("outputs/a.LOD.GLB") == "outputs/a.LOD.GLB"
+
+
+# --------------------------------------------------------------------------- is_lod_candidate
+
+
+def test_a_glb_of_exactly_the_minimum_size_is_a_candidate_and_one_byte_less_is_not():
+    floor = mesh_lod.LOD_MIN_SOURCE_BYTES
+    assert floor == 1_000_000
+    assert mesh_lod.is_lod_candidate("a.glb", floor) is True
+    assert mesh_lod.is_lod_candidate("a.glb", floor - 1) is False
+    assert mesh_lod.is_lod_candidate("A.GLB", floor) is True
+    assert mesh_lod.is_lod_candidate("a.lod.glb", floor) is False
