@@ -195,3 +195,10 @@ def test_animal_inv_requires_every_part_with_its_complement():
     assert type(inv.organs) is tuple
     assert all(o.required is True for o in inv.organs)
     assert [o.complement for o in inv.organs] == [1, 4, 2]
+
+
+def test_inventory_for_returns_the_registered_inventory_itself():
+    assert inventory_for("Zea mays") is ORGAN_INVENTORY["Zea mays"]
+    assert inventory_for("Canis lupus familiaris") is ORGAN_INVENTORY["Canis lupus familiaris"]
+    assert inventory_for("zea mays") is None  # exact key: the lookup does not fold case
+    assert inventory_for("") is None
