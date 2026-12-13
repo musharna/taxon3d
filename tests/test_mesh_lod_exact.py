@@ -151,3 +151,16 @@ def test_simplify_command_passes_its_bounds_through():
         "--lock-border",
         "false",
     ]
+
+
+# --------------------------------------------------------------------------- draco_command
+
+
+def test_draco_command_is_the_whole_argv_with_paths_as_text():
+    assert mesh_lod.draco_command("node", Path("cli.js"), Path("r.glb"), Path("a.lod.glb")) == [
+        "node",
+        "cli.js",
+        "draco",
+        "r.glb",
+        "a.lod.glb",
+    ]
