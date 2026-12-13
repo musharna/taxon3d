@@ -122,3 +122,68 @@ def test_get_json_sends_the_bearer_token_and_parses_the_json(monkeypatch):
     assert req.get_method() == "GET"
     assert req.data is None
     assert req.header_items() == [("Authorization", "Bearer tok-9")]
+
+
+# --- exchange_code ------------------------------------------------------------------------
+
+
+def test_exchange_code_posts_the_whole_grant_and_returns_the_token(monkeypatch):
+    monkeypatch.setattr(config, "HF_CLIENT_ID", "cid")
+    monkeypatch.setattr(config, "HF_CLIENT_SECRET", "sec")
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"access_token": "tok-abc", "token_type": "bearer"}
+
+    assert auth.exchange_code("code123", "https://x/cb", _post=fake_post) == "tok-abc"
+    assert calls == [
+        (
+            (
+                "https://huggingface.co/oauth/token",
+                {
+                    "client_id": "cid",
+                    "client_secret": "sec",
+                    "grant_type": "authorization_code",
+                    "code": "code123",
+                    "redirect_uri": "https://x/cb",
+                },
+            ),
+            {},
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        ({"error": "bad"}, "token endpoint returned no access_token: {'error': 'bad'}"),
+        (["access_token"], "token endpoint returned no access_token: ['access_token']"),
+        ("access_token", "token endpoint returned no access_token: 'access_token'"),
+        (None, "token endpoint returned no access_token: None"),
+    ],
+)
+def test_exchange_code_refuses_a_response_without_an_access_token(monkeypatch, response, message):
+    monkeypatch.setattr(config, "HF_CLIENT_ID", "cid")
+    monkeypatch.setattr(config, "HF_CLIENT_SECRET", "sec")
+    with pytest.raises(auth.AuthError) as exc:
+        auth.exchange_code("c", "https://x/cb", _post=lambda u, d: response)
+    assert str(exc.value) == message
+    # positive control: the same call with a token in the response succeeds
+    assert auth.exchange_code("c", "https://x/cb", _post=lambda u, d: {"access_token": "t"}) == "t"
+
+
+def test_exchange_code_wraps_a_transport_failure(monkeypatch):
+    monkeypatch.setattr(config, "HF_CLIENT_ID", "cid")
+    monkeypatch.setattr(config, "HF_CLIENT_SECRET", "sec")
+    boom = OSError("connection reset")
+
+    def failing_post(url, data):
+        raise boom
+
+    with pytest.raises(auth.AuthError) as exc:
+        auth.exchange_code("c", "https://x/cb", _post=failing_post)
+    assert str(exc.value) == "token exchange failed: connection reset"
+    assert exc.value.__cause__ is boom
+    # positive control
+    assert auth.exchange_code("c", "https://x/cb", _post=lambda u, d: {"access_token": "t"}) == "t"
