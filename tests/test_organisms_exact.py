@@ -31,6 +31,32 @@ from app.models import (
     Vote,
 )
 
+# --- the pure helpers -----------------------------------------------------------------
+
+
+def test_binomial_of_title_takes_the_stripped_text_before_the_first_em_dash():
+    assert organisms.binomial_of_title("Zea mays — single-image → 3D reconstruction") == "Zea mays"
+    assert organisms.binomial_of_title("  Zea mays  —  a — b") == "Zea mays"
+    assert organisms.binomial_of_title("Rosa") == "Rosa"
+    assert organisms.binomial_of_title("  Rosa canina ") == "Rosa canina"
+    # A hyphen or an en dash is not the separator.
+    assert organisms.binomial_of_title("Zea mays - x") == "Zea mays - x"
+    assert organisms.binomial_of_title("Zea mays – x") == "Zea mays – x"
+    assert organisms.binomial_of_title("— untitled") == ""
+
+
+def test_url_slug_lowers_and_hyphenates_the_gallery_key():
+    assert organisms.url_slug("Zea mays") == "zea-mays"
+    assert organisms.url_slug("Canis lupus familiaris") == "canis-lupus-familiaris"
+    assert organisms.url_slug("Rosa") == "rosa"
+    assert organisms.url_slug("Zea_mays x") == "zea-mays-x"
+
+
+def test_gallery_slug_swaps_every_hyphen_back_and_nothing_else():
+    assert organisms.gallery_slug("canis-lupus-familiaris") == "canis_lupus_familiaris"
+    assert organisms.gallery_slug("rosa") == "rosa"
+    assert organisms.gallery_slug("zea_mays") == "zea_mays"
+
 
 def test_breadcrumbs_is_the_three_step_trail_with_absolute_urls():
     org = {"binomial": "Zea mays", "slug": "zea-mays"}
