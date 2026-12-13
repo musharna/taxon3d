@@ -8,9 +8,32 @@ read. Each section below is one function.
 
 from __future__ import annotations
 
+import json
+import struct
 from pathlib import Path
 
+import pytest
+
 from app import mesh_lod
+
+
+def _glb(tris: int, *, materials: int = 1, attrs: tuple[str, ...] = ("POSITION",)) -> bytes:
+    """A JSON-only GLB: one indexed triangle primitive of `tris` triangles."""
+    doc = {
+        "asset": {"version": "2.0"},
+        "accessors": [{"count": tris * 3}],
+        "meshes": [{"primitives": [{"attributes": {a: 0 for a in attrs}, "indices": 0}]}],
+        "materials": [{} for _ in range(materials)],
+    }
+    raw = json.dumps(doc).encode()
+    raw += b" " * ((4 - len(raw) % 4) % 4)
+    return (
+        b"glTF"
+        + struct.pack("<II", 2, 12 + 8 + len(raw))
+        + struct.pack("<II", len(raw), 0x4E4F534A)
+        + raw
+    )
+
 
 # --------------------------------------------------------------------------- lod_path
 
@@ -45,3 +68,42 @@ def test_worth_keeping_refuses_an_empty_lod_and_keeps_one_exactly_at_the_ratio()
     assert mesh_lod.worth_keeping(2, 1) is True  # a 1-byte LOD is still a real file
     assert mesh_lod.worth_keeping(150, 100) is True  # exactly 1.5x
     assert mesh_lod.worth_keeping(149, 100) is False
+
+
+# --------------------------------------------------------------------------- check_lod
+
+
+def test_a_changed_model_is_refused_with_every_difference_named():
+    before = _glb(2_000, materials=1, attrs=("POSITION", "TEXCOORD_0"))
+    after = _glb(500, materials=0, attrs=("POSITION",))
+
+    with pytest.raises(mesh_lod.LodChangedTheModel) as exc:
+        mesh_lod.check_lod(before, after)
+
+    assert str(exc.value) == (
+        "LOD altered the model — attributes: ('POSITION', 'TEXCOORD_0') -> ('POSITION',); "
+        "materials: 1 -> 0. Refusing to serve it."
+    )
+    assert mesh_lod.check_lod(before, _glb(500, attrs=("POSITION", "TEXCOORD_0"))) is None
+
+
+def test_a_collapsed_lod_is_refused_with_its_counts_share_and_floor():
+    with pytest.raises(mesh_lod.LodCollapsed) as exc:
+        mesh_lod.check_lod(_glb(1_000_000), _glb(12_345))
+
+    assert str(exc.value) == (
+        "LOD kept only 12,345 of 1,000,000 triangles (1.23%), below the 20,000 floor. "
+        "The structure survived but the geometry did not — refusing to serve it."
+    )
+    assert mesh_lod.check_lod(_glb(1_000_000), _glb(20_000)) is None
+
+
+def test_the_floor_applies_from_exactly_1000_triangles_and_is_inclusive():
+    """At 1,000 source triangles the floor is int(1,000 x 0.02) = 20: 20 passes, 19 does not.
+    One triangle fewer and the source is exempt."""
+    assert mesh_lod.LOD_TRIANGLE_FLOOR_EXEMPT_BELOW == 1_000
+    assert mesh_lod.LOD_MIN_TRIANGLE_FRACTION == 0.02
+    assert mesh_lod.check_lod(_glb(1_000), _glb(20)) is None
+    with pytest.raises(mesh_lod.LodCollapsed, match=r"\ALOD kept only 19 of 1,000 triangles "):
+        mesh_lod.check_lod(_glb(1_000), _glb(19))
+    assert mesh_lod.check_lod(_glb(999), _glb(0)) is None
