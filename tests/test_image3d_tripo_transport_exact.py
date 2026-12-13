@@ -12,6 +12,17 @@ import pytest
 from app import image3d
 from app.image3d import Image3DError, TripoTransport, _ok
 
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """A real transport, built by a fault in the code under test, fails here instead of connecting."""
+
+    def refuse(self, request):
+        raise AssertionError(f"real network call to {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+
 BASE = "https://api.tripo3d.ai/v2/openapi"
 
 
@@ -31,6 +42,14 @@ class Wire:
 
     def client(self):
         return httpx.Client(transport=httpx.MockTransport(self))
+
+
+def test_the_network_guard_refuses_a_real_transport_and_passes_a_mock():
+    with pytest.raises(AssertionError) as e:
+        httpx.Client().get("https://api.tripo3d.ai/v2/openapi/task/x")
+    assert str(e.value) == "real network call to https://api.tripo3d.ai/v2/openapi/task/x"
+    w = Wire((200, b"ok"))
+    assert w.client().get("https://api.tripo3d.ai/v2/openapi/task/x").content == b"ok"
 
 
 def _resp(status, body):

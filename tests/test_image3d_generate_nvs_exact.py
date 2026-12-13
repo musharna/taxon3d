@@ -7,11 +7,23 @@ raises instead of hanging.
 
 import io
 
+import httpx
 import pytest
 from PIL import Image
 
 from app import image3d
 from app.image3d import Image3DError, generate_nvs
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """A real transport, built by a fault in the code under test, fails here instead of connecting."""
+
+    def refuse(self, request):
+        raise AssertionError(f"real network call to {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
 
 VIEWS = [b"v%d" % i for i in range(8)]
 

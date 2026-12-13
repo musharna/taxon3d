@@ -12,6 +12,17 @@ import pytest
 from app import image3d
 from app.image3d import Image3DError, NvsReplicateTransport
 
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """A real transport, built by a fault in the code under test, fails here instead of connecting."""
+
+    def refuse(self, request):
+        raise AssertionError(f"real network call to {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+
 API = "https://api.replicate.com/v1"
 URI = image3d._data_uri(b"img1")  # undecodable bytes pass _downscale_image unchanged
 MODEL_GET = ("GET", f"{API}/models/jd/zero", "Bearer rk-1", b"")

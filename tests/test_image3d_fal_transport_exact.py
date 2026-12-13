@@ -12,6 +12,17 @@ import pytest
 from app import image3d
 from app.image3d import FalTransport, Image3DError
 
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """A real transport, built by a fault in the code under test, fails here instead of connecting."""
+
+    def refuse(self, request):
+        raise AssertionError(f"real network call to {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+
 AUTH = {"Authorization": "Key fk-1"}
 
 

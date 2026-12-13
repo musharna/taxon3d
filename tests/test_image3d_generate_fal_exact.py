@@ -5,10 +5,21 @@ fake clock, so the wall-clock budget is checked to the second and a loop that ne
 raises instead of hanging.
 """
 
+import httpx
 import pytest
 
 from app import image3d
 from app.image3d import Image3DError, generate_fal
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """A real transport, built by a fault in the code under test, fails here instead of connecting."""
+
+    def refuse(self, request):
+        raise AssertionError(f"real network call to {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
 
 
 class Clock:
