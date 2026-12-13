@@ -46,6 +46,24 @@ def rating(db, g, c, *, category=None, bt: float = 1000.0, n_games: int = 5) -> 
     return r
 
 
+def count_name_scans(monkeypatch) -> list:
+    """Wrap the real `generator_display_names` as recon_service sees it; returns the call log.
+
+    The scan reads every generator, so a board builds it once and threads it through
+    `_gen_name`; a board that rescans per row returns the same labels, only slower."""
+    from app import recon_service
+
+    real = recon_service.generator_display_names
+    log = []
+
+    def counted(db):
+        log.append(db)
+        return real(db)
+
+    monkeypatch.setattr(recon_service, "generator_display_names", counted)
+    return log
+
+
 class FakeStorage:
     """A storage backend stand-in: `read` returns `blobs[path]` (or raises a missing-file
     error), `url_for` returns `/u/<path>`, `exists` checks `present`. Every call is logged."""
