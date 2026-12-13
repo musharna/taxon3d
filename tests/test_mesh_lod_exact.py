@@ -120,3 +120,34 @@ def test_weld_command_is_the_whole_argv_with_paths_as_text():
         "in.glb",
         "out.glb",
     ]
+
+
+# --------------------------------------------------------------------------- simplify_command
+
+
+def test_simplify_command_is_the_whole_argv_with_the_default_bounds():
+    assert mesh_lod.simplify_command("node", Path("cli.js"), Path("w.glb"), Path("r.glb")) == [
+        "node",
+        "cli.js",
+        "simplify",
+        "w.glb",
+        "r.glb",
+        "--ratio",
+        "0.25",
+        "--error",
+        "0.001",
+        "--lock-border",
+        "false",
+    ]
+
+
+def test_simplify_command_passes_its_bounds_through():
+    cmd = mesh_lod.simplify_command("n", "c", "w", "r", ratio=0.5, error=0.02)
+    assert cmd == ["n", "c", "simplify", "w", "r"] + [
+        "--ratio",
+        "0.5",
+        "--error",
+        "0.02",
+        "--lock-border",
+        "false",
+    ]
