@@ -169,3 +169,23 @@ def test_poll_retries_and_raises_a_final_error(slept):
     with pytest.raises(httpx.HTTPStatusError) as e:
         Wire((401, {})).nvs().poll(GET, "rk-1")
     assert e.value.response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "answers, code",
+    [
+        (((200, b"view-a"), (404, b"Not Found")), 404),  # an expired or missing output URL
+        (((200, b"view-a"),) + ((503, b"<html>busy</html>"),) * 5, 503),  # retries exhausted
+    ],
+)
+def test_poll_raises_for_a_failed_image_download_instead_of_returning_its_body(
+    slept, answers, code
+):
+    out = ["https://o/a.png", "https://o/b.png"]
+    w = Wire((200, {"status": "succeeded", "output": out}), *answers)
+    with pytest.raises(httpx.HTTPStatusError) as e:
+        w.nvs().poll(GET, "rk-1")
+    assert e.value.response.status_code == code
+    assert str(e.value.request.url) == "https://o/b.png"
+    ok = Wire((200, {"status": "succeeded", "output": out}), (200, b"view-a"), (200, b"view-b"))
+    assert ok.nvs().poll(GET, "rk-1") == ("succeeded", [b"view-a", b"view-b"])

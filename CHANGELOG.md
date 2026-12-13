@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A failed novel-view download became a view image (#195).**
+  `image3d.NvsReplicateTransport.poll` fetched each output image without
+  checking its HTTP status, so an expired output URL's 404 page, or a 5xx
+  body left after the retries, came back as a view's bytes, and
+  `scripts/generate_multiview_recon.py` cached it as `view_<i>.png` and sent
+  it to the multi-view reconstruction. A failed download now raises
+  `httpx.HTTPStatusError`, as every other image3d download does.
 - **Downscaling a GLB's textures moved views that live outside it
   (#195).** `texture_downscale.downscale_glb` read and re-laid-out every
   bufferView as if it were in the GLB's own binary chunk. A view in a second
