@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Downscaling a GLB's textures moved views that live outside it
+  (#195).** `texture_downscale.downscale_glb` read and re-laid-out every
+  bufferView as if it were in the GLB's own binary chunk. A view in a second
+  buffer (a `.bin` file beside the GLB) had its `byteOffset` rewritten to a
+  place in the chunk and the chunk's bytes at its old offset copied in, so the
+  geometry it held pointed at the wrong bytes of its own file, silently. An
+  image kept there was decoded from the chunk's bytes instead. Views in other
+  buffers are now left exactly as they are, and their images are skipped. A
+  GLB whose views are all in its own buffer comes out byte for byte as before.
 - **The per-difficulty judge ranking fitted a generator against itself
   (#195).** `service.tier_perceptual_ranking` had no same-generator check, so
   a judge vote between two outputs of one generator reached the
