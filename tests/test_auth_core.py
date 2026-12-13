@@ -28,3 +28,26 @@ def test_login_enabled_needs_both_the_id_and_the_secret(
     monkeypatch.setattr(config, "HF_CLIENT_ID", client_id)
     monkeypatch.setattr(config, "HF_CLIENT_SECRET", client_secret)
     assert auth._login_enabled() is expected
+
+
+# --- new_state ----------------------------------------------------------------------------
+
+
+def test_new_state_is_24_random_bytes_in_urlsafe_base64(monkeypatch):
+    seen = []
+
+    def fake_token_urlsafe(nbytes):
+        seen.append(nbytes)
+        return "fixed-state"
+
+    monkeypatch.setattr(auth.secrets, "token_urlsafe", fake_token_urlsafe)
+    assert auth.new_state() == "fixed-state"
+    assert seen == [24]
+
+
+def test_new_state_is_32_urlsafe_characters_and_fresh_each_call():
+    a, b = auth.new_state(), auth.new_state()
+    # 24 bytes of base64 is exactly 32 characters with no padding to strip.
+    assert len(a) == 32 and len(b) == 32
+    assert set(a + b) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+    assert a != b
