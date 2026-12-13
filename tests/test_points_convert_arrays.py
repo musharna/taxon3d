@@ -12,8 +12,20 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import trimesh
 
-from app.points_convert import PointsConvertError, _as_xyz, stand_up_z
+from app.points_convert import PointsConvertError, _as_xyz, array_to_glb, stand_up_z
+from tests._glb_points import glb_points
+
+
+def _eighths(n, offset=0):
+    """n points whose coordinates are distinct whole eighths (exact in float32)."""
+    return (np.arange(3 * n, dtype=float).reshape(n, 3) + offset) / 8
+
+
+def _rgba(n):
+    """n distinct-enough RGBA rows, so a colour that left its point is seen."""
+    return (np.arange(4 * n) % 251).astype(np.uint8).reshape(n, 4)
 
 
 # ---------------------------------------------------------------- _as_xyz
@@ -52,3 +64,99 @@ def test_a_non_xyz_shape_is_refused_by_its_shape_and_an_xyz_one_passes():
         assert str(refused.value) == f"expected an (N,3) vertex array, got shape {shape}"
 
     assert _as_xyz(np.zeros((2, 3))).tolist() == [[0.0] * 3] * 2
+
+
+# ---------------------------------------------------------------- array_to_glb
+
+
+def test_by_default_an_array_is_cut_to_200_000_points_chosen_with_seed_0():
+    verts, rgba = _eighths(200_001), _rgba(200_001)
+    positions, colors = glb_points(array_to_glb(verts, rgba))
+    idx = np.random.RandomState(0).choice(200_001, size=200_000, replace=False)
+    assert np.array_equal(positions, verts[idx])
+    assert np.array_equal(colors, rgba[idx])
+
+    # Positive control: at the cap, every point is kept in order.
+    positions, colors = glb_points(array_to_glb(verts[:200_000], rgba[:200_000]))
+    assert np.array_equal(positions, verts[:200_000])
+    assert np.array_equal(colors, rgba[:200_000])
+
+
+def test_a_seeded_cut_keeps_its_choice_of_points_and_their_colours_down_to_one_point():
+    verts, rgba = _eighths(6), _rgba(6)
+    for seed, cap in ((0, 3), (5, 3), (7, 1), (3, 5)):
+        idx = np.random.RandomState(seed).choice(6, size=cap, replace=False)
+        positions, colors = glb_points(array_to_glb(verts, rgba, max_points=cap, seed=seed))
+        assert np.array_equal(positions, verts[idx]), (seed, cap)
+        assert np.array_equal(colors, rgba[idx]), (seed, cap)
+    # A cap of one is a cloud of one; it is also the smallest a cloud can be.
+    positions, colors = glb_points(array_to_glb(verts[:1], rgba[:1], max_points=1))
+    assert np.array_equal(positions, verts[:1])
+    assert np.array_equal(colors, rgba[:1])
+
+
+@pytest.mark.parametrize(
+    "max_points, message",
+    [
+        (2.5, "max_points must be an int, got 2.5"),
+        ("3", "max_points must be an int, got '3'"),
+        (None, "max_points must be an int, got None"),
+        (True, "max_points must be an int, got True"),
+        (False, "max_points must be an int, got False"),
+        (0, "max_points must be >= 1, got 0"),
+        (-1, "max_points must be >= 1, got -1"),
+    ],
+)
+def test_a_cap_that_is_not_a_positive_int_is_refused_and_an_int_cap_is_used(max_points, message):
+    verts = _eighths(4)
+    with pytest.raises(PointsConvertError) as refused:
+        array_to_glb(verts, max_points=max_points)
+    assert str(refused.value) == message
+
+    for cap in (2, np.int64(2), np.int32(2)):
+        idx = np.random.RandomState(0).choice(4, size=2, replace=False)
+        positions, colors = glb_points(array_to_glb(verts, max_points=cap))
+        assert np.array_equal(positions, verts[idx]), cap
+        assert colors is None
+
+
+def test_colours_of_another_length_are_dropped_and_matching_ones_kept():
+    verts, rgba = _eighths(5), _rgba(5)
+    for short in (rgba[:4], rgba[:4].tolist()):
+        positions, colors = glb_points(array_to_glb(verts, short))
+        assert np.array_equal(positions, verts)
+        assert colors is None
+        # Also when the cloud is cut: there is nothing to cut them with.
+        idx = np.random.RandomState(0).choice(5, size=3, replace=False)
+        positions, colors = glb_points(array_to_glb(verts, short, max_points=3))
+        assert np.array_equal(positions, verts[idx])
+        assert colors is None
+
+    positions, colors = glb_points(array_to_glb(verts, rgba.tolist()))
+    assert np.array_equal(positions, verts)
+    assert np.array_equal(colors, rgba)
+
+
+def test_up_axis_z_turns_the_array_about_its_bounding_box_centre_and_none_keeps_it():
+    verts = np.array([[0, 0, 0], [1, 2, 4], [3, 1, 2]], dtype=float) / 8
+    rgba = _rgba(3)
+    lo, hi = np.array([0, 0, -2]) / 8, np.array([3, 4, 0]) / 8  # bounds of (x, z, -y)
+    expect = np.column_stack([verts[:, 0], verts[:, 2], -verts[:, 1]]) - (lo + hi) / 2
+    positions, colors = glb_points(array_to_glb(verts, rgba, up_axis="z"))
+    assert np.array_equal(positions, expect)
+    assert np.array_equal(colors, rgba)
+    for up_axis in (None, "y"):
+        positions, colors = glb_points(array_to_glb(verts, rgba, up_axis=up_axis))
+        assert np.array_equal(positions, verts), up_axis
+        assert np.array_equal(colors, rgba)
+
+
+def test_an_empty_export_is_refused_in_words_and_a_real_one_is_returned(monkeypatch):
+    verts = _eighths(3)
+    positions, _ = glb_points(array_to_glb(verts))
+    assert np.array_equal(positions, verts)
+
+    monkeypatch.setattr(trimesh.PointCloud, "export", lambda self, **kw: b"")
+    with pytest.raises(PointsConvertError) as refused:
+        array_to_glb(verts)
+    assert str(refused.value) == "empty GLB export"
