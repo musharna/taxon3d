@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The input-photo species backfill crashed on a Postgres database
+  (#195).** `input_verify.scan_and_flag --apply` stored each mismatch's flag
+  reason as `input subject reads as '…', not claimed '…'`, but
+  `output_flag.reason` is `VARCHAR(32)`: SQLite ignores the width, Postgres
+  refuses the value, so `scripts/verify_input_subjects.py --apply` raised
+  `StringDataRightTruncation` on the first mismatch and flagged nothing. The
+  flag now carries the short code `input_subject_mismatch`, as every other
+  flag writer does; what the photo reads as stays in the printed triage list.
+
 - **The per-difficulty judge ranking fitted a generator against itself
   (#195).** `service.tier_perceptual_ranking` had no same-generator check, so
   a judge vote between two outputs of one generator reached the

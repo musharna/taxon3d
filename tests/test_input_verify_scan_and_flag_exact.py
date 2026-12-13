@@ -144,17 +144,16 @@ def test_apply_flags_each_mismatch_with_a_non_hiding_advisory_and_commits(db, cl
         (_BUNDLE, b"png-pinus", "Pinus sylvestris", 0.0),
     ]
     assert all(c[0] is _BUNDLE for c in classify)
-    zea_reason = "input subject reads as 'Sorghum bicolor', not claimed 'Zea mays'"
-    pinus_reason = "input subject reads as 'Picea abies', not claimed 'Pinus sylvestris'"
+    # the flag carries a short machine code; what the photo reads as is in the triage list
     assert flag_calls == [
-        (ids["zea"], "input-subject-v1", zea_reason, 10**9),
-        (ids["pinus"], "input-subject-v1", pinus_reason, 10**9),
+        (ids["zea"], "input-subject-v1", "input_subject_mismatch", 10**9),
+        (ids["pinus"], "input-subject-v1", "input_subject_mismatch", 10**9),
     ]
     # committed: a rollback after the scan keeps the flags
     db.rollback()
     assert _flag_rows(db) == [
-        (ids["zea"], "input-subject-v1", zea_reason),
-        (ids["pinus"], "input-subject-v1", pinus_reason),
+        (ids["zea"], "input-subject-v1", "input_subject_mismatch"),
+        (ids["pinus"], "input-subject-v1", "input_subject_mismatch"),
     ]
     # advisory: nothing was hidden
     hidden = (
@@ -221,3 +220,49 @@ def test_a_second_apply_does_not_duplicate_flags(db, classify):
             db, bundle=_BUNDLE, resolve_png=resolve_png, taxon_of=taxon_of, apply=True
         )
     assert [r[0] for r in _flag_rows(db)] == [ids["zea"], ids["pinus"]]
+
+
+def test_every_flag_reason_fits_the_reason_column(db, monkeypatch, flag_calls):
+    """output_flag.reason is VARCHAR(32). SQLite ignores the width, but Postgres refuses a
+    longer value, and the scan used to write 'input subject reads as ..., not claimed ...'
+    there, so `--apply` raised StringDataRightTruncation on the first mismatch and flagged
+    nothing. Long taxon names on both sides make the old reason far wider than the column."""
+    width = OutputFlag.__table__.c.reason.type.length
+    assert width == 32
+    monkeypatch.setattr(
+        input_verify,
+        "verify_input_subject",
+        lambda bundle, png, *, claimed_taxon, min_margin: {
+            "ok": claimed_taxon == "Rosa",
+            "top": "Amorphophallus titanum subsp. gigantissimum",
+            "prob": 0.5,
+            "margin": 0.1,
+        },
+    )
+    c = sdb.cat(db, "plants")
+    t = sdb.task(db, c, "recon")
+    g = sdb.gen(db, "g1")
+    bad = sdb.out(db, t, g, meta_json=json.dumps({"input_image": "in/a.png"}))
+    good = sdb.out(db, t, g, meta_json=json.dumps({"input_image": "in/b.png"}))
+    db.commit()
+    taxa = {bad.id: "Welwitschia mirabilis subsp. namibiana", good.id: "Rosa"}
+    triage = input_verify.scan_and_flag(
+        db,
+        bundle=_BUNDLE,
+        resolve_png=lambda rel: b"png",
+        taxon_of=lambda o: taxa[o.id],
+        apply=True,
+    )
+    reasons = [r for _, _, r in _flag_rows(db)]
+    assert reasons and all(len(r) <= width for r in reasons), reasons
+    # positive control: the mismatch is still flagged and triaged in full; the match is not
+    assert [r[0] for r in _flag_rows(db)] == [bad.id]
+    assert triage == [
+        {
+            "output_id": bad.id,
+            "input_image": "in/a.png",
+            "claimed": "Welwitschia mirabilis subsp. namibiana",
+            "reads_as": "Amorphophallus titanum subsp. gigantissimum",
+            "prob": 0.5,
+        }
+    ]
