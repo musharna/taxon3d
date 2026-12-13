@@ -15,10 +15,10 @@ table, so an exact list or name on it could not tell a right answer from a wrong
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from app import config, organisms
+from app import config, organisms, service
 from app.models import (
     Base,
     Category,
@@ -155,6 +155,39 @@ def _out(db, task, gen, *, gold=False, hidden=False, n_comparisons=0):
     )
 
 
+def test_active_tasks_come_back_in_id_order_even_where_an_unordered_scan_would_not(db, monkeypatch):
+    """Without an ORDER BY a database may return rows in any order (Postgres does), but SQLite
+    happens to return them by id, which hid a dropped `order_by(Task.id)`. Its
+    reverse_unordered_selects pragma returns every unordered query backwards."""
+    from sqlalchemy import select
+
+    db.execute(text("PRAGMA reverse_unordered_selects = ON"))
+    plants = _category(db, "plants", "Plants")
+    fungi = _category(db, "fungi", "Fungi")
+    first = _task(db, plants, "Zea mays — recon")
+    second = _task(db, fungi, "zea mays — plausibility")
+    _task(db, plants, "Rosa — retired", active=False)
+    third = _task(db, plants, "Rosa — recon")
+    db.commit()
+    # The pragma is on: an unordered query comes back newest first.
+    assert list(db.execute(select(Task.id).where(Task.active.is_(True))).scalars()) == [
+        third.id,
+        second.id,
+        first.id,
+    ]
+
+    tasks = organisms._active_tasks(db)
+
+    assert [t.id for t in tasks] == [first.id, second.id, third.id]
+    # So the first task is the one that names a page and its kingdom...
+    zea = next(r for r in organisms.organism_index(db) if r["slug"] == "zea-mays")
+    assert (zea["binomial"], zea["kingdom"]) == ("Zea mays", "plants")
+    monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
+    org = organisms.build_organism(db, "zea-mays")
+    assert (org["binomial"], org["kingdom"], org["category"]) == ("Zea mays", "plants", "Plants")
+    assert [t["id"] for t in org["tasks"]] == [first.id, second.id]
+
+
 def test_organism_index_counts_each_organism_once_in_kingdom_then_name_order(db):
     plants = _category(db, "plants")
     synth = _category(db, "synthetic-plants")
@@ -250,3 +283,39 @@ def test_organism_index_of_an_empty_corpus_is_empty(db):
     _task(db, _category(db, "fungi"), "Morchella esculenta — recon")
     db.commit()
     assert [r["slug"] for r in organisms.organism_index(db)] == ["morchella-esculenta"]
+
+
+def test_active_tasks_loads_categories_outputs_and_generators_in_two_queries(db):
+    from sqlalchemy import event
+
+    plants = _category(db, "plants")
+    fungi = _category(db, "fungi")
+    gens = [_gen(db, f"g{i}", f"G{i}") for i in range(3)]
+    for i, cat in enumerate((plants, fungi, plants, fungi)):
+        task = _task(db, cat, f"Taxon{i} — recon")
+        for gen in gens:
+            _out(db, task, gen)
+    db.commit()
+    db.expunge_all()
+
+    statements = []
+
+    def count(*_args, **_kw):
+        statements.append(1)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        tasks = organisms._active_tasks(db)
+        walked = [(t.category.slug, sorted(o.generator.slug for o in t.outputs)) for t in tasks]
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+
+    assert walked == [
+        ("plants", ["g0", "g1", "g2"]),
+        ("fungi", ["g0", "g1", "g2"]),
+        ("plants", ["g0", "g1", "g2"]),
+        ("fungi", ["g0", "g1", "g2"]),
+    ]
+    # Tasks with their categories joined, then every output with its generator in one more.
+    assert len(statements) == 2
