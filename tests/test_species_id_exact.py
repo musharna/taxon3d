@@ -281,3 +281,19 @@ def test_embed_image_is_the_unit_image_feature_as_float32(fake_torch, device):
     v = species_id.embed_image(_bundle(device), _png())
     assert v.dtype == np.float32 and v.shape == (2,)
     np.testing.assert_allclose(v, [0.6, 0.8], rtol=0, atol=1e-6)
+
+
+# --- species_rep_score --------------------------------------------------------------------
+
+
+def test_species_rep_score_is_the_species_labels_probability(monkeypatch):
+    calls = _logits_returning(monkeypatch, [np.log(3.0), 0.0])  # softmax (3/4, 1/4)
+    bundle, png = object(), b"png-bytes"
+    s = species_id.species_rep_score(bundle, png, common="tomato", taxon="Solanum lycopersicum")
+    assert s == pytest.approx(0.75, rel=1e-12, abs=0)
+    assert len(calls) == 1
+    assert calls[0][0] is bundle and calls[0][1] is png
+    assert calls[0][2] == [
+        "a clear, identifiable photo of tomato (Solanum lycopersicum)",
+        "an unrelated or unidentifiable image",
+    ]
