@@ -14,8 +14,18 @@ table, so an exact list or name on it could not tell a right answer from a wrong
 
 from __future__ import annotations
 
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
-from app import organisms
+from app import config, organisms
+from app.models import (
+    Base,
+    Category,
+    Generator,
+    ModelOutput,
+    Task,
+)
 
 
 def test_breadcrumbs_is_the_three_step_trail_with_absolute_urls():
@@ -90,3 +100,153 @@ def test_meta_description_leaves_out_the_methods_clause_when_no_model_has_a_para
         "Zea mays: 3 AI-generated 3D models from 3 generators, across 1 generation method, "
         "compared blind against reference photographs of the real organism on Taxon3D."
     )
+
+
+# --- the database helpers ---------------------------------------------------------------
+
+
+@pytest.fixture
+def db(monkeypatch):
+    # The production hide rules, narrowed to names this database controls.
+    monkeypatch.setattr(config, "APP_HIDDEN_GENERATOR_SLUGS", frozenset({"hidden-gen"}))
+    monkeypatch.setattr(config, "APP_HIDDEN_SOURCES", frozenset())
+    monkeypatch.setattr(config, "APP_HIDDEN_PARADIGMS", frozenset())
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    session = Session(engine)
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _add(db, obj):
+    db.add(obj)
+    db.flush()
+    return obj
+
+
+def _category(db, slug, name=None):
+    return _add(db, Category(slug=slug, name=name or f"{slug} category"))
+
+
+def _task(db, cat, title, *, active=True, prompt="p"):
+    return _add(db, Task(category_id=cat.id, title=title, prompt=prompt, active=active))
+
+
+def _gen(db, slug, name, paradigm="image_recon"):
+    return _add(db, Generator(slug=slug, name=name, kind="model", paradigm=paradigm))
+
+
+def _out(db, task, gen, *, gold=False, hidden=False, n_comparisons=0):
+    import datetime as dt
+
+    return _add(
+        db,
+        ModelOutput(
+            task_id=task.id,
+            generator_id=gen.id if gen is not None else 9999,
+            asset_path=f"t{task.id}-g{getattr(gen, 'id', 0)}-{gold}-{hidden}.glb",
+            is_gold=gold,
+            hidden_at=dt.datetime(2026, 1, 1) if hidden else None,
+            n_comparisons=n_comparisons,
+        ),
+    )
+
+
+def test_organism_index_counts_each_organism_once_in_kingdom_then_name_order(db):
+    plants = _category(db, "plants")
+    synth = _category(db, "synthetic-plants")
+    fungi = _category(db, "fungi")
+    animals = _category(db, "animals")
+    other = _category(db, "molecules")
+    gen = _gen(db, "g1", "Gen one")
+
+    # First, so skipping it must not end the walk: it has no organism to page.
+    _task(db, plants, "— no binomial")
+    # Seeded out of order on purpose: the index orders by kingdom, then binomial.
+    dog = _task(db, animals, "Canis lupus — recon")
+    zea_a = _task(db, plants, "Zea mays — recon")
+    zea_b = _task(db, synth, "Zea mays — plausibility")  # same organism, second task
+    amanita = _task(db, fungi, "Amanita muscaria — recon")
+    abies = _task(db, plants, "abies alba — recon")  # lower-case sorts with A, not after Z
+    mol = _task(db, other, "Insulin — fold")
+    _task(db, plants, "Retired plant — recon", active=False)  # not in the live corpus
+
+    for task, n in ((dog, 1), (zea_a, 2), (zea_b, 1), (amanita, 0), (abies, 1), (mol, 1)):
+        for _ in range(n):
+            _out(db, task, gen)
+    # Neither a gold output nor a hidden one is a model output a reader can see.
+    _out(db, zea_a, gen, gold=True)
+    _out(db, zea_b, gen, hidden=True)
+    db.commit()
+
+    assert organisms.organism_index(db) == [
+        {
+            "slug": "abies-alba",
+            "binomial": "abies alba",
+            "kingdom": "plants",
+            "n_tasks": 1,
+            "n_outputs": 1,
+        },
+        {
+            "slug": "zea-mays",
+            "binomial": "Zea mays",
+            "kingdom": "plants",
+            "n_tasks": 2,
+            "n_outputs": 3,
+        },
+        {
+            "slug": "amanita-muscaria",
+            "binomial": "Amanita muscaria",
+            "kingdom": "fungi",
+            "n_tasks": 1,
+            "n_outputs": 0,
+        },
+        {
+            "slug": "canis-lupus",
+            "binomial": "Canis lupus",
+            "kingdom": "animals",
+            "n_tasks": 1,
+            "n_outputs": 1,
+        },
+        {"slug": "insulin", "binomial": "Insulin", "kingdom": "all", "n_tasks": 1, "n_outputs": 1},
+    ]
+
+
+def test_organism_index_orders_each_kingdom_ahead_of_the_next(db):
+    # One organism per kingdom, each named to sort BEFORE the kingdom ahead of it, so any two
+    # kingdoms sharing a rank would be reordered by name.
+    names = {"plants": "Zz plant", "fungi": "Yy fungus", "animals": "Xx animal", "misc": "Ww misc"}
+    for slug, binomial in names.items():
+        _task(db, _category(db, slug), f"{binomial} — recon")
+    db.commit()
+
+    rows = organisms.organism_index(db)
+
+    assert [(r["kingdom"], r["binomial"]) for r in rows] == [
+        ("plants", "Zz plant"),
+        ("fungi", "Yy fungus"),
+        ("animals", "Xx animal"),
+        ("all", "Ww misc"),
+    ]
+
+
+def test_organism_index_sorts_names_without_regard_to_case(db):
+    plants = _category(db, "plants")
+    # By code point, "B" < "a" and "_" sorts between the cases; folded to lower case,
+    # "a_b" < "aab" < "b".
+    for binomial in ("aab", "B", "a_b"):
+        _task(db, plants, f"{binomial} — recon")
+    db.commit()
+
+    assert [r["binomial"] for r in organisms.organism_index(db)] == ["a_b", "aab", "B"]
+
+
+def test_organism_index_of_an_empty_corpus_is_empty(db):
+    assert organisms.organism_index(db) == []
+    # Positive control: one live task is one row.
+    _task(db, _category(db, "fungi"), "Morchella esculenta — recon")
+    db.commit()
+    assert [r["slug"] for r in organisms.organism_index(db)] == ["morchella-esculenta"]
