@@ -271,3 +271,13 @@ def test_zero_shot_is_a_softmax_that_survives_large_logits(monkeypatch):
     assert all(type(v) is float for v in out.values())
     assert len(calls) == 1
     assert calls[0][0] is bundle and calls[0][1] is png and calls[0][2] is labels
+
+
+# --- embed_image --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_embed_image_is_the_unit_image_feature_as_float32(fake_torch, device):
+    v = species_id.embed_image(_bundle(device), _png())
+    assert v.dtype == np.float32 and v.shape == (2,)
+    np.testing.assert_allclose(v, [0.6, 0.8], rtol=0, atol=1e-6)
