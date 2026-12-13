@@ -19,6 +19,37 @@ design spec (internal).
   image kept there was decoded from the chunk's bytes instead. Views in other
   buffers are now left exactly as they are, and their images are skipped. A
   GLB whose views are all in its own buffer comes out byte for byte as before.
+- **The per-difficulty judge ranking fitted a generator against itself
+  (#195).** `service.tier_perceptual_ranking` had no same-generator check, so
+  a judge vote between two outputs of one generator reached the
+  Bradley-Terry fit as a model beating itself, adding games to its count on
+  /difficulty. The VLM-judge and human boards already skip such a vote; this
+  ranking now does too.
+
+- **The per-difficulty judge ranking on /difficulty crashed or ranked deleted
+  generators (#195).** `service.tier_perceptual_ranking` let a judge vote
+  through when its outputs' generator rows were gone (paradigm `None`), so a
+  tier holding such a vote beside a live one raised `TypeError` sorting
+  `None` against a paradigm, and on its own the missing generators were
+  ranked and shown by id. Such a vote is now skipped as dangling.
+
+- **A judge vote whose generator row is gone crashed the VLM-judge boards
+  (#195).** `service._judge_matches_for_scope` read `.paradigm` off the
+  generator of each judged output, so on a database holding an output whose
+  generator was deleted it raised `AttributeError`, and with it every judge
+  recompute and kingdom judge board that reads that scope. Such a vote is
+  now skipped as dangling, as the human boards already skip it.
+
+- **The leaderboard's trend sparkline counted votes against a deleted
+  generator (#195).** `service.generator_trend_series` read a generator row
+  that no longer exists as paradigm `""`, which is also an untagged
+  generator's paradigm, so on a database holding such orphan rows a vote
+  between an untagged generator and an output whose generator was deleted
+  was drawn in the sparkline (and the missing generator got a series of its
+  own), while the Bradley-Terry fit beside it skips that vote. The sparkline
+  now skips it too, so the trend and the rank are computed from the same
+  votes.
+
 - **A commissioned GLB holding points or lines crashed the mesh check
   (#195).** `commission.is_valid_mesh` read `.faces` off every geometry in
   the file, but trimesh loads a glTF POINTS or LINES primitive as a

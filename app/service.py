@@ -821,7 +821,7 @@ def generator_trend_series(
 
     ref_gens = mode_a_excluded_generator_ids(db)
     records: list[tuple[dt.datetime, int, int, str]] = []  # (created, gen_a, gen_b, winner)
-    gen_paradigm: dict[int, str] = {}
+    gen_rows: dict[int, Generator | None] = {}
     pairs = db.execute(stmt).all()
     out_gen = _output_generator_ids(db, pairs)
     for vote, comparison in pairs:
@@ -837,10 +837,13 @@ def generator_trend_series(
             continue  # a model beating itself is not history — identical guard in
             # _matches_for_scope; same_paradigm(p, p) below is trivially true and can't catch it
         for gid in (gen_a, gen_b):
-            if gid not in gen_paradigm:
-                g = db.get(Generator, gid)
-                gen_paradigm[gid] = g.paradigm if g else ""
-        if not same_paradigm(gen_paradigm[gen_a], gen_paradigm[gen_b]):
+            if gid not in gen_rows:
+                gen_rows[gid] = db.get(Generator, gid)
+        # Judged on the ROW, not a stand-in paradigm: "" is an untagged generator's paradigm and
+        # a healed database can hold a NULL one, so neither value can also mean "deleted".
+        if gen_rows[gen_a] is None or gen_rows[gen_b] is None:
+            continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
+        if not same_paradigm(gen_rows[gen_a].paradigm, gen_rows[gen_b].paradigm):
             continue  # never blend cross-paradigm votes into one generator's trend
         records.append((vote.created, gen_a, gen_b, vote.winner))
 
@@ -1084,7 +1087,10 @@ def _judge_matches_for_scope(
             # DB (audit trail) — they are just inert here. The same_paradigm() guard below can't
             # catch this: same_paradigm(p, p) is trivially true.
             continue
-        if not same_paradigm(db.get(Generator, gen_a).paradigm, db.get(Generator, gen_b).paradigm):
+        g_a, g_b = db.get(Generator, gen_a), db.get(Generator, gen_b)
+        if g_a is None or g_b is None:
+            continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
+        if not same_paradigm(g_a.paradigm, g_b.paradigm):
             continue  # never rank across paradigms
         if jv.winner == "a":
             matches.append((gen_a, gen_b))
@@ -1401,9 +1407,13 @@ def tier_perceptual_ranking(
         gen_b = gen_by_out.get(jv.output_b_id)
         if gen_a is None or gen_b is None:
             continue  # dangling vote (output deleted) — not a valid comparison
+        if gen_a not in paradigm_by_gen or gen_b not in paradigm_by_gen:
+            continue  # dangling vote (generator deleted) — skipped, as the other boards skip it
         if gen_a in excluded or gen_b in excluded:
             continue
-        if not same_paradigm(paradigm_by_gen.get(gen_a), paradigm_by_gen.get(gen_b)):
+        if gen_a == gen_b:
+            continue  # a model beating itself — skipped, as _judge_matches_for_scope skips it
+        if not same_paradigm(paradigm_by_gen[gen_a], paradigm_by_gen[gen_b]):
             continue  # never rank across paradigms
         if jv.winner == "a":
             matches_by_tier[tier].append((gen_a, gen_b))
