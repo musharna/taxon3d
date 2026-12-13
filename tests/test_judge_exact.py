@@ -7,6 +7,11 @@ client is an in-process recorder: no network, no API key.
 
 from __future__ import annotations
 
+import re
+from types import SimpleNamespace as NS
+
+import pytest
+
 from app import judge
 
 
@@ -66,3 +71,56 @@ def test_build_messages_is_one_user_turn_with_the_whole_rubric_and_both_sheets()
             ],
         }
     ]
+
+
+def _verdict_block(winner="a", rationale="A has every leaflet."):
+    return NS(
+        type="tool_use",
+        name="record_verdict",
+        input={"winner": winner, "rationale": rationale},
+    )
+
+
+def test_parse_verdict_reads_only_a_tool_use_block_named_record_verdict():
+    resp = NS(
+        content=[
+            NS(text="no type and no name"),  # read with defaults, never as an attribute error
+            NS(type="text", name="record_verdict", input={"winner": "b", "rationale": "x"}),
+            NS(type="tool_use", input={"winner": "b", "rationale": "no name"}),
+            NS(type="tool_use", name="other_tool", input={"winner": "tie", "rationale": "y"}),
+            _verdict_block("a", "A has every leaflet."),
+            _verdict_block("b", "a second call is never read"),
+        ]
+    )
+    assert judge.parse_verdict(resp) == ("a", "A has every leaflet.")
+
+
+def test_parse_verdict_without_a_rationale_returns_an_empty_one():
+    resp = NS(content=[NS(type="tool_use", name="record_verdict", input={"winner": "tie"})])
+    assert judge.parse_verdict(resp) == ("tie", "")
+
+
+def _exactly(msg: str) -> str:
+    return f"^{re.escape(msg)}$"
+
+
+def test_parse_verdict_refusals_name_the_problem_beside_a_verdict_it_accepts():
+    # Positive control first: the same shapes with a well-formed block parse.
+    assert judge.parse_verdict(NS(content=[_verdict_block("bad", "both empty")])) == (
+        "bad",
+        "both empty",
+    )
+    with pytest.raises(ValueError, match=_exactly("no record_verdict tool_use block in response")):
+        judge.parse_verdict(object())  # a response with no content at all
+    with pytest.raises(ValueError, match=_exactly("no record_verdict tool_use block in response")):
+        judge.parse_verdict(NS(content=[]))
+    with pytest.raises(
+        ValueError, match=_exactly("record_verdict: tool input is list, not an object")
+    ):
+        judge.parse_verdict(NS(content=[NS(type="tool_use", name="record_verdict", input=["a"])]))
+    with pytest.raises(ValueError, match=_exactly("invalid winner: 'left'")):
+        judge.parse_verdict(NS(content=[_verdict_block("left")]))
+    with pytest.raises(ValueError, match=_exactly("invalid winner: ['a']")):
+        judge.parse_verdict(NS(content=[_verdict_block(["a"])]))
+    with pytest.raises(ValueError, match=_exactly("invalid winner: None")):
+        judge.parse_verdict(NS(content=[NS(type="tool_use", name="record_verdict", input=None)]))
