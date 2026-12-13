@@ -1,5 +1,6 @@
 # tests/test_dgen_ingest.py
 import tempfile
+import uuid
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,8 @@ def setup_module(_m):
 
 
 def _seed(db):
-    cat = Category(slug="soy-dgen-test", name="Glycine max")
+    # A fresh slug per call: mutmut runs these tests again and again against one database.
+    cat = Category(slug=f"soy-dgen-test-{uuid.uuid4().hex[:8]}", name="Glycine max")
     db.add(cat)
     db.flush()
     task = Task(category_id=cat.id, title="t", prompt="a soybean plant")
@@ -97,7 +99,7 @@ def test_ingest_best_creates_output_verdicts_completeness_and_marks_best():
 
 def test_ingest_best_raises_without_trait_rubric():
     with SessionLocal() as db:
-        cat = Category(slug="soy-dgen-norubric-test", name="Glycine max")
+        cat = Category(slug=f"soy-dgen-norubric-test-{uuid.uuid4().hex[:8]}", name="Glycine max")
         db.add(cat)
         db.flush()
         task = Task(category_id=cat.id, title="t", prompt="a soybean plant")
