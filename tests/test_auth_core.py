@@ -187,3 +187,67 @@ def test_exchange_code_wraps_a_transport_failure(monkeypatch):
     assert exc.value.__cause__ is boom
     # positive control
     assert auth.exchange_code("c", "https://x/cb", _post=lambda u, d: {"access_token": "t"}) == "t"
+
+
+# --- fetch_userinfo -----------------------------------------------------------------------
+
+
+def test_fetch_userinfo_asks_the_userinfo_endpoint_with_the_token():
+    calls = []
+
+    def fake_get(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"sub": 12345, "preferred_username": "bob", "name": "Bob B"}
+
+    assert auth.fetch_userinfo("tok-1", _get=fake_get) == {"hf_id": "12345", "username": "bob"}
+    assert calls == [(("https://huggingface.co/oauth/userinfo", "tok-1"), {})]
+
+
+@pytest.mark.parametrize(
+    ("claims", "username"),
+    [
+        ({"sub": "s", "preferred_username": "bob", "name": "Bob B"}, "bob"),
+        ({"sub": "s", "preferred_username": "bob"}, "bob"),
+        ({"sub": "s", "name": "Bob B"}, "Bob B"),
+        ({"sub": "s", "preferred_username": "", "name": "Bob B"}, "Bob B"),
+        ({"sub": "s"}, ""),
+        ({"sub": "s", "preferred_username": None, "name": None}, ""),
+    ],
+)
+def test_fetch_userinfo_username_falls_back_to_name_then_empty(claims, username):
+    got = auth.fetch_userinfo("tok", _get=lambda url, tok: claims)
+    assert got == {"hf_id": "s", "username": username}
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        ({"preferred_username": "bob"}, "userinfo missing sub: {'preferred_username': 'bob'}"),
+        ({"sub": ""}, "userinfo missing sub: {'sub': ''}"),
+        ({"sub": None}, "userinfo missing sub: {'sub': None}"),
+        (["sub"], "userinfo missing sub: ['sub']"),
+        (None, "userinfo missing sub: None"),
+    ],
+)
+def test_fetch_userinfo_refuses_a_response_without_a_subject(response, message):
+    with pytest.raises(auth.AuthError) as exc:
+        auth.fetch_userinfo("tok", _get=lambda url, tok: response)
+    assert str(exc.value) == message
+    # positive control: the same call with a subject succeeds
+    ok = auth.fetch_userinfo("tok", _get=lambda url, tok: {"sub": "hf-9"})
+    assert ok == {"hf_id": "hf-9", "username": ""}
+
+
+def test_fetch_userinfo_wraps_a_transport_failure():
+    boom = OSError("timed out")
+
+    def failing_get(url, tok):
+        raise boom
+
+    with pytest.raises(auth.AuthError) as exc:
+        auth.fetch_userinfo("tok", _get=failing_get)
+    assert str(exc.value) == "userinfo failed: timed out"
+    assert exc.value.__cause__ is boom
+    # positive control
+    ok = auth.fetch_userinfo("tok", _get=lambda url, tok: {"sub": "hf-9", "name": "N"})
+    assert ok == {"hf_id": "hf-9", "username": "N"}
