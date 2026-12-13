@@ -7,6 +7,7 @@ client is an in-process recorder: no network, no API key.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from types import SimpleNamespace as NS
 
@@ -22,6 +23,22 @@ def test_swap_group_id_is_the_first_16_hex_of_sha1_of_the_sorted_key():
     assert judge.swap_group_id(1, 20, 10, 3, "multi4") == "798419287ffe3503"
     # sha1("7:5:9:2:single") = 3c1cf4a4fae75db1e4e1aac18752c3e74cba4229
     assert judge.swap_group_id(7, 9, 5, 2, "single") == "3c1cf4a4fae75db1"
+
+
+def test_swap_group_id_works_where_openssl_refuses_sha1_for_security(monkeypatch):
+    """On a FIPS-mode OpenSSL, sha1 is refused unless the caller marks it as not used for
+    security; the id is a grouping key, so it must say so."""
+    real_sha1 = hashlib.sha1
+
+    def fips_sha1(data=b"", *, usedforsecurity=True):
+        if usedforsecurity:
+            raise ValueError("[digital envelope routines] unsupported")
+        return real_sha1(data, usedforsecurity=False)
+
+    monkeypatch.setattr(hashlib, "sha1", fips_sha1)
+    with pytest.raises(ValueError, match=r"^\[digital envelope routines\] unsupported$"):
+        hashlib.sha1(b"1:10:20:3:multi4")  # the stand-in does refuse a security use
+    assert judge.swap_group_id(1, 10, 20, 3, "multi4") == "798419287ffe3503"
 
 
 def test_img_is_a_base64_png_image_block():
