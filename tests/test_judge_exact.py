@@ -24,3 +24,45 @@ def test_img_is_a_base64_png_image_block():
         "type": "image",
         "source": {"type": "base64", "media_type": "image/png", "data": "QUFB"},
     }
+
+
+def test_build_messages_is_one_user_turn_with_the_whole_rubric_and_both_sheets():
+    msgs = judge.build_messages(
+        "Solanum lycopersicum",
+        "Generate a tomato plant",
+        "Leaf shape",
+        "Compound, pinnate leaves",
+        "QUFB",
+        "QkJC",
+    )
+    assert msgs == [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        "You are judging two AI-generated 3D models of: Solanum lycopersicum.\n"
+                        "Generation task: Generate a tomato plant\n\n"
+                        "Criterion — Leaf shape: Compound, pinnate leaves\n\n"
+                        "Each image is a contact sheet of one model rendered from several "
+                        "angles on a neutral gray background. The FIRST image is Model A; the "
+                        "SECOND is Model B. Decide which model better satisfies the criterion, "
+                        "then call record_verdict. Use 'tie' only if genuinely "
+                        "indistinguishable, and 'bad' only if BOTH are unusable for this "
+                        "criterion."
+                    ),
+                },
+                {"type": "text", "text": "Model A:"},
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": "image/png", "data": "QUFB"},
+                },
+                {"type": "text", "text": "Model B:"},
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": "image/png", "data": "QkJC"},
+                },
+            ],
+        }
+    ]
