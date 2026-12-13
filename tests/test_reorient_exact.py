@@ -15,10 +15,11 @@ import json
 import struct
 
 import numpy as np
+import pytest
 import trimesh
 
 from app.points_convert import array_to_glb, stand_up_z
-from app.reorient import _scene_points, reorient_glb_bytes
+from app.reorient import _scene_points, needs_reorient, reorient_glb_bytes
 from tests._glb_points import glb_points
 
 
@@ -149,3 +150,34 @@ def test_a_glb_with_no_geometry_gives_no_points_in_three_columns_and_is_left_alo
     raw = np.array([[8, 8, 8], [9, 9, 10]], dtype=float)
     fixed, _ = glb_points(reorient_glb_bytes(_points_glb((2, raw))))
     assert np.array_equal(fixed, stand_up_z(raw))
+
+
+# ---------------------------------------------------------------- needs_reorient
+
+
+def test_no_points_and_a_single_point_need_no_turn_however_far_out():
+    assert needs_reorient(np.empty((0, 3))) is False
+    assert needs_reorient(np.array([[50.0, 60.0, 70.0]])) is False
+    assert needs_reorient(np.array([[50.0, 60.0, 70.0]] * 3)) is False
+    # Positive control: two far-out points have an extent, and a centre far off the origin.
+    assert needs_reorient(np.array([[50.0, 60.0, 70.0], [51.0, 60.0, 70.0]])) is True
+
+
+def test_the_line_is_a_centre_more_than_five_hundredths_of_the_extent_from_the_origin():
+    # Extent 20 along x, centre x = 1.0 = 0.05 * 20 exactly: on the line is not over it.
+    assert needs_reorient(np.array([[-9.0, 0.0, 0.0], [11.0, 0.0, 0.0]])) is False
+    assert needs_reorient(np.array([[-8.875, 0.0, 0.0], [11.125, 0.0, 0.0]])) is True
+    # The centre is the midpoint of the bounds: 0.6 here, under the line of 1.0 ...
+    assert needs_reorient(np.array([[-9.4, 0.0, 0.0], [10.6, 0.0, 0.0]])) is False
+    # ... and 1.2 here, over it.
+    assert needs_reorient(np.array([[-8.8, 0.0, 0.0], [11.2, 0.0, 0.0]])) is True
+    # The largest offset of any axis counts, against the largest extent of any axis.
+    assert needs_reorient(np.array([[-10.0, -0.5, 1.5], [10.0, 0.5, 2.5]])) is True
+    assert needs_reorient(np.array([[-10.0, -0.5, 0.5], [10.0, 0.5, 1.5]])) is False
+
+
+@pytest.mark.parametrize("extent", [1.0, 2.0, 0.5])
+def test_an_extent_of_any_size_is_judged_by_the_same_ratio(extent):
+    lo = np.array([[-extent / 2, 0.0, 0.0]])
+    assert needs_reorient(np.vstack([lo, lo + [extent, 0, 0]]) + [0.04 * extent, 0, 0]) is False
+    assert needs_reorient(np.vstack([lo, lo + [extent, 0, 0]]) + [0.06 * extent, 0, 0]) is True
