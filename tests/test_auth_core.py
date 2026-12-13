@@ -109,3 +109,16 @@ def test_post_form_posts_the_urlencoded_form_and_parses_the_json(monkeypatch):
     assert req.get_method() == "POST"
     assert req.data == b"a=1+2&b=x%26y"
     assert req.header_items() == [("Content-type", "application/x-www-form-urlencoded")]
+
+
+def test_get_json_sends_the_bearer_token_and_parses_the_json(monkeypatch):
+    calls = _record_urlopen(monkeypatch, b'{"sub": "hf-1"}')
+    assert auth._get_json("https://h.example/userinfo", "tok-9") == {"sub": "hf-1"}
+
+    assert len(calls) == 1
+    (req,), kwargs = calls[0]
+    assert kwargs == {"timeout": 10}
+    assert req.full_url == "https://h.example/userinfo"
+    assert req.get_method() == "GET"
+    assert req.data is None
+    assert req.header_items() == [("Authorization", "Bearer tok-9")]
