@@ -132,6 +132,12 @@ IP_VOTE_RATE_LIMIT = int(os.environ.get("BIO3D_IP_VOTE_RATE_LIMIT", "300"))
 # Public /api/submit reads the whole upload into RAM before validating it; on a 1 GB machine an
 # uncapped body is a trivial denial of service. Community meshes are a few MB; 50 MB is generous.
 SUBMIT_MAX_BYTES = int(os.environ.get("BIO3D_SUBMIT_MAX_BYTES", str(50 * 1024 * 1024)))
+# A submission stores up to SUBMIT_MAX_BYTES until a moderator acts on it, so it gets a budget of
+# its own instead of the vote budget (60/min/session, sized for tiny requests): at most
+# SUBMIT_RATE_LIMIT per VOTE_RATE_WINDOW per session AND per client IP, and at most
+# SUBMIT_MAX_PENDING unmoderated submissions held for one session.
+SUBMIT_RATE_LIMIT = int(os.environ.get("BIO3D_SUBMIT_RATE_LIMIT", "5"))
+SUBMIT_MAX_PENDING = int(os.environ.get("BIO3D_SUBMIT_MAX_PENDING", "5"))
 # Only trust X-Forwarded-For behind a known proxy (HF Spaces, Cloudflare) — otherwise a client
 # can spoof it to dodge the per-IP limit. Off by default → use the socket peer address.
 TRUST_FORWARDED_FOR = os.environ.get("BIO3D_TRUST_FORWARDED_FOR", "false").lower() in (
