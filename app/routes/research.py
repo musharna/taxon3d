@@ -357,30 +357,41 @@ async def api_submit(
         raise HTTPException(429, "Rate limit exceeded — slow down")
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
-    if submissions.pending_count_for_session(db, sid) >= config.SUBMIT_MAX_PENDING:
-        raise HTTPException(429, "Too many submissions awaiting moderation — try again later")
     meta_dict = _parse_meta(meta)
-    # Read one byte past the cap: the whole body would otherwise sit in RAM before validation.
-    data = await file.read(config.SUBMIT_MAX_BYTES + 1)
-    if len(data) > config.SUBMIT_MAX_BYTES:
-        raise HTTPException(413, f"Upload exceeds {config.SUBMIT_MAX_BYTES} bytes")
-    ext = (file.filename or "asset.glb").rsplit(".", 1)[-1].lower()
+    if db.get(Task, task_id) is None:
+        raise HTTPException(400, f"Unknown task_id {task_id}.")
+    # Claim the slot BEFORE the first await, atomically: see submissions.reserve_slot.
+    slot = submissions.reserve_slot(db, sid, task_id, config.SUBMIT_MAX_PENDING)
+    if slot is None:
+        raise HTTPException(429, "Too many submissions awaiting moderation — try again later")
     try:
-        sub = submissions.create_submission(
-            db,
-            task_id=task_id,
-            generator_slug=generator_slug,
-            data=data,
-            ext=ext,
-            title=title,
-            meta=meta_dict,
-            submitter=submitter,
-            session_id=sid,
-            generator_name=generator_name,
-        )
-    except ingest.IngestError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    db.commit()
+        # Read one byte past the cap: the whole body would otherwise sit in RAM before validation.
+        data = await file.read(config.SUBMIT_MAX_BYTES + 1)
+        if len(data) > config.SUBMIT_MAX_BYTES:
+            raise HTTPException(413, f"Upload exceeds {config.SUBMIT_MAX_BYTES} bytes")
+        ext = (file.filename or "asset.glb").rsplit(".", 1)[-1].lower()
+        try:
+            sub = submissions.create_submission(
+                db,
+                task_id=task_id,
+                generator_slug=generator_slug,
+                data=data,
+                ext=ext,
+                title=title,
+                meta=meta_dict,
+                submitter=submitter,
+                session_id=sid,
+                generator_name=generator_name,
+                slot=slot,
+            )
+        except ingest.IngestError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        db.commit()
+    except BaseException:
+        # Any failure after the claim, a cancelled request included, gives the slot back.
+        db.rollback()
+        submissions.release_slot(db, slot)
+        raise
     return {"status": "pending", "submission_id": sub.id}
 
 

@@ -13,7 +13,7 @@ import json
 import uuid
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, insert, literal, select, text
 from sqlalchemy.orm import Session
 
 from . import ingest
@@ -23,6 +23,64 @@ from .storage import get_storage
 
 def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+#: A row the public submit route inserts BEFORE it reads the upload, to hold one of the session's
+#: SUBMIT_MAX_PENDING slots while the bytes arrive. It becomes `pending` once the asset is stored,
+#: or is deleted if the request fails. The moderation queue lists `pending` only.
+RESERVED = "reserved"
+_HOLDS_SLOT = ("pending", RESERVED)
+
+
+def reserve_slot(db: Session, session_id: str, task_id: int, cap: int) -> int | None:
+    """Atomically claim one of `session_id`'s `cap` unmoderated-submission slots.
+
+    Returns the id of a new `reserved` row, or None when the session already holds `cap`. The
+    count and the insert are one INSERT ... SELECT ... WHERE (count) < cap, committed before the
+    caller awaits anything, so a concurrent request from the same session sees this slot taken.
+    Counting first and inserting after the upload (the earlier design) let every request in a
+    burst read the same stale count. On Postgres, READ COMMITTED would still let two concurrent
+    statements see the same count, so a transaction-scoped advisory lock on the session
+    serializes them; SQLite runs one writer at a time and needs none.
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"submit-slot:{session_id}"}
+        )
+    held = (
+        select(func.count(Submission.id))
+        .where(Submission.session_id == session_id, Submission.status.in_(_HOLDS_SLOT))
+        .scalar_subquery()
+    )
+    row = {
+        Submission.task_id: task_id,
+        Submission.generator_slug: "",
+        Submission.generator_name: "",
+        Submission.title: "",
+        Submission.asset_path: "",
+        Submission.asset_format: "",
+        Submission.meta_json: "{}",
+        Submission.submitter: "",
+        Submission.session_id: session_id,
+        Submission.status: RESERVED,
+        Submission.review_note: "",
+        Submission.created: _utcnow(),
+    }
+    source = select(*(literal(v, c.type) for c, v in row.items())).where(held < cap)
+    stmt = (
+        insert(Submission)
+        .from_select(list(row), source, include_defaults=False)
+        .returning(Submission.id)
+    )
+    slot = db.execute(stmt).scalar()
+    db.commit()
+    return slot
+
+
+def release_slot(db: Session, slot: int) -> None:
+    """Give back a reservation whose request failed before its asset was stored."""
+    db.execute(delete(Submission).where(Submission.id == slot, Submission.status == RESERVED))
+    db.commit()
 
 
 def create_submission(
@@ -36,8 +94,12 @@ def create_submission(
     submitter: str = "",
     session_id: str = "",
     generator_name: str = "",
+    slot: int | None = None,
 ) -> Submission:
-    """Validate + store a submitted asset and queue it for moderation."""
+    """Validate + store a submitted asset and queue it for moderation.
+
+    `slot` is a row from `reserve_slot`; it is filled in and becomes `pending`, rather than a
+    second row being added."""
     task = db.get(Task, task_id)
     if task is None:
         raise ingest.IngestError(f"Unknown task_id {task_id}.")
@@ -49,19 +111,27 @@ def create_submission(
     provenance = {**(meta or {}), "sha256": ingest.sha256(data), "submitted": True, **stats}
     rel = str(Path("submissions") / f"{uuid.uuid4().hex}.{ext.lower()}").replace("\\", "/")
     get_storage().save(rel, data)
-    sub = Submission(
-        task_id=task_id,
-        generator_slug=generator_slug,
-        generator_name=generator_name or "",
-        title=title,
-        asset_path=rel,
-        asset_format=ext.lower(),
-        meta_json=json.dumps(provenance),
-        submitter=submitter,
-        session_id=session_id,
-        status="pending",
-    )
-    db.add(sub)
+    fields = {
+        "task_id": task_id,
+        "generator_slug": generator_slug,
+        "generator_name": generator_name or "",
+        "title": title,
+        "asset_path": rel,
+        "asset_format": ext.lower(),
+        "meta_json": json.dumps(provenance),
+        "submitter": submitter,
+        "session_id": session_id,
+        "status": "pending",
+    }
+    if slot is None:
+        sub = Submission(**fields)
+        db.add(sub)
+    else:
+        sub = db.get(Submission, slot)
+        if sub is None or sub.status != RESERVED:
+            raise ingest.IngestError("Submission slot is no longer reserved.")
+        for name, value in fields.items():
+            setattr(sub, name, value)
     db.flush()
     return sub
 
@@ -102,17 +172,6 @@ def reject(db: Session, submission_id: int, note: str = "") -> Submission:
     sub.review_note = note
     sub.reviewed_at = _utcnow()
     return sub
-
-
-def pending_count_for_session(db: Session, session_id: str) -> int:
-    """Unmoderated submissions this session is holding in storage right now."""
-    return int(
-        db.execute(
-            select(func.count(Submission.id)).where(
-                Submission.session_id == session_id, Submission.status == "pending"
-            )
-        ).scalar_one()
-    )
 
 
 def list_submissions(db: Session, status: str | None = None) -> list[Submission]:

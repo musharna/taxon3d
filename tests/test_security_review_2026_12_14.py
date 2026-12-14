@@ -31,8 +31,17 @@ def _glb() -> bytes:
     return p.read_bytes()
 
 
+def _task_id() -> str:
+    """A seeded task's id. Not a literal 1: ids follow the engine's sequence, which on Postgres
+    keeps counting across the suite's drop-and-reseed."""
+    from app.models import Task
+
+    with SessionLocal() as db:
+        return str(db.query(Task.id).order_by(Task.id).first()[0])
+
+
 def _submit(client: TestClient, meta: str | None = None):
-    data = {"task_id": "1", "generator_slug": "sec-review-gen", "title": "t"}
+    data = {"task_id": _task_id(), "generator_slug": "sec-review-gen", "title": "t"}
     if meta is not None:
         data["meta"] = meta
     return client.post(
@@ -71,7 +80,7 @@ def test_submit_meta_cannot_overwrite_server_computed_provenance():
     r = client.post(
         "/api/submit",
         data={
-            "task_id": "1",
+            "task_id": _task_id(),
             "generator_slug": "sec-review-gen",
             "meta": json.dumps(
                 {"sha256": "0" * 64, "submitted": False, "vertices": 1, "note": "x"}
@@ -123,6 +132,78 @@ def test_submit_caps_pending_submissions_per_session(monkeypatch):
     )
     assert rej.status_code == 303
     assert _submit(client).status_code == 200
+
+
+def test_pending_cap_holds_under_concurrent_submissions(monkeypatch):
+    """The cap is a reservation, not a check: requests in flight at once must not all see the
+    same stale count. The handler awaits the upload between the check and the commit, so
+    concurrent requests from one session interleave exactly there."""
+    import asyncio
+    import uuid
+
+    import httpx
+
+    cap, burst = 2, 6
+    monkeypatch.setattr(config, "SUBMIT_RATE_LIMIT", 1000)  # above the cap, so only it binds
+    monkeypatch.setattr(config, "SUBMIT_MAX_PENDING", cap)
+    sid = uuid.uuid4().hex
+    # Over Starlette's 1 MB in-memory spool, so the upload is rolled to disk and `file.read` really
+    # yields to the event loop (an in-memory upload is read without suspending). A PDB because its
+    # validation is a line scan, so the size costs nothing.
+    atom = "ATOM      1  CA  ALA A   1      11.104   6.134  -6.504  1.00  0.00           C\n"
+    pdb = (atom * 20_000).encode()
+    assert len(pdb) > 1024 * 1024
+    before = _stored_submissions()
+
+    async def burst_from_one_session() -> list[int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", cookies={"bio3d_session": sid}
+        ) as ac:
+            rs = await asyncio.gather(
+                *(
+                    ac.post(
+                        "/api/submit",
+                        data={"task_id": _task_id(), "generator_slug": "sec-review-gen"},
+                        files={"file": ("x.pdb", pdb, "chemical/x-pdb")},
+                    )
+                    for _ in range(burst)
+                )
+            )
+        return [r.status_code for r in rs]
+
+    codes = asyncio.run(burst_from_one_session())
+    with SessionLocal() as db:
+        held = (
+            db.query(Submission)
+            .filter(Submission.session_id == sid, Submission.status == "pending")
+            .count()
+        )
+    assert held <= cap, f"{held} pending submissions held for one session, cap {cap}: {codes}"
+    # positive control: the submissions under the cap succeed, and only they store a blob
+    assert sorted(codes) == [200] * cap + [429] * (burst - cap)
+    assert held == cap
+    assert len(_stored_submissions() - before) == cap
+
+
+def test_a_failed_submission_gives_its_reserved_slot_back(monkeypatch):
+    """The slot is claimed before the upload is read, so a request that then fails (here, bytes
+    that do not parse) must release it, or a session would lose its slots to its own bad files."""
+    monkeypatch.setattr(config, "SUBMIT_RATE_LIMIT", 1000)
+    monkeypatch.setattr(config, "SUBMIT_MAX_PENDING", 1)
+    client = TestClient(app)
+    bad = client.post(
+        "/api/submit",
+        data={"task_id": _task_id(), "generator_slug": "sec-review-gen"},
+        files={"file": ("x.glb", b"not a glb", "model/gltf-binary")},
+    )
+    assert bad.status_code == 400
+    sid = client.cookies.get("bio3d_session")
+    with SessionLocal() as db:
+        assert db.query(Submission).filter(Submission.session_id == sid).count() == 0
+    # positive control: the one slot is still free for a valid submission, and then it is taken
+    assert _submit(client).status_code == 200
+    assert _submit(client).status_code == 429
 
 
 # --- admin token comparison ------------------------------------------------------------------

@@ -16,7 +16,8 @@ design spec (internal).
   moderator acts on it. It now has its own limit per session and per client
   IP (`BIO3D_SUBMIT_RATE_LIMIT`, default 5 per window) and refuses a session
   holding more than `BIO3D_SUBMIT_MAX_PENDING` (default 5) unmoderated
-  submissions. A `meta` field that was not a JSON object returned a 500 after
+  submissions. The slot is reserved before the upload is read, so concurrent
+  requests from one session cannot all pass the cap. A `meta` field that was not a JSON object returned a 500 after
   the upload had been written to storage; it is now a 400 and nothing is
   stored. `meta` keys can no longer overwrite the server-computed `sha256`,
   `submitted` flag or geometry stats that moderators read.

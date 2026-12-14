@@ -108,7 +108,11 @@ def check_submit_rate_limit(session_id: str, ip: str) -> bool:
     """Per-session AND per-IP cap on community submissions, in their own `submit:` namespace.
 
     Each submission can store SUBMIT_MAX_BYTES, so it cannot share the vote budget: that allowed
-    60 stored uploads a minute from one session. Both keys are spent on every allowed call."""
+    60 stored uploads a minute from one session. Both keys are spent on every allowed call.
+
+    The per-IP budget is deliberately NOT widened for NAT the way IP_VOTE_RATE_LIMIT is: a vote
+    costs a row, a submission up to SUBMIT_MAX_BYTES of storage, and an office sharing one IP
+    sends a handful of models a minute, not hundreds of votes."""
     limit = config.SUBMIT_RATE_LIMIT
     return _limiter().allow(f"submit:sid:{session_id}", limit=limit) and _limiter().allow(
         f"submit:ip:{ip}", limit=limit
