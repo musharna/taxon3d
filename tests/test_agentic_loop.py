@@ -1,9 +1,10 @@
 import json
 
+import pytest
 import trimesh
 from sqlalchemy import select
 
-from app import agentic
+from app import agentic, commission
 from app.database import SessionLocal, init_db
 from app.models import Category, Generator, ModelOutput, Task
 
@@ -131,30 +132,60 @@ def test_agentic_no_output_when_iter0_invalid(tmp_path):
         db.close()
 
 
-def test_agentic_keeps_iter0_when_vision_fn_raises(tmp_path):
+@pytest.mark.parametrize("stage", ["render", "vision", "harness"])
+def test_agentic_revise_round_failure_raises_and_records_nothing(tmp_path, stage):
+    """A revise round that fails on OUR side (the renderer, the vision dispatch, the sandbox)
+    is not the model's result. It used to `break` and record the output as `ok` with one
+    iteration, and the idempotence check then burned the pair: a re-run after the fix
+    returned `skipped_exists`, so the model's agentic score stayed its one-shot forever."""
     db = SessionLocal()
     try:
         t = _task(db)
+        model_id = f"x/m4-{stage}"
 
-        def boom(prompt, png):
-            raise RuntimeError("vision 500")
+        def render_fn(glb):
+            if stage == "render":
+                raise RuntimeError("render failed: rc=1")
+            return b"png"
 
-        rep = agentic.agentic_generate(
-            db,
-            model_id="x/m4",
+        def vision_fn(prompt, png):
+            if stage == "vision":
+                raise RuntimeError("vision 500")
+            return "s"
+
+        first_run = _ok_run(8)
+        calls = {"n": 0}
+
+        def run_fn(script, out_glb):
+            calls["n"] += 1
+            if stage == "harness" and calls["n"] > 1:
+                raise commission.HarnessError("sandbox preflight: cannot execute ['bwrap']")
+            return first_run(script, out_glb)
+
+        kw = dict(
+            model_id=model_id,
             task_id=t.id,
             species="Zea mays",
             common="maize",
             complete_fn=lambda prompt: "s",
-            vision_fn=boom,
-            run_fn=_ok_run(8),
-            render_fn=lambda glb: b"png",
+            vision_fn=vision_fn,
+            run_fn=run_fn,
+            render_fn=render_fn,
             asset_dir=str(tmp_path),
             n_iters=2,
         )
-        assert rep["status"] == "ok" and rep["n_iterations"] == 1  # iter-0 kept, no crash
-        gen = agentic.get_or_create_agentic_generator(db, "x/m4")
-        assert db.query(ModelOutput).filter_by(generator_id=gen.id).count() == 1
+        expected = commission.HarnessError if stage == "harness" else RuntimeError
+        with pytest.raises(expected):
+            agentic.agentic_generate(db, **kw)
+        gen = agentic.get_or_create_agentic_generator(db, model_id)
+        assert db.query(ModelOutput).filter_by(generator_id=gen.id).count() == 0
+
+        # The pair stays retryable: once our side works, the full loop runs and is recorded.
+        kw.update(
+            render_fn=lambda glb: b"png", vision_fn=lambda prompt, png: "s", run_fn=_ok_run(8)
+        )
+        rep = agentic.agentic_generate(db, **kw)
+        assert rep["status"] == "ok" and rep["n_iterations"] == 2
     finally:
         db.close()
 

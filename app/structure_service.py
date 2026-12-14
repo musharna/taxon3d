@@ -14,6 +14,7 @@ failure stores status='error' and never raises (so a batch never aborts on one o
 from __future__ import annotations
 
 import json
+import logging
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,6 +27,8 @@ from .storage import get_storage
 from .structure_records import VARIANT_SPECIES, load_sidecar, seed_record_for_species
 
 MESH_FORMATS = {"glb", "gltf"}
+
+logger = logging.getLogger(__name__)
 
 
 class ScoringDisabled(RuntimeError):
@@ -56,10 +59,17 @@ def resolve_record(db: Session, output: ModelOutput) -> tuple[dict | None, str]:
 
     slug = species_slug_for_task(db, output.task_id)
     if not slug:
+        # Read as "no variant", an unparseable meta_json made the output silently N/A here.
         try:
-            variant = json.loads(output.meta_json or "{}").get("variant")
-        except (ValueError, TypeError):
-            variant = None
+            meta = json.loads(output.meta_json or "{}")
+        except ValueError as e:
+            raise ValueError(f"output {output.id}: meta_json is not valid JSON ({e})") from e
+        # "null", "[]" and the like parse, then `.get` raised an AttributeError naming nothing.
+        if not isinstance(meta, dict):
+            raise ValueError(
+                f"output {output.id}: meta_json is a {type(meta).__name__}, not an object"
+            )
+        variant = meta.get("variant")
         slug = VARIANT_SPECIES.get(variant) if variant else None
     record = seed_record_for_species(slug)
     return record, (slug or "")
@@ -93,7 +103,19 @@ def score_and_store(
     if source_class(output.source) != "procedural":
         return None  # N/A: no declared organ structure (do NOT extract from mesh)
 
-    record, slug = resolve_record(db, output)  # read-only; no write lock held
+    # read-only; no write lock held. A failure here (a corrupt meta_json, a sidecar the storage
+    # cannot read) is THIS output's, so it is recorded on its row like a scorer failure: raising
+    # out of here aborted rescore_all for every output after it and 500'd /admin/rescore.
+    try:
+        record, slug = resolve_record(db, output)
+    except Exception as e:  # noqa: BLE001 — recorded per output below, logged at ERROR
+        logger.error("organ record for output %s unresolvable: %s", output.id, e, exc_info=True)
+        m = _get_or_create(db, output.id)
+        m.status = "error"
+        m.detail = str(e) if f"output {output.id}" in str(e) else f"output {output.id}: {e}"
+        m.botanical_fidelity = None
+        db.flush()
+        return m
     if record is None:
         return None  # structure-known source but no declared record yet → "—"
 
@@ -117,6 +139,13 @@ def score_and_store(
         return m
     try:
         fidelity = card.get("botanical_fidelity")
+        if fidelity is None and not card.get("note"):
+            # Not an honest N/A: that is a null fidelity WITH a note. A card with neither is
+            # an error body or a changed schema, and storing it as no_reference showed "—".
+            raise ValueError(
+                f"structure scorer card has neither botanical_fidelity nor a note "
+                f"(keys: {sorted(card)})"
+            )
         m.botanical_fidelity = fidelity
         m.n_attributes = int(card.get("n_attributes") or 0)
         m.attributes = json.dumps(card.get("attributes") or {})

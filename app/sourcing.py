@@ -9,7 +9,10 @@ pre-public cleanup.
 from __future__ import annotations
 
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 _CC_MARKERS = ("cc0", "cc-by", "cc by", "creativecommons", "creative commons", "public domain")
 # Sketchfab short codes returned by objaverse.load_annotations (license field).
@@ -167,6 +170,15 @@ _Z_UP_SCAN_SOURCES: tuple[str, ...] = (
 )
 
 
+class UnreadableOutputMeta(ValueError):
+    """An output's meta_json does not parse, or parses to something other than an object, so
+    the flags stored in it cannot be read."""
+
+    def __init__(self, output_id, problem: str):
+        self.output_id = output_id
+        super().__init__(f"output {output_id}: meta_json {problem}")
+
+
 def is_untextured_output(output) -> bool:
     """True if an output was flagged geometry-only (renders as a flat grey blob).
 
@@ -176,10 +188,36 @@ def is_untextured_output(output) -> bool:
     raw = getattr(output, "meta_json", None)
     if not raw:
         return False
+    # Read as "not flagged", an unparseable row kept a flagged grey blob in the vote pool.
     try:
-        return bool(json.loads(raw).get("untextured"))
-    except (ValueError, TypeError):
-        return False
+        meta = json.loads(raw)
+    except ValueError as e:
+        raise UnreadableOutputMeta(getattr(output, "id", None), f"is not valid JSON ({e})") from e
+    # Valid JSON that is not an object ("null", "[]", "5") parses, and `.get` then raised an
+    # AttributeError that named nothing and that untextured_flag did not catch.
+    if not isinstance(meta, dict):
+        raise UnreadableOutputMeta(
+            getattr(output, "id", None), f"is a {type(meta).__name__}, not an object"
+        )
+    return bool(meta.get("untextured"))
+
+
+def untextured_flag(output) -> bool | None:
+    """`is_untextured_output` for a pass over many outputs (a leaderboard, the vote pool, a
+    judge's work list): None when this output's meta_json cannot be read (it does not parse,
+    or is not an object).
+
+    The failure belongs to that one output, so it is logged at ERROR naming it and the caller
+    leaves the output out; raising here took down every page that scans the outputs (every
+    Mode-A leaderboard) over a single bad row. Callers fail closed: an unreadable output is
+    never served to a voter or queued for a judge, and does not count for or against its
+    generator's Mode-A exclusion. A single-output read still raises: call is_untextured_output.
+    """
+    try:
+        return is_untextured_output(output)
+    except UnreadableOutputMeta as e:
+        logger.error("%s; left out of this pass until the row is repaired", e)
+        return None
 
 
 def is_z_up_scan(source: str | None) -> bool:

@@ -35,12 +35,13 @@ from app.models import (  # noqa: E402
     Task,
 )
 from app.dbguard import add_write_target_args, confirm_write_target  # noqa: E402
-from app.sourcing import is_reference_scan, is_untextured_output  # noqa: E402
+from app.sourcing import is_reference_scan, untextured_flag  # noqa: E402
 
 
 def _vote_excluded(o: ModelOutput) -> bool:
     """Same exclusion the perceptual vote pool uses: raw scans + untextured blobs."""
-    return is_reference_scan(o.source) or is_untextured_output(o)
+    # untextured_flag is None for an unreadable meta_json: logged, and excluded like the pool
+    return is_reference_scan(o.source) or untextured_flag(o) is not False
 
 
 def pick_good_output(db, task_id: int) -> ModelOutput | None:

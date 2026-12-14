@@ -31,6 +31,33 @@ def test_available_follows_whether_open_clip_imports(monkeypatch):
     assert species_id.available() is False
 
 
+def test_an_install_that_is_there_but_broken_raises_not_reads_as_absent(monkeypatch):
+    """`except Exception: return False` read a broken install (torch failing to load a CUDA
+    library raises OSError on import) as "not installed": gallery QA then printed that open_clip
+    was unavailable and skipped the BioCLIP check, and the input-subject backfill told the
+    operator to install a package that was already there."""
+    import importlib.abc
+    import importlib.util
+
+    class _Loader(importlib.abc.Loader):
+        def create_module(self, spec):
+            return None
+
+        def exec_module(self, module):
+            raise OSError("libcudart.so.12: cannot open shared object file")
+
+    class _Finder(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name == "open_clip":
+                return importlib.util.spec_from_loader(name, _Loader())
+            return None
+
+    monkeypatch.delitem(sys.modules, "open_clip", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_Finder(), *sys.meta_path])
+    with pytest.raises(OSError, match="libcudart"):
+        species_id.available()
+
+
 # --- a torch stand-in -------------------------------------------------------------------
 
 

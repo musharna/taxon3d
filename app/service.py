@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 
@@ -20,7 +21,7 @@ from . import config, kingdoms, matchmaking, paradigms, ranking
 from .calibration import cohens_kappa
 from .scope import is_assessable
 from .paradigms import same_paradigm
-from .sourcing import is_reference_scan, is_untextured_output
+from .sourcing import is_reference_scan, untextured_flag
 from .storage import get_storage
 from .models import (
     Category,
@@ -46,6 +47,8 @@ from .models import (
     Vote,
     VoterSession,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def get_or_create_rating(
@@ -184,8 +187,11 @@ def untextured_generator_ids(db: Session) -> set[int]:
     outs = db.execute(select(ModelOutput).where(ModelOutput.is_gold.is_(False))).scalars().all()
     flagged: dict[int, tuple[int, int]] = {}
     for o in outs:
+        flag = untextured_flag(o)
+        if flag is None:  # unreadable: logged at ERROR by untextured_flag, counts neither way
+            continue
         u, t = flagged.get(o.generator_id, (0, 0))
-        flagged[o.generator_id] = (u + int(is_untextured_output(o)), t + 1)
+        flagged[o.generator_id] = (u + int(flag), t + 1)
     return {gid for gid, (u, t) in flagged.items() if t > 0 and u == t}
 
 
@@ -1912,10 +1918,35 @@ def load_scopes(db: Session, judge_model: str | None = None) -> dict[int, dict]:
     for s in db.execute(select(ModelScope)).scalars():
         if judge_model is not None and s.judge_model != judge_model:
             continue
+        # Read as "no visible parts", an unparseable row made every part-requiring trait not
+        # assessable on a plant, dropping it from the output's score without a word. Raising
+        # took down every caller (the /procedural board, trait recompute) over one row, so the
+        # row is logged at ERROR naming the output and left out: that output reads as not
+        # scoped yet, which every caller already handles.
         try:
             parts = json.loads(s.parts_json or "[]")
-        except (ValueError, TypeError):
-            parts = []
+        except ValueError as e:
+            logger.error(
+                "output %s: ModelScope.parts_json %r (judge %r) is not valid JSON (%s); "
+                "left unscoped until the row is repaired",
+                s.output_id,
+                s.parts_json,
+                s.judge_model,
+                e,
+            )
+            continue
+        # Valid JSON that is not a list ("null", "5", an object) reached is_assessable as the
+        # parts set: a dict read as its keys, a number raised TypeError there. Same treatment.
+        if not isinstance(parts, list):
+            logger.error(
+                "output %s: ModelScope.parts_json %r (judge %r) is a %s, not a list; "
+                "left unscoped until the row is repaired",
+                s.output_id,
+                s.parts_json,
+                s.judge_model,
+                type(parts).__name__,
+            )
+            continue
         scopes[s.output_id] = {"is_plant": bool(s.is_plant), "visible_parts": parts}
     return scopes
 
@@ -1972,12 +2003,29 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
         mean_rounds = (sum(a.rounds for a in attempts) / n_attempts) if n_attempts else 0.0
 
         verts: list[int] = []
+        verts_error: str | None = None
         for a in ok:
+            # Skipping an unreadable row took the median over fewer meshes than the board says,
+            # and raising 500'd the whole board. The failure is this generator's row: no median,
+            # an error naming the attempt, logged at ERROR.
+            # A non-object ("null", "[]", "5") parsed, then `.get` raised an uncaught
+            # AttributeError that 500'd the board; it is the same unreadable row.
             try:
-                verts.append(int(json.loads(a.mesh_stats_json or "{}").get("vertices", 0)))
-            except (ValueError, TypeError):
-                continue
-        median_verts = int(statistics.median(verts)) if verts else 0
+                stats = json.loads(a.mesh_stats_json or "{}")
+                if not isinstance(stats, dict):
+                    raise TypeError(f"is a {type(stats).__name__}, not an object")
+                verts.append(int(stats.get("vertices", 0)))
+            except (ValueError, TypeError) as e:
+                verts_error = (
+                    f"commission attempt {a.id}: unreadable mesh_stats_json "
+                    f"{a.mesh_stats_json!r} ({e})"
+                )
+                logger.error("procedural scorecard, %s: %s", gen.slug, verts_error)
+                break
+        if verts_error is not None:
+            median_verts = None
+        else:
+            median_verts = int(statistics.median(verts)) if verts else 0
 
         out_ids = (
             db.execute(
@@ -2032,6 +2080,8 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
                 "n": n_attempts,
             }
         )
+        if verts_error is not None:
+            rows[-1]["median_verts_error"] = verts_error
     rows.sort(
         key=lambda r: (
             r["pass_repair"],
@@ -2312,15 +2362,21 @@ def _gallery_manifest(slug: str) -> tuple[dict, ...]:
 
     A missing gallery is normal — not every taxon has one — so a miss returns () rather than
     raising.
+
+    A manifest that IS there but does not read as a list raises. It used to return () like a
+    missing one, and since this is cached the taxon then showed no gallery until the next deploy.
+    An exception is not cached, so the next request tries again.
     """
     st = get_storage()
     rel = f"reference/gallery/{slug}/manifest.json"
-    try:
-        if not st.exists(rel):
-            return ()
-        items = json.loads(st.read(rel))
-    except (ValueError, TypeError, OSError):
+    if not st.exists(rel):
         return ()
+    try:
+        items = json.loads(st.read(rel))
+    except ValueError as e:
+        raise ValueError(f"{rel}: gallery manifest is not valid JSON ({e})") from e
+    if not isinstance(items, list):
+        raise ValueError(f"{rel}: gallery manifest is a {type(items).__name__}, not a list")
     return tuple(i for i in items if isinstance(i, dict))
 
 
@@ -2339,7 +2395,11 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
     Only QA-passed gallery images are shown. Task-scoped; empty list if nothing is on record.
     cc-by gallery photos carry their required attribution in `credit`."""
     from .models import ModelOutput
-    from .reference_provenance import _image_name, cleared_reference_images
+    from .reference_provenance import (
+        ReferenceProvenanceError,
+        _image_name,
+        cleared_reference_images,
+    )
 
     st = get_storage()
     out: list[dict] = []
@@ -2351,21 +2411,44 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
     # an image input, so this is paradigm-agnostic. Visible-only + cleared-photo still apply
     # (clearance is per PHOTO, not per taxon — a cleared photo does not clear its taxon-mates).
     if slug in config.INPUT_REFERENCE_EXEMPT_SLUGS:
-        cleared_images = cleared_reference_images()
+        # A provenance record that does not parse raises (the release gates rely on that). On a
+        # ballot it is logged and no input photo is shown, so none can be shown uncleared and
+        # the rest of the ballot still serves.
+        try:
+            cleared_images = cleared_reference_images()
+        except ReferenceProvenanceError as e:
+            logger.error("task %s: no input photo shown: %s", task.id, e)
+            cleared_images = set()
         for o in db.execute(
             select(ModelOutput).where(
                 ModelOutput.task_id == task.id, ModelOutput.hidden_at.is_(None)
             )
         ).scalars():
+            # Deliberate: this runs on every ballot of an exempt task, and a malformed meta row
+            # must not crash it (tests/test_reference_image.py pins that). Skipping costs one
+            # reference photo, never a wrong one: a photo is shown only if it parses AND is cleared.
+            # A row that parses to a non-object ("[1]", "5") is malformed the same way; `.get` on
+            # it raised an AttributeError this skip did not catch, failing every such ballot.
             try:
-                img = (json.loads(o.meta_json or "{}") or {}).get("input_image")
+                meta = json.loads(o.meta_json or "{}") or {}
             except (ValueError, TypeError):
                 continue
+            if not isinstance(meta, dict):
+                continue
+            img = meta.get("input_image")
             if img and img not in seen and _image_name(img) in cleared_images:
                 seen.add(img)
                 out.append({"url": st.url_for(img), "credit": "reconstruction input photo"})
 
-    for item in _gallery_manifest(slug):
+    # A manifest that is there but unreadable raises (uncached, so the next request retries).
+    # Raised out of here it 500'd every ballot that drew this taxon; it is logged, naming the
+    # manifest, and the ballot is served with no gallery.
+    try:
+        gallery = _gallery_manifest(slug)
+    except ValueError as e:
+        logger.error("task %s: no reference gallery shown: %s", task.id, e)
+        gallery = ()
+    for item in gallery:
         # An UNJUDGED reference photo is not shown. This used to read
         # `item.get("passed_qa", True)` — default-true, so "nobody has scored this" and "scored
         # and passed" were indistinguishable.

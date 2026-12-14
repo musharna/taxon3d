@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -21,6 +22,8 @@ from ..web_common import (
     templates,
 )
 from .admin import require_admin_header
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -234,10 +237,20 @@ def api_traits(db: Session = Depends(get_db)):
 
     rubrics = []
     for r in db.execute(select(TraitRubric)).scalars():
+        # Read as [], an unparseable rubric was served as one with no traits; raising failed the
+        # whole endpoint over one rubric. Its entry carries no traits and an error naming it.
         try:
             traits = json.loads(r.traits_json or "[]")
-        except json.JSONDecodeError:
-            traits = []
+            problem = (
+                None if isinstance(traits, list) else f"is a {type(traits).__name__}, not a list"
+            )
+        except json.JSONDecodeError as e:
+            problem = f"is not valid JSON ({e})"
+        if problem is not None:  # a non-list was served as the rubric's traits
+            msg = f"trait rubric {r.id} ({r.taxon!r}): traits_json {problem}"
+            logger.error("/api/traits.json: %s", msg)
+            rubrics.append({"taxon": r.taxon, "task_id": r.task_id, "traits": None, "error": msg})
+            continue
         rubrics.append({"taxon": r.taxon, "task_id": r.task_id, "traits": traits})
     return {"rubrics": rubrics}
 

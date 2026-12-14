@@ -94,10 +94,18 @@ def cleared_reference_images() -> set[str]:
     for meta in d.glob("*_ref*.json"):
         if meta.stem.endswith("_old"):
             continue
+        # A record that does not parse is not "no record": skipping it reported the photo as
+        # having no provenance record at all, and the error never named the file at fault.
         try:
             data = json.loads(meta.read_text())
-        except Exception:
-            continue
+        except ValueError as e:
+            raise ReferenceProvenanceError(
+                f"{meta}: provenance record is not valid JSON ({e})"
+            ) from e
+        if not isinstance(data, dict):
+            raise ReferenceProvenanceError(
+                f"{meta}: provenance record is a {type(data).__name__}, not an object"
+            )
         if (
             _REQUIRED <= set(data)
             and all(

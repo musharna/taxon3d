@@ -109,7 +109,7 @@ def enumerate_sample(
     same-generator run). A task whose eligible outputs all come from one generator yields no
     pairs — correct: a model cannot be compared with itself.
     """
-    from app.sourcing import is_reference_scan, is_untextured_output
+    from app.sourcing import is_reference_scan, untextured_flag
 
     crit = db.execute(select(Criterion).where(Criterion.slug == criterion_slug)).scalars().first()
     if crit is None:
@@ -139,7 +139,8 @@ def enumerate_sample(
             (
                 o
                 for o in _real_outputs(task)
-                if not is_reference_scan(o.source) and not is_untextured_output(o)
+                # untextured_flag is None for an unreadable meta_json: logged, not judged
+                if not is_reference_scan(o.source) and untextured_flag(o) is False
             ),
             key=lambda o: o.id,
         )

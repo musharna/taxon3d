@@ -13,12 +13,14 @@ MODELS = {
 
 
 def available() -> bool:
+    """Whether open_clip is installed. Only ImportError means "not installed": an install that
+    is there but fails to load (torch's CUDA libraries, a binary mismatch) raises, rather than
+    reading as absent and having callers skip the species check or ask for an install."""
     try:
         import open_clip  # noqa: F401
-
-        return True
-    except Exception:
+    except ImportError:
         return False
+    return True
 
 
 @functools.lru_cache(maxsize=4)

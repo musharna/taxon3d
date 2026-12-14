@@ -155,7 +155,9 @@ def test_verdict_follows_within_variation_then_the_cards_own(
 
 def test_a_card_with_every_optional_block_missing_stores_nones_and_empty_strings(db, storage):
     oa, _ = _outputs(db)
-    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: {"task_id": "x"})
+    # `metrics` itself is required (see the no-metrics-block test); everything in it is optional.
+    card = {"task_id": "x", "metrics": {}}
+    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: card)
     assert row(m) == {
         **EMPTY,
         "output_id": oa.id,
@@ -186,9 +188,6 @@ def test_null_blocks_read_as_empty_not_as_errors(db, storage):
         "status": "ok",
         "detail": "",
     }
-    card2 = {"metrics": None, "bundle_version": "sha256:b"}
-    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: card2)
-    assert (m.status, m.chamfer, m.tau, m.gt_version_hash) == ("ok", None, None, "sha256:b")
 
 
 def test_a_non_string_metric_name_is_stored_as_its_string(db, storage):
@@ -235,10 +234,24 @@ def test_scorer_returning_nothing_is_an_error_and_a_real_card_is_not(db, storage
     assert (ok.status, ok.detail) == ("ok", "")
 
 
-def test_an_empty_card_is_mapped_not_treated_as_missing(db, storage):
-    oa, _ = _outputs(db)
-    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: {})
-    assert (m.status, m.detail, m.gt_version_hash) == ("ok", "", "")
+@pytest.mark.parametrize(
+    ("card", "keys"),
+    [
+        ({}, "[]"),
+        ({"metrics": None, "bundle_version": "sha256:b"}, "['bundle_version', 'metrics']"),
+    ],
+)
+def test_a_card_with_no_metrics_block_is_an_error_not_an_empty_ok(db, storage, card, keys):
+    """`metrics` is the one block the contract requires. A card without it used to be stored as
+    `ok` with every measure null: rescore_all counted it as scored, and recon_confounds could
+    hand back its null pins as the task's reproducibility record."""
+    oa, ob = _outputs(db)
+    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: card)
+    assert (m.status, m.detail) == ("error", f"scorer card has no metrics block (keys: {keys})")
+    # Positive control: a card whose metrics block is there but sparse is still mapped.
+    sparse = {"metrics": {"chamfer": 0.2}}
+    ok = recon_service.score_and_store(db, ob, scorer=lambda glb, slug: sparse)
+    assert (ok.status, ok.chamfer) == ("ok", 0.2)
 
 
 def test_a_missing_asset_is_an_error_and_the_scorer_is_not_called(db, storage):

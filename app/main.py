@@ -2284,11 +2284,23 @@ def trait_scorecard_page(output_id: int, request: Request, db: Session = Depends
     )
     rubric_by_key: dict[str, dict] = {}
     if rubric is not None:
+        # Skipping an unparseable rubric rendered every verdict as "expected —, citation —", as
+        # if the rubric had no such traits, and never named the row at fault.
         try:
-            for t in json.loads(rubric.traits_json or "[]"):
-                rubric_by_key[t.get("key")] = t
-        except json.JSONDecodeError:
-            pass
+            traits = json.loads(rubric.traits_json or "[]")
+        except json.JSONDecodeError as e:
+            raise ValueError(
+                f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is not valid JSON ({e})"
+            ) from e
+        # A dict iterated as its keys (str has no .get), a number raised TypeError: neither
+        # named the rubric.
+        if not isinstance(traits, list):
+            raise ValueError(
+                f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is a "
+                f"{type(traits).__name__}, not a list"
+            )
+        for t in traits:
+            rubric_by_key[t.get("key")] = t
 
     accepted = service.accepted_trait_classes(db)
     verdicts = (

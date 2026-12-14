@@ -90,10 +90,12 @@ def load_sidecar(storage, asset_path: str) -> dict | None:
     falls back to the seed record. The sidecar must carry a 'species' key (it is the
     /score_structure request body)."""
     rel = _sidecar_rel_path(asset_path)
-    try:
-        raw = storage.read(rel)
-    except Exception:  # noqa: BLE001 — absent sidecar is the common case (not yet emitted)
+    # Absent is the common case (not yet emitted). Asked of exists(), not inferred from read()
+    # failing: a read that fails on a sidecar that IS there (a 403, a 5xx) is a storage fault,
+    # and treating it as absent scored the output against the seed record instead.
+    if not storage.exists(rel):
         return None
+    raw = storage.read(rel)
     try:
         rec = json.loads(raw)
     except (ValueError, TypeError) as e:

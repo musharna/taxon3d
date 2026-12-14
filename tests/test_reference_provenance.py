@@ -98,6 +98,24 @@ def test_invalid_sidecar_clears_nothing(tmp_path, monkeypatch):
     assert cleared_reference_images() == set()
 
 
+@pytest.mark.parametrize("body", ['{"file": "rose_ref.jpg", "license": "CC-BY', '["rose_ref.jpg"]'])
+def test_a_sidecar_that_does_not_parse_to_an_object_raises_naming_it(tmp_path, monkeypatch, body):
+    """A record that does not parse is not "no record". It used to be skipped, so its photo read
+    as uncleared and the release gate reported `has no cleared CC provenance record` for a photo
+    that has one: the real fault, and the file holding it, were nowhere in the error."""
+    from app import config
+    from app.reference_provenance import ReferenceProvenanceError, cleared_reference_images
+
+    ref = tmp_path / "reference"
+    ref.mkdir()
+    _write_sidecar(ref, "dog_ref.json", "dog_ref.jpg")
+    (ref / "rose_ref.json").write_text(body)
+    monkeypatch.setattr(config, "ASSET_DIR", tmp_path)
+
+    with pytest.raises(ReferenceProvenanceError, match=r"rose_ref\.json: provenance record"):
+        cleared_reference_images()
+
+
 def test_cc_by_2_0_clears_its_image(tmp_path, monkeypatch):
     """CC-BY-2.0 permits redistribution with attribution, so it clears -- same as CC-BY-3.0/4.0.
     Production case: gourd_ref.jpg (Wikimedia, CC-BY-2.0) and the 10 recon outputs derived from it,

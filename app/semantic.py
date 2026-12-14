@@ -19,7 +19,7 @@ from .admissibility import Verdict
 from .judge import JUDGE_MODEL
 from .integrity import gold_good_output_ids
 from .models import Admissibility, Generator, ModelOutput, TraitRubric
-from .sourcing import is_reference_scan, is_untextured_output
+from .sourcing import is_reference_scan, untextured_flag
 from .tool_payload import tool_input
 
 VERSION = "semantic-v2"
@@ -178,7 +178,8 @@ def _is_eligible(out: ModelOutput, good_gold: set[int] | None = None) -> bool:
     """
     if out.is_gold and out.id not in (good_gold or set()):
         return False
-    return not (is_reference_scan(out.source) or is_untextured_output(out))
+    # untextured_flag is None for an unreadable meta_json: logged, and not eligible.
+    return not (is_reference_scan(out.source) or untextured_flag(out) is not False)
 
 
 def applicable_output_ids(db: Session) -> set[int]:

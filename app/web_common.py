@@ -30,12 +30,12 @@ def _asset_url(path: str) -> str:
     """Cache-busting static URL. Appends the file's mtime as ?v= so a changed
     asset gets a fresh URL — this stops a browser from pairing freshly-deployed
     HTML with a stale cached JS/CSS (which throws null-element errors when the
-    markup and script drift apart)."""
+    markup and script drift apart).
+
+    A missing file raises (FileNotFoundError, with its path) rather than rendering a bare URL
+    that 404s in every visitor's browser while the page itself looks fine."""
     rel = path.lstrip("/")
-    try:
-        version = int((_STATIC_DIR / rel).stat().st_mtime)
-    except OSError:
-        return f"/static/{rel}"
+    version = int((_STATIC_DIR / rel).stat().st_mtime)
     return f"/static/{rel}?v={version}"
 
 

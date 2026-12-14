@@ -72,6 +72,104 @@ design spec (internal).
   even though the allowlist names its license. An allowlisted id now
   normalizes to its own spelling. No label outside the allowlist is admitted;
   no ODbL asset is in the corpus today.
+- **An agentic run whose renderer or vision call failed was recorded as
+  finished.** `agentic.agentic_generate` caught any exception in a revise
+  round and stopped refining, so a broken Blender render, a failed vision
+  dispatch or a `HarnessError` from the sandbox stored the model's one-shot
+  mesh as its agentic output (`ok`, one iteration). The pair was then burned:
+  a re-run returned `skipped_exists`. These failures now raise and record
+  nothing, as `commission.run_batch` already does; a model's invalid
+  revision still keeps the last valid mesh.
+- **Ingest reported success for an output the arena would never show.**
+  `ingest.register_output` ran the structural admissibility hook under
+  `except Exception: pass`. A bad asset is already recorded as a reject
+  inside the hook, so the `pass` hid only the hook itself failing: the
+  output was created with no structural verdict, and the fail-closed gate
+  kept it from every voter while the upload looked fine. Such a failure now
+  propagates. Ingest's duplicate check also skipped an existing output whose
+  `meta_json` did not parse, which stored the same bytes a second time; it
+  now raises, naming the output, as it does for a NULL `meta_json` or one
+  that parses to something other than an object.
+- **A corrupt recon-input sidecar let its photo back in as a reference.**
+  `reference_qa.recon_input_photo_ids` skipped a `*_ref*.json` sidecar it
+  could not read or parse, or that was not an object. That photo then never
+  entered the exclusion set, so gallery QA could pass a copy of a recon's
+  own input photo as an independent reference. Such a sidecar now raises,
+  naming the file.
+- **A corrupt provenance record was reported as a missing one.**
+  `reference_provenance.cleared_reference_images` skipped a sidecar that did
+  not parse (`except Exception: continue`), so the release gate said a photo
+  `has no cleared CC provenance record` when it had one, and never named the
+  broken file. It now raises `ReferenceProvenanceError` with the sidecar's
+  path and the parse error. On an exempt task's ballot, where that raise
+  would fail every ballot, the record is logged at ERROR and no input photo
+  is shown.
+- **A corrupt gallery manifest hid a taxon's reference photos until the next
+  deploy.** `service._gallery_manifest` returned no gallery when the
+  manifest existed but did not parse, and the result is cached for the life
+  of the process, so repairing the file changed nothing until a restart. A
+  manifest that does not read as a list now raises, naming it, and is not
+  cached; a ballot that draws the taxon logs it at ERROR and shows no
+  gallery rather than failing. The same module read two other stored JSON
+  columns as empty when they did not parse: `ModelScope.parts_json` (every
+  part-requiring trait then dropped out of the output's score) and a
+  commission attempt's `mesh_stats_json` (left out of the board's vertex
+  median). An unreadable scope is logged at ERROR naming the output, which
+  then reads as not scoped yet; an unreadable attempt makes that model's
+  `/procedural` median an error naming the attempt, logged, while the other
+  rows are unaffected. A value that parses but has the wrong shape (`null`,
+  a number, an object where a list belongs) is treated as unreadable in the
+  same way; before, it raised a bare `AttributeError`/`TypeError` or passed
+  through as data. That includes the exempt-task ballot's `meta_json` skip,
+  which caught a row that did not parse but not one that parsed to a list.
+- **A storage error on a structure sidecar scored the output against the
+  wrong record.** `structure_records.load_sidecar` read the sidecar under
+  `except Exception: return None`, so a 403 or 5xx on a sidecar that exists
+  looked like "no sidecar yet" and the organ-fidelity score used the
+  species' seed record instead. Absence is now asked of `storage.exists()`,
+  which already re-raises everything but a not-found, and a failed read
+  propagates.
+- **A structure-scorer error body was stored as "no botanical reference".**
+  `structure_service.score_and_store` read any card with a null
+  `botanical_fidelity` as an honest N/A, but the contract's N/A carries a
+  `note`. A card with neither (an error body, a changed schema) is now
+  stored as `error`, naming the keys it did carry. An output whose
+  `meta_json` did not parse was likewise read as having no species and left
+  N/A on the organ axis; it is now recorded as that output's `error`, naming
+  it, and logged at ERROR, while `rescore_all` goes on with the rest. A
+  `meta_json` that parses to a non-object gets the same named error.
+- **A recon-scorer card with no measurement was stored as scored.**
+  `recon_service.score_and_store` read a card's `metrics` block as `{}` when
+  it was missing or null, so an error body was stored as `ok` with every
+  measure null: `rescore_all` counted it as scored, and `recon_confounds`
+  could offer its null pins as the task's reproducibility record. Such a
+  card is now stored as `error`, naming the keys it carried. The method
+  board's organ detail likewise read unparseable `OrganMetric.attributes`
+  as empty; that method's organ note now names the output, logged at ERROR,
+  and the rest of the board renders. Detail that parses to something other
+  than an object is named the same way instead of reaching the board as-is.
+- **A broken open_clip install was reported as not installed.**
+  `species_id.available` caught any exception from `import open_clip`, so an
+  install that failed to load (torch unable to open a CUDA library raises
+  `OSError`) read as absent: gallery QA printed that open_clip was
+  unavailable and skipped the BioCLIP check, and the input-subject backfill
+  asked for an install that was already there. Only `ImportError` now means
+  absent; any other failure propagates.
+- **An unreadable untextured flag kept a grey blob in the vote pool.**
+  `sourcing.is_untextured_output` read a `meta_json` that did not parse as
+  "not flagged", so a flagged geometry-only output stayed in matchmaking and
+  in the judges' work lists, and one that parsed to something other than an
+  object (`null`, `[]`, a number) raised a bare `AttributeError`. A
+  single-output read now raises, naming the output, for either shape.
+  Passes over every output (the Mode-A leaderboards, the vote pool,
+  the completeness and semantic work lists, the judge scripts) log the row at
+  ERROR naming it and leave it out, so one bad row cannot 500 every
+  leaderboard or serve the blob to a voter.
+- **A template that named a missing static file rendered a dead link.**
+  The templates' `asset()` helper (`web_common._asset_url`) returned a bare
+  `/static/<name>` when the file did not exist, so a typo rendered fine and
+  404'd in every browser with nothing in the server log. It now raises
+  `FileNotFoundError` with the path.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

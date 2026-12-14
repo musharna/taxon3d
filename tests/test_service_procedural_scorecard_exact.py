@@ -3,7 +3,7 @@ morphology fidelity).
 
 No test compared a row whole, so which attempts count (the paradigm, legacy-protocol exclusion,
 a model with none skipped), each rate's numerator, the repaired count and mean rounds, the vertex
-median and what an unreadable `mesh_stats_json` contributes, which verdicts count toward
+median (an unreadable `mesh_stats_json` is that row's named error), which verdicts count toward
 morphology (commissioned outputs, the judge model and its default, abstentions, scope) and the
 three-key sort could change unseen. Each test compares the whole returned list on a private
 in-memory database.
@@ -27,29 +27,29 @@ def db():
 
 
 def _attempt(db, g, t, status, oneshot, rounds, stats, protocol="v2"):
-    db.add(
-        CommissionAttempt(
-            task_id=t.id,
-            model_id=g.slug,
-            generator_id=g.id,
-            status=status,
-            status_oneshot=oneshot,
-            rounds=rounds,
-            mesh_stats_json=stats,
-            protocol=protocol,
-        )
+    a = CommissionAttempt(
+        task_id=t.id,
+        model_id=g.slug,
+        generator_id=g.id,
+        status=status,
+        status_oneshot=oneshot,
+        rounds=rounds,
+        mesh_stats_json=stats,
+        protocol=protocol,
     )
+    db.add(a)
     db.flush()
+    return a
 
 
 # (status, status_oneshot, rounds, mesh_stats_json)
 P1_ATTEMPTS = [
     ("ok", "ok", 1, '{"vertices": 100}'),
     ("ok", "script_error", 2, '{"vertices": 301}'),
-    ("ok", "timeout", 3, "not json"),
+    ("ok", "timeout", 3, '{"vertices": 100}'),
     ("ok", "script_error", 2, ""),
     ("script_error", "script_error", 3, '{"vertices": 999}'),
-    ("ok", "ok", 1, '{"vertices": "many"}'),
+    ("ok", "ok", 1, '{"vertices": 301}'),
 ]
 
 
@@ -217,3 +217,30 @@ def test_no_procedural_generator_is_empty_beside_one_that_is_listed(db):
             verts=0,
         ),
     ]
+
+
+# The last three are valid JSON that is not an object: `.get` raised an uncaught AttributeError.
+@pytest.mark.parametrize("stats", ["not json", '{"vertices": "many"}', "null", "[]", "5"])
+def test_an_unreadable_mesh_stats_json_is_that_rows_error(db, stats, caplog):
+    """It used to be left out of the vertex median without a word, so the board's median was
+    taken over fewer meshes than it said it was. Raising instead 500'd the whole board. The
+    failure is now that generator's row: no median, an error naming the attempt, logged at
+    ERROR; every other row is computed as before."""
+    c = cat(db, "plants")
+    p = gen(db, "p", "P", paradigm="procedural_llm")
+    q = gen(db, "q", "Q", paradigm="procedural_llm")
+    _attempt(db, p, task(db, c), "ok", "ok", 1, '{"vertices": 7}')
+    bad = _attempt(db, p, task(db, c), "ok", "ok", 1, stats)
+    _attempt(db, q, task(db, c), "ok", "ok", 1, '{"vertices": 9}')
+    db.commit()
+    with caplog.at_level("ERROR", logger="app.service"):
+        rows = {r["model"]: r for r in service.procedural_scorecard(db, judge_model="j")}
+    assert rows["P"]["median_verts"] is None
+    assert rows["P"]["median_verts_error"].startswith(
+        f"commission attempt {bad.id}: unreadable mesh_stats_json"
+    )
+    assert rows["Q"]["median_verts"] == 9 and "median_verts_error" not in rows["Q"]
+    assert any(
+        r.levelname == "ERROR" and f"commission attempt {bad.id}" in r.getMessage()
+        for r in caplog.records
+    )
