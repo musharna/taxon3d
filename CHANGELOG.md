@@ -33,6 +33,12 @@ design spec (internal).
   entered the exclusion set, so gallery QA could pass a copy of a recon's
   own input photo as an independent reference. Such a sidecar now raises,
   naming the file.
+- **A corrupt provenance record was reported as a missing one.**
+  `reference_provenance.cleared_reference_images` skipped a sidecar that did
+  not parse (`except Exception: continue`), so the release gate said a photo
+  `has no cleared CC provenance record` when it had one, and never named the
+  broken file. It now raises `ReferenceProvenanceError` with the sidecar's
+  path and the parse error.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
