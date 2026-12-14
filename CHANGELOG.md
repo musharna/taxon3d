@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **A non-ASCII admin token was a server error.** Every admin check passed
+  the presented token to `hmac.compare_digest` as a `str`, which raises
+  `TypeError` unless both strings are ASCII. One non-ASCII character in the
+  public `POST /admin/login` form, the `X-Admin-Token` header or the admin
+  cookie on a hidden asset answered 500 instead of 401 (or 404). The token is
+  now compared as UTF-8 bytes, by one helper both routers share.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
