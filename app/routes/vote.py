@@ -38,7 +38,7 @@ from ..web_common import (
     storage,
     templates,
 )
-from .admin import ADMIN_COOKIE, admin_token_matches
+from .admin import ADMIN_COOKIE, is_admin_token
 
 logger = logging.getLogger(__name__)
 
@@ -823,7 +823,7 @@ def _withheld(o: ModelOutput, token: str | None) -> bool:
     """
     if o.hidden_at is None:
         return False
-    return not admin_token_matches(token)
+    return not is_admin_token(token)
 
 
 @router.get("/media/o/{output_id}.lod.{ext}")

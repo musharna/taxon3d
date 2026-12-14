@@ -75,3 +75,41 @@ def test_password_is_redacted_in_the_printed_url(monkeypatch, capsys):
     dbguard.confirm_write_target(_ns(apply=True), purpose="import")
     out = capsys.readouterr().out
     assert "s3cret" not in out and "arena:***@db.example" in out
+
+
+# The URL is read by SQLAlchemy, whose grammar is username `[^:/]*` then `:password[^@]*@`: the
+# username may be empty or carry an unencoded "@" (Azure Postgres logins are `user@server`). The
+# redaction regex required a non-empty username without "@", so both forms printed the password.
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://:s3cret@db.example/arena",
+        "postgresql://arena@myserver:s3cret@myserver.postgres.example/arena",
+    ],
+    ids=["empty-username", "at-in-username"],
+)
+def test_the_password_sqlalchemy_would_send_is_redacted(url, monkeypatch, capsys):
+    from sqlalchemy.engine import make_url
+
+    assert make_url(url).password == "s3cret"  # the URL really does carry this password
+    shown = dbguard.redact_url(url)
+    assert "s3cret" not in shown
+    assert make_url(shown).password == "***"
+    monkeypatch.setattr(config, "DATABASE_URL", url)
+    dbguard.confirm_write_target(_ns(apply=True), purpose="import")
+    assert "s3cret" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["sqlite:////data/arena.db", "postgresql://arena@db.example:5432/arena", "sqlite://"],
+)
+def test_a_url_with_no_password_passes_through_unchanged(url):
+    assert dbguard.redact_url(url) == url
+
+
+def test_only_the_password_is_replaced():
+    url = "postgresql://arena@myserver:s3cret@myserver.postgres.example:5432/arena?sslmode=require"
+    assert dbguard.redact_url(url) == (
+        "postgresql://arena@myserver:***@myserver.postgres.example:5432/arena?sslmode=require"
+    )

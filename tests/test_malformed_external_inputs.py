@@ -399,14 +399,16 @@ def test_parse_grade_rejects_a_missing_flag_or_unhashable_growth_form():
 
 
 class _Client:
-    """Anthropic-like client whose one tool_use block carries `payload` as its input."""
+    """Anthropic-like client whose one tool_use block, for the tool the request forced, carries
+    `payload` as its input."""
 
     def __init__(self, payload):
         self._payload = payload
         self.messages = self
 
-    def create(self, **_kw):
-        return NS(content=[NS(type="tool_use", input=self._payload)])
+    def create(self, **kw):
+        name = kw["tool_choice"]["name"]
+        return NS(content=[NS(type="tool_use", name=name, input=self._payload)])
 
 
 @pytest.mark.parametrize("which", ["composition", "subject"])
@@ -414,7 +416,7 @@ def test_reference_qa_rejects_a_non_object_input(which):
     from app import reference_qa
 
     fn = getattr(reference_qa, f"assess_{which}")
-    with pytest.raises(ValueError, match=f"record_{which}"):
+    with pytest.raises(ValueError, match=f"record_{which}: tool input is bool"):
         fn(_Client(True), b"\xff\xd8\xff jpeg", taxon="Rosa", common="rose")
 
 
