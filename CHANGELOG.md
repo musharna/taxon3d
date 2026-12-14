@@ -32,6 +32,13 @@ design spec (internal).
   one bad file aborted the export without saying which. The readers now share
   `app/gltf_shape.py` (the walk `hero_points` already used since #194), which
   raises `MalformedGLB`, a `ValueError` naming the field.
+- **Reference-gallery QA stopped with a bare `StopIteration`.**
+  `reference_qa.assess_composition` and `assess_subject` took the first
+  tool_use block with `next()`, so a response with no tool call (a refusal,
+  or a `max_tokens` stop) ended `scripts/qa_reference_gallery.py` with no
+  message, and another tool's block was read as the forced one. Both now
+  match the block by name and raise `ValueError("no record_... tool_use
+  block in response")`, as every other forced-tool parser does.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
