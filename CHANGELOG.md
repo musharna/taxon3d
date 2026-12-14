@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **/models linked a method with no board to a 404 (#195).** A section of the
+  model directory offered "view the ... board" for any paradigm that was not
+  empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
+  registry knows, and nothing on the ingest path checks a paradigm against it.
+  A generator with an unregistered paradigm got a link to a 404. Such a
+  section now says it has no board, by the same rule the route uses.
 - **Downscaling a GLB's textures moved views that live outside it
   (#195).** `texture_downscale.downscale_glb` read and re-laid-out every
   bufferView as if it were in the GLB's own binary chunk. A view in a second
