@@ -23,6 +23,15 @@ design spec (internal).
   `scripts/generate_multiview_recon.py` cached it as `view_<i>.png` and sent
   it to the multi-view reconstruction. A failed download now raises
   `httpx.HTTPStatusError`, as every other image3d download does.
+- **The input-photo species backfill crashed on a Postgres database
+  (#195).** `input_verify.scan_and_flag --apply` stored each mismatch's flag
+  reason as `input subject reads as '…', not claimed '…'`, but
+  `output_flag.reason` is `VARCHAR(32)`: SQLite ignores the width, Postgres
+  refuses the value, so `scripts/verify_input_subjects.py --apply` raised
+  `StringDataRightTruncation` on the first mismatch and flagged nothing. The
+  flag now carries the short code `input_subject_mismatch`, as every other
+  flag writer does; what the photo reads as stays in the printed triage list.
+
 - **Downscaling a GLB's textures moved views that live outside it
   (#195).** `texture_downscale.downscale_glb` read and re-laid-out every
   bufferView as if it were in the GLB's own binary chunk. A view in a second
