@@ -1,6 +1,6 @@
 import pytest
 
-from app.licensing import normalize_license
+from app.licensing import REDISTRIBUTABLE_LICENSES, normalize_license
 
 
 def test_space_forms_map_to_spdx():
@@ -118,3 +118,24 @@ def test_labels_that_already_normalized_in_one_pass_are_unchanged(raw):
             "All Rights Reserved": "ALL-RIGHTS-RESERVED",
         }[raw]
     )
+
+
+# Every gate asks `normalize_license(x) in REDISTRIBUTABLE_LICENSES`, so an allowlisted id that
+# does not normalize to itself can never pass. Uppercasing turned "ODbL-1.0" into "ODBL-1.0":
+# the entry was allowlisted and unreachable.
+@pytest.mark.parametrize("spdx", sorted(REDISTRIBUTABLE_LICENSES))
+def test_every_allowlisted_id_normalizes_to_itself(spdx):
+    assert normalize_license(spdx) == spdx
+    assert normalize_license(spdx.lower()) == spdx
+    assert normalize_license(spdx.upper().replace("-", " ")) == spdx
+
+
+@pytest.mark.parametrize("raw", ["odbl-1.0 (OpenStreetMap)", "ODbL 1.0", "ODBL_1.0"])
+def test_loose_odbl_labels_reach_the_allowlisted_id(raw):
+    assert normalize_license(raw) == "ODbL-1.0"
+
+
+@pytest.mark.parametrize("raw", ["CC-BY-NC 4.0", "by-nd", "CC BY-NC-SA 4.0", "ODbL-NC-1.0"])
+def test_canonical_casing_still_admits_no_nc_or_nd_label(raw):
+    """Positive control: the case-fold only restores an allowlisted id's own spelling."""
+    assert normalize_license(raw) not in REDISTRIBUTABLE_LICENSES

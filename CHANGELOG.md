@@ -49,6 +49,13 @@ design spec (internal).
   kept the same way, and a label that was only a note gave `""` instead of
   None. The function now cleans the label first and matches the code on the
   cleaned form, so one pass gives what any later pass leaves.
+- **The allowlisted `ODbL-1.0` could never pass a license gate.** Every gate
+  asks whether `normalize_license(label)` is in `REDISTRIBUTABLE_LICENSES`,
+  and normalizing uppercased the label to `ODBL-1.0`, which the allowlist
+  does not contain. An ODbL-labelled asset or reference photo was excluded
+  even though the allowlist names its license. An allowlisted id now
+  normalizes to its own spelling. No label outside the allowlist is admitted;
+  no ODbL asset is in the corpus today.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

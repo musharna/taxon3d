@@ -31,6 +31,8 @@ REDISTRIBUTABLE_LICENSES = frozenset(
     }
 )
 
+_ALLOWLISTED_SPELLING = {lic.upper(): lic for lic in REDISTRIBUTABLE_LICENSES}
+
 # Objaverse/Sketchfab short codes -> CC family (version 4.0 is the Sketchfab default).
 _OBJAVERSE_CODES = {
     "by": "CC-BY-4.0",
@@ -67,4 +69,8 @@ def normalize_license(raw: str | None) -> str | None:
     # 'CC0' or 'CC0-1.0' -> 'CC0-1.0'
     if up in ("CC0", "CC0-1.0"):
         return "CC0-1.0"
-    return up
+    # An id the allowlist spells in mixed case gets that spelling back: every gate asks
+    # `normalize_license(x) in REDISTRIBUTABLE_LICENSES`, and the uppercased 'ODBL-1.0' was never
+    # in it, so the allowlisted 'ODbL-1.0' could not pass. This restores an allowlisted id's own
+    # spelling and nothing else, so it admits no label the allowlist does not already name.
+    return _ALLOWLISTED_SPELLING.get(up, up)
