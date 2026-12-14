@@ -1,5 +1,13 @@
 # tests/test_organ_inventory.py
-from app.organ_inventory import ORGAN_INVENTORY, Organ, TaxonInventory, _inv, inventory_for
+from app.organ_inventory import (
+    ORGAN_INVENTORY,
+    Organ,
+    TaxonInventory,
+    _animal_inv,
+    _body_inv,
+    _inv,
+    inventory_for,
+)
 
 PLANT_TAXA = {
     "Solanum lycopersicum",
@@ -132,3 +140,65 @@ def test_inv_makes_the_reproductive_organ_required_when_asked():
     assert default.organs[:2] == inv.organs[:2]
     assert default.organs[2] == Organ("reproductive_cone", "woody cones", False, 1)
     assert default.organs[2].required is False
+
+
+# _body_inv and _animal_inv build the fungus and animal inventories, also only at import, so the
+# same rule applies: call them here and compare whole inventories (#195).
+def test_body_inv_makes_the_body_the_sole_required_organ_and_each_feature_optional():
+    inv = _body_inv(
+        "Fungus one",
+        "fruiting_body",
+        "a pale globe",
+        ("stalk", "a short stalk"),
+        ("warts", "fine warts"),
+    )
+
+    assert inv == TaxonInventory(
+        taxon="Fungus one",
+        organs=(
+            Organ("fruiting_body", "a pale globe", True, 1),
+            Organ("stalk", "a short stalk", False, 1),
+            Organ("warts", "fine warts", False, 1),
+        ),
+    )
+    assert type(inv.organs) is tuple
+    # == alone takes 1 for True and 0 for False; the flags must be the bools themselves.
+    assert [o.required for o in inv.organs] == [True, False, False]
+    assert all(type(o.required) is bool for o in inv.organs)
+
+
+def test_body_inv_without_features_is_the_body_alone():
+    inv = _body_inv("Fungus two", "fruiting_body", "a bracket")
+
+    assert inv == TaxonInventory(
+        taxon="Fungus two", organs=(Organ("fruiting_body", "a bracket", True, 1),)
+    )
+    assert inv.organs[0].required is True
+
+
+def test_animal_inv_requires_every_part_with_its_complement():
+    inv = _animal_inv(
+        "Animal one",
+        ("head", "a head", 1),
+        ("leg", "a leg", 4),
+        ("wing", "a wing", 2),
+    )
+
+    assert inv == TaxonInventory(
+        taxon="Animal one",
+        organs=(
+            Organ("head", "a head", True, 1),
+            Organ("leg", "a leg", True, 4),
+            Organ("wing", "a wing", True, 2),
+        ),
+    )
+    assert type(inv.organs) is tuple
+    assert all(o.required is True for o in inv.organs)
+    assert [o.complement for o in inv.organs] == [1, 4, 2]
+
+
+def test_inventory_for_returns_the_registered_inventory_itself():
+    assert inventory_for("Zea mays") is ORGAN_INVENTORY["Zea mays"]
+    assert inventory_for("Canis lupus familiaris") is ORGAN_INVENTORY["Canis lupus familiaris"]
+    assert inventory_for("zea mays") is None  # exact key: the lookup does not fold case
+    assert inventory_for("") is None
