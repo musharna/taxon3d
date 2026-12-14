@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **/models linked a method with no board to a 404 (#195).** A section of the
+  model directory offered "view the ... board" for any paradigm that was not
+  empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
+  registry knows, and nothing on the ingest path checks a paradigm against it.
+  A generator with an unregistered paradigm got a link to a 404. Such a
+  section now says it has no board, by the same rule the route uses.
+- **A failed novel-view download became a view image (#195).**
+  `image3d.NvsReplicateTransport.poll` fetched each output image without
+  checking its HTTP status, so an expired output URL's 404 page, or a 5xx
+  body left after the retries, came back as a view's bytes, and
+  `scripts/generate_multiview_recon.py` cached it as `view_<i>.png` and sent
+  it to the multi-view reconstruction. A failed download now raises
+  `httpx.HTTPStatusError`, as every other image3d download does.
 - **The input-photo species backfill crashed on a Postgres database
   (#195).** `input_verify.scan_and_flag --apply` stored each mismatch's flag
   reason as `input subject reads as '…', not claimed '…'`, but

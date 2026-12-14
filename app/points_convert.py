@@ -126,8 +126,9 @@ def npy_to_glb(
     GT bundle clouds are plain coordinate arrays with no colour; up_axis="z" stands them
     upright (all bio3d GT bundles are +Z-up). Raises PointsConvertError on a non-(N,3) array.
     """
-    arr = np.load(src_path)
-    arr = np.asarray(arr, dtype=float)
+    # The shape is checked before anything casts to float (array_to_glb does): an (N,) array
+    # of x/y/z records cannot be cast, so casting first raised numpy's TypeError instead.
+    arr = np.asarray(np.load(src_path))
     if arr.ndim != 2 or arr.shape[1] != 3:
         raise PointsConvertError(f"{src_path}: expected (N,3) array, got shape {arr.shape}")
     return array_to_glb(arr, None, max_points=max_points, seed=seed, up_axis=up_axis)

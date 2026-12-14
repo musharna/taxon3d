@@ -703,7 +703,15 @@ class NvsReplicateTransport:
             return status, None
         out = d.get("output")
         urls = [out] if isinstance(out, str) else (out if isinstance(out, list) else [])
-        imgs = [_send_with_retry(lambda u=u: self._client.get(u)).content for u in urls if u]
+        imgs = []
+        for u in urls:
+            if not u:
+                continue
+            # An expired output URL (404) or a provider still failing after the retries (5xx)
+            # must fail the job, not hand its error page on as a view image.
+            img = _send_with_retry(lambda: self._client.get(u))
+            img.raise_for_status()
+            imgs.append(img.content)
         return status, imgs
 
 
