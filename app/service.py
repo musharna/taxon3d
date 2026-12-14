@@ -1912,10 +1912,15 @@ def load_scopes(db: Session, judge_model: str | None = None) -> dict[int, dict]:
     for s in db.execute(select(ModelScope)).scalars():
         if judge_model is not None and s.judge_model != judge_model:
             continue
+        # Read as "no visible parts", an unparseable row made every part-requiring trait not
+        # assessable on a plant, dropping it from the output's score without a word.
         try:
             parts = json.loads(s.parts_json or "[]")
-        except (ValueError, TypeError):
-            parts = []
+        except ValueError as e:
+            raise ValueError(
+                f"output {s.output_id}: ModelScope.parts_json {s.parts_json!r} "
+                f"(judge {s.judge_model!r}) is not valid JSON ({e})"
+            ) from e
         scopes[s.output_id] = {"is_plant": bool(s.is_plant), "visible_parts": parts}
     return scopes
 
@@ -1973,10 +1978,14 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
 
         verts: list[int] = []
         for a in ok:
+            # Skipping an unreadable row took the median over fewer meshes than the board says.
             try:
                 verts.append(int(json.loads(a.mesh_stats_json or "{}").get("vertices", 0)))
-            except (ValueError, TypeError):
-                continue
+            except (ValueError, TypeError) as e:
+                raise ValueError(
+                    f"commission attempt {a.id}: unreadable mesh_stats_json "
+                    f"{a.mesh_stats_json!r} ({e})"
+                ) from e
         median_verts = int(statistics.median(verts)) if verts else 0
 
         out_ids = (
@@ -2312,15 +2321,21 @@ def _gallery_manifest(slug: str) -> tuple[dict, ...]:
 
     A missing gallery is normal — not every taxon has one — so a miss returns () rather than
     raising.
+
+    A manifest that IS there but does not read as a list raises. It used to return () like a
+    missing one, and since this is cached the taxon then showed no gallery until the next deploy.
+    An exception is not cached, so the next request tries again.
     """
     st = get_storage()
     rel = f"reference/gallery/{slug}/manifest.json"
-    try:
-        if not st.exists(rel):
-            return ()
-        items = json.loads(st.read(rel))
-    except (ValueError, TypeError, OSError):
+    if not st.exists(rel):
         return ()
+    try:
+        items = json.loads(st.read(rel))
+    except ValueError as e:
+        raise ValueError(f"{rel}: gallery manifest is not valid JSON ({e})") from e
+    if not isinstance(items, list):
+        raise ValueError(f"{rel}: gallery manifest is a {type(items).__name__}, not a list")
     return tuple(i for i in items if isinstance(i, dict))
 
 
@@ -2357,6 +2372,9 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
                 ModelOutput.task_id == task.id, ModelOutput.hidden_at.is_(None)
             )
         ).scalars():
+            # Deliberate: this runs on every ballot of an exempt task, and a malformed meta row
+            # must not crash it (tests/test_reference_image.py pins that). Skipping costs one
+            # reference photo, never a wrong one: a photo is shown only if it parses AND is cleared.
             try:
                 img = (json.loads(o.meta_json or "{}") or {}).get("input_image")
             except (ValueError, TypeError):

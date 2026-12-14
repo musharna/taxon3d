@@ -27,7 +27,8 @@ class _Storage:
         return rel in self.manifests
 
     def read(self, rel):
-        return json.dumps(self.manifests[rel]).encode()
+        m = self.manifests[rel]
+        return m if isinstance(m, bytes) else json.dumps(m).encode()
 
     def url_for(self, rel):
         self.urls.append(rel)
@@ -123,3 +124,25 @@ def test_no_gallery_and_no_exemption_is_empty(db, env):
     env["install"]({})
     t = _seed(db, "Rosa rugosa — x")
     assert service.reference_images_for_task(db, t) == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "fault"),
+    [
+        (b'[{"file": "1.jpg", "passed_qa": tr', "is not valid JSON"),
+        ({"file": "1.jpg"}, "is a dict"),
+    ],
+)
+def test_a_manifest_that_does_not_read_as_a_list_raises_and_is_not_cached(db, env, raw, fault):
+    """A gallery manifest that did not parse used to read as "no gallery", and `_gallery_manifest`
+    is lru_cached, so the taxon's ballots showed no reference photos until the next deploy. A
+    dict manifest was iterated by its keys and came out empty the same way."""
+    rel = "reference/gallery/rosa_rugosa/manifest.json"
+    st = env["install"]({rel: raw})
+    t = _seed(db, "Rosa rugosa — single-image → mesh")
+    with pytest.raises(ValueError, match=rf"{rel}: gallery manifest {fault}"):
+        service.reference_images_for_task(db, t)
+    st.manifests[rel] = GALLERY[:1]
+    assert service.reference_images_for_task(db, t) == [
+        {"url": "https://cdn/reference/gallery/rosa_rugosa/1.jpg", "credit": "by A (cc-by)"}
+    ]

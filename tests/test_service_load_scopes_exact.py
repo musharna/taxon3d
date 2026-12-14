@@ -1,7 +1,7 @@
 """Exact values for `service.load_scopes`, the per-output scope map scoring and calibration read.
 
-No test compared its whole result, so the judge-model filter, the parse of `parts_json` (and its
-fallback for unreadable JSON) and the keys of each entry could change unseen. Each test here
+No test compared its whole result, so the judge-model filter, the parse of `parts_json` (an
+unreadable one raises) and the keys of each entry could change unseen. Each test here
 compares the whole dict on a private in-memory database.
 """
 
@@ -28,7 +28,7 @@ def _seed(db):
     rows = [
         (o1, "judge-a", True, '["foliage", "fruit"]'),
         (o2, "judge-b", False, "[]"),
-        (o3, "judge-a", True, "not json"),
+        (o3, "judge-a", True, "[]"),
         (o1, "judge-b", True, '["flower"]'),
         (o4, "judge-a", True, ""),
     ]
@@ -64,3 +64,16 @@ def test_only_the_named_judge_model(db):
 
 def test_no_scope_pass_is_empty(db):
     assert service.load_scopes(db) == {}
+
+
+def test_an_unparseable_parts_json_raises_naming_the_output(db):
+    """It used to read as no visible parts, so on a plant every trait that needs a part became
+    not assessable and dropped out of that output's score without a word."""
+    t = task(db, cat(db, "plants"))
+    o = out(db, t, gen(db, "g"))
+    db.add(ModelScope(output_id=o.id, judge_model="j", is_plant=True, parts_json='["fruit"'))
+    db.commit()
+    with pytest.raises(
+        ValueError, match=rf"output {o.id}: ModelScope.parts_json .* not valid JSON"
+    ):
+        service.load_scopes(db)

@@ -39,6 +39,15 @@ design spec (internal).
   `has no cleared CC provenance record` when it had one, and never named the
   broken file. It now raises `ReferenceProvenanceError` with the sidecar's
   path and the parse error.
+- **A corrupt gallery manifest hid a taxon's reference photos until the next
+  deploy.** `service._gallery_manifest` returned no gallery when the
+  manifest existed but did not parse, and the result is cached for the life
+  of the process, so repairing the file changed nothing until a restart. A
+  manifest that does not read as a list now raises, naming it. The same
+  module read two other stored JSON columns as empty when they did not
+  parse: `ModelScope.parts_json` (every part-requiring trait then dropped
+  out of the output's score) and a commission attempt's `mesh_stats_json`
+  (left out of the board's vertex median). Each now raises, naming the row.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
