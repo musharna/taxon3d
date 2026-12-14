@@ -36,6 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import gltf_shape
 from app.mesh_compress import glb_json, structural_diff, structural_signature
 
 #: Suffix marking a file as the reduced companion of its neighbour.
@@ -133,23 +134,26 @@ def triangle_count(data: bytes) -> int:
     the whole corpus.
     """
     g = glb_json(data)
-    accessors = g.get("accessors", [])
+    accessors = gltf_shape.items(g, "accessors", dict, "glTF")
+
+    def names_an_accessor(ref) -> bool:
+        # A reference names an accessor only as an integer inside [0, len). The lower bound is
+        # not redundant: Python reads accessors[-1] from the END of the list, so with the upper
+        # bound alone a negative reference counted some other accessor's elements as this
+        # primitive's triangles, or raised IndexError. A non-integer (a string, a float, JSON
+        # true) names nothing either; comparing one to an int raised TypeError.
+        return gltf_shape.is_count(ref) and ref < len(accessors)
+
     total = 0
-    for mesh in g.get("meshes", []):
-        for prim in mesh.get("primitives", []):
-            if prim.get("mode", 4) != 4:  # only TRIANGLES
+    for prim in gltf_shape.primitives(g):
+        if prim.get("mode", 4) != 4:  # only TRIANGLES
+            continue
+        idx = prim.get("indices")
+        if not names_an_accessor(idx):
+            idx = prim.get("attributes", {}).get("POSITION")
+            if not names_an_accessor(idx):
                 continue
-            # A reference names an accessor only inside [0, len). The lower bound is not
-            # redundant: Python reads accessors[-1] from the END of the list, so with the upper
-            # bound alone a negative reference counted some other accessor's elements as this
-            # primitive's triangles, or raised IndexError.
-            idx = prim.get("indices")
-            if idx is not None and 0 <= idx < len(accessors):
-                total += accessors[idx].get("count", 0) // 3
-            else:
-                pos = prim.get("attributes", {}).get("POSITION")
-                if pos is not None and 0 <= pos < len(accessors):
-                    total += accessors[pos].get("count", 0) // 3
+        total += gltf_shape.count(accessors[idx], "count", f"accessors[{idx}]") // 3
     return total
 
 

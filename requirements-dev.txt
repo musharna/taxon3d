@@ -17,3 +17,6 @@ PyYAML==6.0.3  # test-only: tests/test_export_hf_dataset.py parses the HF datase
                # front matter for real, so a card that Hugging Face would render as raw text
                # fails CI instead of failing on the hub. Present transitively today; declared
                # here because a transitive dependency is not a promise.
+hypothesis==6.170.27  # test-only: tests/test_property_fuzz.py (derandomized property tests over the
+                      # parsers, GLB readers and admin routes). The weekly fuzz step installs its
+                      # own unpinned copy; this pin is for the suite every PR runs.

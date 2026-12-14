@@ -33,3 +33,16 @@ def list_field(data: dict, field: str, tool: str) -> list:
     if not isinstance(value, list):
         raise ValueError(f"{tool}: {field!r} is {type(value).__name__}, not an array")
     return value
+
+
+def forced_tool_input(response, tool: str) -> dict:
+    """The input of `response`'s tool_use block for `tool`, as `tool_input` reads it.
+
+    Matched by type AND name, like every parser here that loops over `response.content`. A
+    response with no such block (a refusal, a `max_tokens` stop before the call) raises
+    ValueError; a bare `next()` over the blocks raised StopIteration with no message, and took
+    another tool's block for this one."""
+    for block in getattr(response, "content", []):
+        if getattr(block, "type", None) == "tool_use" and getattr(block, "name", "") == tool:
+            return tool_input(block, tool)
+    raise ValueError(f"no {tool} tool_use block in response")

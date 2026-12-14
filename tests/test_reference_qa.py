@@ -134,6 +134,7 @@ def test_species_matches_ok_when_top_is_claimed(monkeypatch):
 def test_assess_composition_parses_isolated():
     class _B:
         type = "tool_use"
+        name = "record_composition"
         input = {"shows": "isolated_part", "note": "just a picked gourd"}
 
     class _R:
@@ -191,6 +192,7 @@ class _SubjectClient:
 
         class _B:
             type = "tool_use"
+            name = "record_subject"
             input = self.payload
 
         class _R:
