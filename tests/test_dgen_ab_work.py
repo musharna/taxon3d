@@ -1,4 +1,5 @@
 # tests/test_dgen_ab_work.py
+import uuid
 from pathlib import Path
 
 from app.database import SessionLocal, init_db
@@ -11,8 +12,10 @@ def setup_module(_m):
 
 
 def _seed_output(db, taxon, asset_rel):
-    cat = Category(slug=f"{taxon[:6].lower()}-abw", name=taxon)
-    gen = Generator(slug=f"gen-abw-{taxon[:6].lower()}", name="g", paradigm="procedural_llm")
+    # Fresh slugs per call: mutmut runs these tests again and again against one database.
+    u = uuid.uuid4().hex[:8]
+    cat = Category(slug=f"{taxon[:6].lower()}-abw-{u}", name=taxon)
+    gen = Generator(slug=f"gen-abw-{taxon[:6].lower()}-{u}", name="g", paradigm="procedural_llm")
     db.add_all([cat, gen])
     db.flush()
     task = Task(category_id=cat.id, title="t", prompt="p")
