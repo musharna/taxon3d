@@ -1435,10 +1435,12 @@ def _model_sections(cards: list[dict], show_all: bool) -> list[dict]:
                 "cards": group if show_all else rated,
                 "model_count": len(group),
                 "rated_count": len(rated),
-                # An app-hidden paradigm has no public board (its generators are already filtered
-                # out of `cards`, so this is belt-and-braces), and neither has "Unclassified".
+                # The same rule /leaderboard/{modality} serves by: a paradigm the registry does
+                # not know has no board (nothing on the ingest path checks one against it), an
+                # app-hidden one has no public board (its generators are already filtered out of
+                # `cards`, so this is belt-and-braces), and neither has "Unclassified".
                 "board_url": f"/leaderboard/{p}"
-                if p and p not in config.APP_HIDDEN_PARADIGMS
+                if paradigms.is_valid_paradigm(p) and p not in config.APP_HIDDEN_PARADIGMS
                 else None,
             }
         )

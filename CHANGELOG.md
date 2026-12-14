@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **/models linked a method with no board to a 404 (#195).** A section of the
+  model directory offered "view the ... board" for any paradigm that was not
+  empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
+  registry knows, and nothing on the ingest path checks a paradigm against it.
+  A generator with an unregistered paradigm got a link to a 404. Such a
+  section now says it has no board, by the same rule the route uses.
+- **Downscaling a GLB's textures moved views that live outside it
+  (#195).** `texture_downscale.downscale_glb` read and re-laid-out every
+  bufferView as if it were in the GLB's own binary chunk. A view in a second
+  buffer (a `.bin` file beside the GLB) had its `byteOffset` rewritten to a
+  place in the chunk and the chunk's bytes at its old offset copied in, so the
+  geometry it held pointed at the wrong bytes of its own file, silently. An
+  image kept there was decoded from the chunk's bytes instead. Views in other
+  buffers are now left exactly as they are, and their images are skipped. A
+  GLB whose views are all in its own buffer comes out byte for byte as before.
 - **The per-difficulty judge ranking fitted a generator against itself
   (#195).** `service.tier_perceptual_ranking` had no same-generator check, so
   a judge vote between two outputs of one generator reached the

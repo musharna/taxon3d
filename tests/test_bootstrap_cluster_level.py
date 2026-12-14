@@ -74,9 +74,13 @@ def _fixture(db):
     vacuously.
     """
     _clear(db)
-    crit = db.execute(select(Criterion).where(Criterion.slug == "overall")).scalars().first()
+    # A criterion of this module's own: `_scope_rows` reads every admissible vote under the
+    # criterion it is given, so on the suite's shared database "overall" also returns the votes
+    # other modules cast there (test_stats.py's, for one) and the key counts below change with
+    # which modules ran first.
+    crit = db.execute(select(Criterion).where(Criterion.slug == f"{_PFX}-crit")).scalars().first()
     if crit is None:
-        crit = Criterion(slug="overall", name="Overall")
+        crit = Criterion(slug=f"{_PFX}-crit", name="BCL Criterion")
         db.add(crit)
         db.flush()
     cat = Category(slug=f"{_PFX}-cat", name="BCL Category")
