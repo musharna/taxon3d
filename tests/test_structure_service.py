@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 
 from sqlalchemy import select
 
@@ -301,18 +300,57 @@ def test_a_card_with_neither_fidelity_nor_note_is_an_error_not_no_reference():
         db.close()
 
 
-def test_an_unparseable_meta_json_raises_instead_of_reading_as_no_species():
+def test_an_unparseable_meta_json_is_recorded_as_this_outputs_error(caplog):
     """With no ReconTask slug the species comes from meta_json's `variant`. A meta_json that did
-    not parse used to read as no variant, so the output was silently N/A on the organ axis."""
+    not parse used to read as no variant (silently N/A). It is now this output's error: an
+    OrganMetric row with status="error" naming the output, and an ERROR log line."""
     db = SessionLocal()
     try:
         out = _mk_output(db, "badmeta", species_slug=None)
         out.meta_json = '{"variant": "maize"'
         db.flush()
-        with pytest.raises(ValueError, match=rf"output {out.id}: meta_json is not valid JSON"):
-            structure_service.score_and_store(db, out, scorer=lambda r: fake_structure_card())
+        with caplog.at_level("ERROR", logger="app.structure_service"):
+            m = structure_service.score_and_store(db, out, scorer=lambda r: fake_structure_card())
+        assert m is not None and m.status == "error" and m.botanical_fidelity is None
+        assert f"output {out.id}: meta_json is not valid JSON" in m.detail
+        assert f"output {out.id}" in caplog.text
     finally:
         db.rollback()
+        db.close()
+
+
+def test_rescore_all_records_a_corrupt_output_and_still_rescores_the_rest(caplog):
+    """resolve_record ran outside score_and_store's error trapping, so one output with a corrupt
+    meta_json raised out of rescore_all: every output after it went unscored for that run and
+    /admin/rescore returned 500. The bad output is now recorded as its own error and the batch
+    goes on."""
+    db = SessionLocal()
+    try:
+        bad = _mk_output(db, "batch-bad", species_slug=None)
+        good = _mk_output(db, "batch-good", species_slug="zea_mays")
+        bad.meta_json = '{"variant": "maize"'
+        db.commit()
+        try:
+            with caplog.at_level("ERROR", logger="app.structure_service"):
+                detail = structure_service.rescore_all(
+                    db, scorer=lambda r: fake_structure_card(fidelity=0.8)
+                )
+            rows = {
+                r.output_id: r
+                for r in db.execute(
+                    select(OrganMetric).where(OrganMetric.output_id.in_([bad.id, good.id]))
+                ).scalars()
+            }
+            assert rows[good.id].status == "scored" and rows[good.id].botanical_fidelity == 0.8
+            assert rows[bad.id].status == "error"
+            assert f"output {bad.id}: meta_json is not valid JSON" in rows[bad.id].detail
+            assert detail["errors"] >= 1
+            assert f"output {bad.id}" in caplog.text
+        finally:
+            # The suite shares one database, and later tests read every output's meta_json.
+            bad.meta_json = json.dumps({"variant": "maize"})
+            db.commit()
+    finally:
         db.close()
 
 

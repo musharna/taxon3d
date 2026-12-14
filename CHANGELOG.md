@@ -107,7 +107,8 @@ design spec (internal).
   `note`. A card with neither (an error body, a changed schema) is now
   stored as `error`, naming the keys it did carry. An output whose
   `meta_json` did not parse was likewise read as having no species and left
-  N/A on the organ axis; it now raises, naming the output.
+  N/A on the organ axis; it is now recorded as that output's `error`, naming
+  it, and logged at ERROR, while `rescore_all` goes on with the rest.
 - **A recon-scorer card with no measurement was stored as scored.**
   `recon_service.score_and_store` read a card's `metrics` block as `{}` when
   it was missing or null, so an error body was stored as `ok` with every

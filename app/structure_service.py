@@ -14,6 +14,7 @@ failure stores status='error' and never raises (so a batch never aborts on one o
 from __future__ import annotations
 
 import json
+import logging
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,6 +27,8 @@ from .storage import get_storage
 from .structure_records import VARIANT_SPECIES, load_sidecar, seed_record_for_species
 
 MESH_FORMATS = {"glb", "gltf"}
+
+logger = logging.getLogger(__name__)
 
 
 class ScoringDisabled(RuntimeError):
@@ -94,7 +97,19 @@ def score_and_store(
     if source_class(output.source) != "procedural":
         return None  # N/A: no declared organ structure (do NOT extract from mesh)
 
-    record, slug = resolve_record(db, output)  # read-only; no write lock held
+    # read-only; no write lock held. A failure here (a corrupt meta_json, a sidecar the storage
+    # cannot read) is THIS output's, so it is recorded on its row like a scorer failure: raising
+    # out of here aborted rescore_all for every output after it and 500'd /admin/rescore.
+    try:
+        record, slug = resolve_record(db, output)
+    except Exception as e:  # noqa: BLE001 — recorded per output below, logged at ERROR
+        logger.error("organ record for output %s unresolvable: %s", output.id, e, exc_info=True)
+        m = _get_or_create(db, output.id)
+        m.status = "error"
+        m.detail = str(e) if f"output {output.id}" in str(e) else f"output {output.id}: {e}"
+        m.botanical_fidelity = None
+        db.flush()
+        return m
     if record is None:
         return None  # structure-known source but no declared record yet → "—"
 
