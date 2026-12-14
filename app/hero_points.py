@@ -14,6 +14,12 @@ import struct
 
 import numpy as np
 
+from .gltf_shape import MalformedGLB as MalformedGLB  # re-exported: callers catch it here
+from .gltf_shape import document, primitives
+from .gltf_shape import is_count as _is_count
+from .gltf_shape import items as _items
+from .gltf_shape import need as _need
+
 # glTF componentType -> numpy dtype; accessor type -> component count.
 _CT = {
     5120: np.int8,
@@ -24,29 +30,6 @@ _CT = {
     5126: np.float32,
 }
 _NC = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
-
-
-class MalformedGLB(ValueError):
-    """The bytes are a GLB container whose glTF JSON does not have the shape this reader
-    walks (meshes -> primitives -> attributes -> accessors -> bufferViews)."""
-
-
-def _need(cond: bool, what: str) -> None:
-    if not cond:
-        raise MalformedGLB(f"malformed GLB: {what}")
-
-
-def _items(parent: dict, key: str, kind: type, where: str) -> list:
-    """parent[key] as a list whose every item is a `kind` (absent -> [])."""
-    seq = parent.get(key, [])
-    _need(isinstance(seq, list), f"{where}.{key} is not an array")
-    for i, item in enumerate(seq):
-        _need(isinstance(item, kind), f"{where}.{key}[{i}] is not a {kind.__name__}")
-    return seq
-
-
-def _is_count(value) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _index(value, seq: list, what: str) -> int:
@@ -64,7 +47,7 @@ def _parse_glb(data: bytes) -> tuple[dict, bytes]:
         raise ValueError("not a GLB file")
     clen, _ctype = struct.unpack("<II", data[12:20])
     js = json.loads(data[20 : 20 + clen])
-    _need(isinstance(js, dict), "glTF JSON chunk is not an object")
+    document(js)
     rest = data[20 + clen :]
     _need(len(rest) >= 8, "no BIN chunk header")
     blen, _btype = struct.unpack("<II", rest[:8])
@@ -72,15 +55,8 @@ def _parse_glb(data: bytes) -> tuple[dict, bytes]:
     return js, binb
 
 
-def _meshes(js: dict):
-    """Yield every primitive (a dict with a dict `attributes`) of every mesh."""
-    for mi, m in enumerate(_items(js, "meshes", dict, "glTF")):
-        for pi, pr in enumerate(_items(m, "primitives", dict, f"meshes[{mi}]")):
-            _need(
-                isinstance(pr.get("attributes", {}), dict),
-                f"meshes[{mi}].primitives[{pi}].attributes is not an object",
-            )
-            yield pr
+# Every primitive (a dict with a dict `attributes`) of every mesh.
+_meshes = primitives
 
 
 def _accessor(js: dict, binb: bytes, idx: int) -> np.ndarray:

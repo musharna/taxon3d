@@ -23,6 +23,15 @@ design spec (internal).
   (Azure's `user@server` logins). `confirm_write_target` printed those URLs
   with the password in clear. The redaction now uses SQLAlchemy's own
   userinfo grammar.
+- **Four GLB readers crashed on a malformed glTF JSON chunk.** The untextured
+  audit, the export's texture downscale, the Draco fidelity check and the LOD
+  triangle count indexed a GLB's JSON as the glTF schema promises, so a JSON
+  array, a null mesh or a string where a list belongs raised a bare
+  `AttributeError` or `TypeError`. The audit is documented to answer False for
+  malformed input, and the export names the asset only on a `ValueError`, so
+  one bad file aborted the export without saying which. The readers now share
+  `app/gltf_shape.py` (the walk `hero_points` already used since #194), which
+  raises `MalformedGLB`, a `ValueError` naming the field.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
