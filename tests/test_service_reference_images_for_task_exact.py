@@ -133,16 +133,56 @@ def test_no_gallery_and_no_exemption_is_empty(db, env):
         ({"file": "1.jpg"}, "is a dict"),
     ],
 )
-def test_a_manifest_that_does_not_read_as_a_list_raises_and_is_not_cached(db, env, raw, fault):
+def test_a_manifest_that_does_not_read_as_a_list_is_logged_and_not_cached(
+    db, env, raw, fault, caplog
+):
     """A gallery manifest that did not parse used to read as "no gallery", and `_gallery_manifest`
     is lru_cached, so the taxon's ballots showed no reference photos until the next deploy. A
-    dict manifest was iterated by its keys and came out empty the same way."""
+    dict manifest was iterated by its keys and came out empty the same way. `_gallery_manifest`
+    raises (uncached); raising out of here 500'd every ballot that drew the taxon, so the ballot
+    shows no gallery and the manifest is logged at ERROR, naming it."""
     rel = "reference/gallery/rosa_rugosa/manifest.json"
     st = env["install"]({rel: raw})
     t = _seed(db, "Rosa rugosa — single-image → mesh")
     with pytest.raises(ValueError, match=rf"{rel}: gallery manifest {fault}"):
-        service.reference_images_for_task(db, t)
+        service._gallery_manifest("rosa_rugosa")
+    with caplog.at_level("ERROR", logger="app.service"):
+        assert service.reference_images_for_task(db, t) == []
+    assert any(
+        r.levelname == "ERROR" and f"{rel}: gallery manifest {fault}" in r.getMessage()
+        for r in caplog.records
+    )
     st.manifests[rel] = GALLERY[:1]
     assert service.reference_images_for_task(db, t) == [
         {"url": "https://cdn/reference/gallery/rosa_rugosa/1.jpg", "credit": "by A (cc-by)"}
     ]
+
+
+def test_an_unreadable_provenance_record_shows_no_input_photo_and_is_logged(
+    db, env, monkeypatch, caplog
+):
+    """cleared_reference_images raises on a provenance record that does not parse (the release
+    gates rely on that). On an exempt task's ballot that raise 500'd every ballot; it now shows
+    no input photo (fail closed: none is shown uncleared), logs the record, and the gallery
+    still shows."""
+
+    def broken():
+        raise reference_provenance.ReferenceProvenanceError(
+            "data/reference/x_ref.json: provenance record is not valid JSON (boom)"
+        )
+
+    monkeypatch.setattr(reference_provenance, "cleared_reference_images", broken)
+    env["install"]({"reference/gallery/hordeum_vulgare/manifest.json": GALLERY})
+    t = _seed(db, "Hordeum vulgare — MRI → mesh")
+    with caplog.at_level("ERROR", logger="app.service"):
+        assert service.reference_images_for_task(db, t) == [
+            {
+                "url": "https://cdn/reference/gallery/hordeum_vulgare/1.jpg",
+                "credit": "by A (cc-by)",
+            },
+            {"url": "https://cdn/reference/gallery/hordeum_vulgare/4.jpg", "credit": "iNaturalist"},
+        ]
+    assert any(
+        r.levelname == "ERROR" and "x_ref.json: provenance record" in r.getMessage()
+        for r in caplog.records
+    )

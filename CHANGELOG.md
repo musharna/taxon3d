@@ -85,16 +85,23 @@ design spec (internal).
   not parse (`except Exception: continue`), so the release gate said a photo
   `has no cleared CC provenance record` when it had one, and never named the
   broken file. It now raises `ReferenceProvenanceError` with the sidecar's
-  path and the parse error.
+  path and the parse error. On an exempt task's ballot, where that raise
+  would fail every ballot, the record is logged at ERROR and no input photo
+  is shown.
 - **A corrupt gallery manifest hid a taxon's reference photos until the next
   deploy.** `service._gallery_manifest` returned no gallery when the
   manifest existed but did not parse, and the result is cached for the life
   of the process, so repairing the file changed nothing until a restart. A
-  manifest that does not read as a list now raises, naming it. The same
-  module read two other stored JSON columns as empty when they did not
-  parse: `ModelScope.parts_json` (every part-requiring trait then dropped
-  out of the output's score) and a commission attempt's `mesh_stats_json`
-  (left out of the board's vertex median). Each now raises, naming the row.
+  manifest that does not read as a list now raises, naming it, and is not
+  cached; a ballot that draws the taxon logs it at ERROR and shows no
+  gallery rather than failing. The same module read two other stored JSON
+  columns as empty when they did not parse: `ModelScope.parts_json` (every
+  part-requiring trait then dropped out of the output's score) and a
+  commission attempt's `mesh_stats_json` (left out of the board's vertex
+  median). An unreadable scope is logged at ERROR naming the output, which
+  then reads as not scoped yet; an unreadable attempt makes that model's
+  `/procedural` median an error naming the attempt, logged, while the other
+  rows are unaffected.
 - **A storage error on a structure sidecar scored the output against the
   wrong record.** `structure_records.load_sidecar` read the sidecar under
   `except Exception: return None`, so a 403 or 5xx on a sidecar that exists
@@ -117,7 +124,8 @@ design spec (internal).
   could offer its null pins as the task's reproducibility record. Such a
   card is now stored as `error`, naming the keys it carried. The method
   board's organ detail likewise read unparseable `OrganMetric.attributes`
-  as empty; it now raises, naming the output.
+  as empty; that method's organ note now names the output, logged at ERROR,
+  and the rest of the board renders.
 - **A broken open_clip install was reported as not installed.**
   `species_id.available` caught any exception from `import open_clip`, so an
   install that failed to load (torch unable to open a CUDA library raises

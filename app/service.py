@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 
@@ -46,6 +47,8 @@ from .models import (
     Vote,
     VoterSession,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def get_or_create_rating(
@@ -1916,14 +1919,22 @@ def load_scopes(db: Session, judge_model: str | None = None) -> dict[int, dict]:
         if judge_model is not None and s.judge_model != judge_model:
             continue
         # Read as "no visible parts", an unparseable row made every part-requiring trait not
-        # assessable on a plant, dropping it from the output's score without a word.
+        # assessable on a plant, dropping it from the output's score without a word. Raising
+        # took down every caller (the /procedural board, trait recompute) over one row, so the
+        # row is logged at ERROR naming the output and left out: that output reads as not
+        # scoped yet, which every caller already handles.
         try:
             parts = json.loads(s.parts_json or "[]")
         except ValueError as e:
-            raise ValueError(
-                f"output {s.output_id}: ModelScope.parts_json {s.parts_json!r} "
-                f"(judge {s.judge_model!r}) is not valid JSON ({e})"
-            ) from e
+            logger.error(
+                "output %s: ModelScope.parts_json %r (judge %r) is not valid JSON (%s); "
+                "left unscoped until the row is repaired",
+                s.output_id,
+                s.parts_json,
+                s.judge_model,
+                e,
+            )
+            continue
         scopes[s.output_id] = {"is_plant": bool(s.is_plant), "visible_parts": parts}
     return scopes
 
@@ -1980,16 +1991,24 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
         mean_rounds = (sum(a.rounds for a in attempts) / n_attempts) if n_attempts else 0.0
 
         verts: list[int] = []
+        verts_error: str | None = None
         for a in ok:
-            # Skipping an unreadable row took the median over fewer meshes than the board says.
+            # Skipping an unreadable row took the median over fewer meshes than the board says,
+            # and raising 500'd the whole board. The failure is this generator's row: no median,
+            # an error naming the attempt, logged at ERROR.
             try:
                 verts.append(int(json.loads(a.mesh_stats_json or "{}").get("vertices", 0)))
             except (ValueError, TypeError) as e:
-                raise ValueError(
+                verts_error = (
                     f"commission attempt {a.id}: unreadable mesh_stats_json "
                     f"{a.mesh_stats_json!r} ({e})"
-                ) from e
-        median_verts = int(statistics.median(verts)) if verts else 0
+                )
+                logger.error("procedural scorecard, %s: %s", gen.slug, verts_error)
+                break
+        if verts_error is not None:
+            median_verts = None
+        else:
+            median_verts = int(statistics.median(verts)) if verts else 0
 
         out_ids = (
             db.execute(
@@ -2044,6 +2063,8 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
                 "n": n_attempts,
             }
         )
+        if verts_error is not None:
+            rows[-1]["median_verts_error"] = verts_error
     rows.sort(
         key=lambda r: (
             r["pass_repair"],
@@ -2357,7 +2378,11 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
     Only QA-passed gallery images are shown. Task-scoped; empty list if nothing is on record.
     cc-by gallery photos carry their required attribution in `credit`."""
     from .models import ModelOutput
-    from .reference_provenance import _image_name, cleared_reference_images
+    from .reference_provenance import (
+        ReferenceProvenanceError,
+        _image_name,
+        cleared_reference_images,
+    )
 
     st = get_storage()
     out: list[dict] = []
@@ -2369,7 +2394,14 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
     # an image input, so this is paradigm-agnostic. Visible-only + cleared-photo still apply
     # (clearance is per PHOTO, not per taxon — a cleared photo does not clear its taxon-mates).
     if slug in config.INPUT_REFERENCE_EXEMPT_SLUGS:
-        cleared_images = cleared_reference_images()
+        # A provenance record that does not parse raises (the release gates rely on that). On a
+        # ballot it is logged and no input photo is shown, so none can be shown uncleared and
+        # the rest of the ballot still serves.
+        try:
+            cleared_images = cleared_reference_images()
+        except ReferenceProvenanceError as e:
+            logger.error("task %s: no input photo shown: %s", task.id, e)
+            cleared_images = set()
         for o in db.execute(
             select(ModelOutput).where(
                 ModelOutput.task_id == task.id, ModelOutput.hidden_at.is_(None)
@@ -2386,7 +2418,15 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
                 seen.add(img)
                 out.append({"url": st.url_for(img), "credit": "reconstruction input photo"})
 
-    for item in _gallery_manifest(slug):
+    # A manifest that is there but unreadable raises (uncached, so the next request retries).
+    # Raised out of here it 500'd every ballot that drew this taxon; it is logged, naming the
+    # manifest, and the ballot is served with no gallery.
+    try:
+        gallery = _gallery_manifest(slug)
+    except ValueError as e:
+        logger.error("task %s: no reference gallery shown: %s", task.id, e)
+        gallery = ()
+    for item in gallery:
         # An UNJUDGED reference photo is not shown. This used to read
         # `item.get("passed_qa", True)` — default-true, so "nobody has scored this" and "scored
         # and passed" were indistinguishable.

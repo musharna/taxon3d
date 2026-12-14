@@ -60,7 +60,7 @@ Arena{% endblock %} {% block content %}
         <small>({{ r.morph_correct }}/{{ r.morph_assessable }})</small>
         {% endif %}
       </td>
-      <td>{{ r.median_verts }}</td>
+      <td>{% if r.median_verts_error %}<span class="error" title="{{ r.median_verts_error }}">error</span>{% else %}{{ r.median_verts }}{% endif %}</td>
       <td>{{ r.n }}</td>
     </tr>
     {% endfor %}
