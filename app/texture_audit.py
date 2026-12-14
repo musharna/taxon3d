@@ -34,6 +34,8 @@ from __future__ import annotations
 import json
 import struct
 
+from . import gltf_shape
+
 # Max spread between R, G and B for a colour to count as achromatic (white/grey/black).
 _ACHROMATIC_TOLERANCE = 0.06
 # glTF default when a material omits baseColorFactor: opaque white.
@@ -45,12 +47,13 @@ def _glb_json(data: bytes) -> dict:
     if data[:4] != b"glTF":
         raise ValueError("not a GLB")
     json_len = struct.unpack("<I", data[12:16])[0]
-    return json.loads(data[20 : 20 + json_len].decode("utf-8"))
+    return gltf_shape.document(json.loads(data[20 : 20 + json_len].decode("utf-8")))
 
 
 def _is_achromatic(material: dict) -> bool:
     """True if this material's base colour carries no hue (R≈G≈B)."""
-    factor = material.get("pbrMetallicRoughness", {}).get("baseColorFactor")
+    pbr = gltf_shape.obj(material, "pbrMetallicRoughness", "material")
+    factor = pbr.get("baseColorFactor")
     if not isinstance(factor, (list, tuple)) or len(factor) < 3:
         factor = _DEFAULT_BASE_COLOR  # absent or malformed -> glTF default white
     try:
@@ -70,13 +73,17 @@ def is_geometry_only_glb(data: bytes) -> bool:
         j = _glb_json(data)
     except Exception:
         return False
-    if j.get("images"):
-        return False
-    for mesh in j.get("meshes", []):
-        for prim in mesh.get("primitives", []):
+    # The walk reads the file's own claims, so a shape glTF does not allow (an array where an
+    # object belongs, a null mesh) is malformed input too, and fails open the same way.
+    try:
+        if gltf_shape.items(j, "images", dict, "glTF"):
+            return False
+        for prim in gltf_shape.primitives(j):
             if "COLOR_0" in prim.get("attributes", {}):
                 return False
-    materials = j.get("materials") or []
-    if not materials:
-        return True  # no texture, no vertex colour, no material at all
-    return all(_is_achromatic(m) for m in materials)
+        materials = gltf_shape.items(j, "materials", dict, "glTF")
+        if not materials:
+            return True  # no texture, no vertex colour, no material at all
+        return all(_is_achromatic(m) for m in materials)
+    except gltf_shape.MalformedGLB:
+        return False

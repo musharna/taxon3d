@@ -38,6 +38,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import gltf_shape
+
 #: The CLI uses import attributes (`with { type: 'json' }`), which Node 18 cannot parse — it dies
 #: with a bare SyntaxError several frames from anything meaningful. Refuse before that happens.
 MIN_NODE_MAJOR = 20
@@ -82,7 +84,7 @@ def glb_json(data: bytes) -> dict:
     length, chunk_type = struct.unpack("<II", data[12:20])
     if chunk_type != _CHUNK_JSON:
         raise NotAGlb("first GLB chunk is not JSON")
-    return json.loads(data[20 : 20 + length])
+    return gltf_shape.document(json.loads(data[20 : 20 + length]))
 
 
 def is_candidate(asset_path: str) -> bool:
@@ -104,14 +106,13 @@ def structural_signature(data: bytes) -> dict:
     """
     g = glb_json(data)
     attrs: set[str] = set()
-    for mesh in g.get("meshes", []):
-        for prim in mesh.get("primitives", []):
-            attrs |= set(prim.get("attributes", {}))
+    for prim in gltf_shape.primitives(g):
+        attrs |= set(prim.get("attributes", {}))
     return {
-        "meshes": len(g.get("meshes", [])),
-        "materials": len(g.get("materials", [])),
-        "textures": len(g.get("textures", [])),
-        "images": len(g.get("images", [])),
+        "meshes": len(gltf_shape.items(g, "meshes", dict, "glTF")),
+        "materials": len(gltf_shape.items(g, "materials", dict, "glTF")),
+        "textures": len(gltf_shape.items(g, "textures", dict, "glTF")),
+        "images": len(gltf_shape.items(g, "images", dict, "glTF")),
         "attributes": tuple(sorted(attrs)),
     }
 

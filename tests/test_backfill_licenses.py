@@ -103,3 +103,17 @@ def test_main_refuses_unsafe_db(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["backfill_licenses.py"])
     with pytest.raises(SystemExit):
         main()
+
+
+def test_a_second_run_changes_nothing():
+    """The module promises idempotence. A short code with a note ("by (Sketchfab, a-user)") was
+    normalized to "BY" on the first run and to CC-BY-4.0 on the second, so the export gate's
+    answer for the row depended on how many times this had been run."""
+    with SessionLocal() as db:
+        noted = _out(db, "sketchfab", license_="by (Sketchfab, a-user)")
+        spaced = _out(db, "sketchfab", license_="CC BY 4.0")  # positive control
+        backfill_licenses(db, objaverse_license_for=lambda uid: None)
+        assert (noted.license, spaced.license) == ("CC-BY-4.0", "CC-BY-4.0")
+        backfill_licenses(db, objaverse_license_for=lambda uid: None)
+        assert (noted.license, spaced.license) == ("CC-BY-4.0", "CC-BY-4.0")
+        db.rollback()

@@ -28,12 +28,16 @@ from . import config
 
 STUDY_MARKER = "arena-study"
 
-_CRED_RE = re.compile(r"(://[^:/@]+:)[^@]*@")
+# The userinfo grammar of SQLAlchemy's own URL parser (sqlalchemy.engine.url._parse_url), which
+# is what reads this URL: the username is `[^:/]*`, so it may be empty or hold an unencoded "@"
+# (Azure Postgres logins are `user@server`), and the password runs to the next "@". A narrower
+# pattern here than there prints the password SQLAlchemy sends.
+_CRED_RE = re.compile(r"^([\w+]+://[^:/]*:)[^@]*@")
 
 
 def redact_url(url: str) -> str:
     """Mask the password in `scheme://user:password@host/...`; other URLs pass through."""
-    return _CRED_RE.sub(r"\1***@", url)
+    return _CRED_RE.sub(r"\1***@", url, count=1)
 
 
 def add_write_target_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:

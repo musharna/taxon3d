@@ -32,6 +32,8 @@ import io
 import json
 import struct
 
+from . import gltf_shape
+
 #: Long-edge cap and WebP quality, both set from a measured sweep on a real 4096² RGBA corpus
 #: texture rather than picked by feel. PSNR is computed over VISIBLE pixels (alpha > 250) at the
 #: viewer's render size — lossy WebP legitimately discards colour under fully transparent pixels,
@@ -75,7 +77,7 @@ def _split(glb: bytes) -> tuple[dict, bytes]:
     jlen, jtype = struct.unpack("<II", glb[12:20])
     if jtype != _CHUNK_JSON:
         raise ValueError("first GLB chunk is not JSON")
-    gltf = json.loads(glb[20 : 20 + jlen])
+    gltf = gltf_shape.document(json.loads(glb[20 : 20 + jlen]))
     rest = glb[20 + jlen :]
     blob = b""
     if len(rest) >= 8:
@@ -94,6 +96,13 @@ def _assemble(gltf: dict, blob: bytes) -> bytes:
     return b"glTF" + struct.pack("<II", 2, 12 + len(chunks)) + chunks
 
 
+def _view_bytes(blob: bytes, view: dict, index: int) -> bytes:
+    """The bytes bufferView `index` names in the binary chunk. Its offset and length are the
+    file's own claims: a string or a float there sliced with TypeError, not a refusal."""
+    off = gltf_shape.count(view, "byteOffset", f"bufferViews[{index}]")
+    return blob[off : off + gltf_shape.count(view, "byteLength", f"bufferViews[{index}]")]
+
+
 def downscale_glb(
     glb: bytes, *, max_dim: int = DEFAULT_MAX_DIM, quality: int = DEFAULT_QUALITY
 ) -> tuple[bytes, dict]:
@@ -104,12 +113,17 @@ def downscale_glb(
 
     `stats` counts the textures `resized` and the images `skipped`, and gives `bytes_saved`: how
     many bytes smaller the returned file is than `glb`, or 0 when it is not smaller.
+
+    Raises ValueError for bytes that are not a readable GLB, `gltf_shape.MalformedGLB` among
+    them for a JSON chunk the walk cannot read; the public export names the asset on it.
     """
     from PIL import Image
 
     gltf, blob = _split(glb)
-    views = gltf.get("bufferViews", [])
-    images = gltf.get("images", [])
+    # A null list is read as none here, as it always was (tests/test_downscale_glb.py pins it).
+    views = gltf_shape.items(gltf, "bufferViews", dict, "glTF", null_is_absent=True)
+    images = gltf_shape.items(gltf, "images", dict, "glTF", null_is_absent=True)
+    buffers = gltf_shape.items(gltf, "buffers", dict, "glTF", null_is_absent=True)
     if not images or not views:
         return glb, {"resized": 0, "skipped": len(images), "bytes_saved": 0}
 
@@ -129,8 +143,7 @@ def downscale_glb(
         if v.get("buffer", 0) != 0:
             skipped += 1
             continue
-        off = v.get("byteOffset", 0)
-        data = blob[off : off + v.get("byteLength", 0)]
+        data = _view_bytes(blob, v, bv)
         try:
             im = Image.open(io.BytesIO(data))
             new_size = target_size(im.size, max_dim)
@@ -167,14 +180,13 @@ def downscale_glb(
         if i in replacement:
             data = replacement[i]
         else:
-            off = v.get("byteOffset", 0)
-            data = blob[off : off + v.get("byteLength", 0)]
+            data = _view_bytes(blob, v, i)
         v["byteOffset"] = len(new_blob)
         v["byteLength"] = len(data)
         new_blob.extend(data)
 
-    if gltf.get("buffers"):
-        gltf["buffers"][0]["byteLength"] = len(new_blob)
+    if buffers:
+        buffers[0]["byteLength"] = len(new_blob)
 
     rewritten = _assemble(gltf, bytes(new_blob))
     return rewritten, {

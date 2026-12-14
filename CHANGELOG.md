@@ -10,6 +10,52 @@ design spec (internal).
 
 ### Fixed
 
+- **A non-ASCII admin token was a server error.** Every admin check passed
+  the presented token to `hmac.compare_digest` as a `str`, which raises
+  `TypeError` unless both strings are ASCII. One non-ASCII character in the
+  public `POST /admin/login` form, the `X-Admin-Token` header or the admin
+  cookie on a hidden asset answered 500 instead of 401 (or 404). The token is
+  now compared as UTF-8 bytes, by one helper both routers share.
+- **A write script printed the database password for two URL forms.**
+  `dbguard.redact_url` masked the password only when the username was
+  non-empty and held no `@`, but SQLAlchemy reads a password after an empty
+  username (`postgresql://:pw@host`) and after an unencoded `@` in one
+  (Azure's `user@server` logins). `confirm_write_target` printed those URLs
+  with the password in clear. The redaction now uses SQLAlchemy's own
+  userinfo grammar.
+- **Four GLB readers crashed on a malformed glTF JSON chunk.** The untextured
+  audit, the export's texture downscale, the Draco fidelity check and the LOD
+  triangle count indexed a GLB's JSON as the glTF schema promises, so a JSON
+  array, a null mesh or a string where a list belongs raised a bare
+  `AttributeError` or `TypeError`. The audit is documented to answer False for
+  malformed input, and the export names the asset only on a `ValueError`, so
+  one bad file aborted the export without saying which. The readers now share
+  `app/gltf_shape.py` (the walk `hero_points` already used since #194), which
+  raises `MalformedGLB`, a `ValueError` naming the field.
+- **Reference-gallery QA stopped with a bare `StopIteration`.**
+  `reference_qa.assess_composition` and `assess_subject` took the first
+  tool_use block with `next()`, so a response with no tool call (a refusal,
+  or a `max_tokens` stop) ended `scripts/qa_reference_gallery.py` with no
+  message, and another tool's block was read as the forced one. Both now
+  match the block by name and raise `ValueError("no record_... tool_use
+  block in response")`, as every other forced-tool parser does.
+- **A license label's export answer depended on how often it was
+  backfilled.** `normalize_license` matched Objaverse short codes before
+  stripping a trailing note and collapsing separators, so `by (Sketchfab,
+  author)` and `by_sa` came out as `BY` and `BY-SA`, which the next pass maps
+  to `CC-BY-4.0` and `CC-BY-SA-4.0`. `scripts/backfill_licenses.py`, which
+  says it is idempotent, stored a different license on its second run, and
+  the export gate excluded the row until then. A note that spans lines was
+  kept the same way, and a label that was only a note gave `""` instead of
+  None. The function now cleans the label first and matches the code on the
+  cleaned form, so one pass gives what any later pass leaves.
+- **The allowlisted `ODbL-1.0` could never pass a license gate.** Every gate
+  asks whether `normalize_license(label)` is in `REDISTRIBUTABLE_LICENSES`,
+  and normalizing uppercased the label to `ODBL-1.0`, which the allowlist
+  does not contain. An ODbL-labelled asset or reference photo was excluded
+  even though the allowlist names its license. An allowlisted id now
+  normalizes to its own spelling. No label outside the allowlist is admitted;
+  no ODbL asset is in the corpus today.
 - **An agentic run whose renderer or vision call failed was recorded as
   finished.** `agentic.agentic_generate` caught any exception in a revise
   round and stopped refining, so a broken Blender render, a failed vision
