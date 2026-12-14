@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 
 INPUT_SUBJECT_SESSION = "input-subject-v1"
+# The flag's reason is a short machine code, like every other writer's: output_flag.reason is
+# VARCHAR(32), which Postgres enforces. What the photo reads as goes in the triage list.
+INPUT_SUBJECT_REASON = "input_subject_mismatch"
 
 
 def candidate_panel() -> list[str]:
@@ -78,7 +81,7 @@ def scan_and_flag(
                     db,
                     o.id,
                     INPUT_SUBJECT_SESSION,
-                    f"input subject reads as {r['top']!r}, not claimed {claimed!r}",
+                    INPUT_SUBJECT_REASON,
                     ADVISORY,
                 )
     if apply:
