@@ -275,13 +275,20 @@ def register_output(
     for out in existing:
         # meta_json is NOT NULL and always written by json.dumps, so a parse failure is a
         # corrupt row. Skipping it would store and register these bytes a second time.
+        # TypeError: a NULL meta_json (json.loads(None)), which gets the same named error.
         try:
             recorded = json.loads(out.meta_json)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             raise ValueError(
                 f"output {out.id}: meta_json is not valid JSON ({e}), so it cannot be checked "
                 f"for a duplicate of these bytes (sha256 {digest}); repair the row and retry"
             ) from e
+        if not isinstance(recorded, dict):
+            raise ValueError(
+                f"output {out.id}: meta_json is a {type(recorded).__name__}, not an object, so "
+                f"it cannot be checked for a duplicate of these bytes (sha256 {digest}); "
+                "repair the row and retry"
+            )
         if recorded.get("sha256") == digest:
             return out, False
 

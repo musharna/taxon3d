@@ -72,3 +72,28 @@ def test_an_unparseable_meta_json_raises_instead_of_duplicating():
             db.rollback()
             first.meta_json = good_meta
             db.commit()
+
+
+@pytest.mark.parametrize(
+    ("bad", "says"),
+    [(None, "meta_json is not valid JSON"), ("null", "meta_json is a NoneType, not an object")],
+)
+def test_a_null_or_non_object_meta_json_raises_the_same_named_error(bad, says):
+    """json.loads(None) raises TypeError and a meta_json of "null" parses to None, so neither
+    reached the named ValueError: each escaped as a bare TypeError/AttributeError naming no
+    output. The column is NOT NULL, so the NULL is held in memory (no autoflush)."""
+    with SessionLocal() as db:
+        t = _task(db)
+        slug = f"dd-{uuid.uuid4().hex}"
+        first, _ = _register(db, t.id, slug, _glb())
+        db.commit()
+        good_meta = first.meta_json
+        try:
+            with db.no_autoflush:
+                first.meta_json = bad
+                with pytest.raises(ValueError, match=rf"output {first.id}: {says}"):
+                    _register(db, t.id, slug, _glb())
+        finally:
+            db.rollback()
+            first.meta_json = good_meta
+            db.commit()

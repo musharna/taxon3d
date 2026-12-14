@@ -72,7 +72,8 @@ design spec (internal).
   kept it from every voter while the upload looked fine. Such a failure now
   propagates. Ingest's duplicate check also skipped an existing output whose
   `meta_json` did not parse, which stored the same bytes a second time; it
-  now raises, naming the output.
+  now raises, naming the output, as it does for a NULL `meta_json` or one
+  that parses to something other than an object.
 - **A corrupt recon-input sidecar let its photo back in as a reference.**
   `reference_qa.recon_input_photo_ids` skipped a `*_ref*.json` sidecar it
   could not read or parse, or that was not an object. That photo then never
