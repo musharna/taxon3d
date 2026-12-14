@@ -152,8 +152,10 @@ design spec (internal).
 - **An unreadable untextured flag kept a grey blob in the vote pool.**
   `sourcing.is_untextured_output` read a `meta_json` that did not parse as
   "not flagged", so a flagged geometry-only output stayed in matchmaking and
-  in the judges' work lists. A single-output read now raises, naming the
-  output. Passes over every output (the Mode-A leaderboards, the vote pool,
+  in the judges' work lists, and one that parsed to something other than an
+  object (`null`, `[]`, a number) raised a bare `AttributeError`. A
+  single-output read now raises, naming the output, for either shape.
+  Passes over every output (the Mode-A leaderboards, the vote pool,
   the completeness and semantic work lists, the judge scripts) log the row at
   ERROR naming it and leave it out, so one bad row cannot 500 every
   leaderboard or serve the blob to a voter.
