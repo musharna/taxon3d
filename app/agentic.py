@@ -200,7 +200,8 @@ def agentic_generate(
     """One agentic generation for (model, task): generate a bpy script, then up to n_iters-1
     render->critique->revise rounds. `complete_fn(prompt)->str`, `vision_fn(prompt, png)->str`,
     `run_fn(script, out_glb)->run-dict`, `render_fn(glb_path)->png bytes`. Idempotent per
-    (task, agentic-generator). A failed/invalid revise never regresses below the last valid mesh."""
+    (task, agentic-generator). An invalid revision never regresses below the last valid mesh; a
+    render, dispatch or sandbox failure raises and records nothing, so the pair stays retryable."""
     from .models import ModelOutput
 
     gen = get_or_create_agentic_generator(db, model_id)
@@ -216,14 +217,15 @@ def agentic_generate(
         best_path = run["glb_path"]
         iter_vertices = [run.get("mesh_stats", {}).get("vertices", 0)]
 
-        # revise iterations
+        # revise iterations. A model's bad revision comes back as a run-dict status and is
+        # handled below. An EXCEPTION here is ours: the renderer, the vision dispatch, or the
+        # sandbox (HarnessError). It propagates and nothing is recorded, as in
+        # commission.run_batch: recording the one-shot as this model's agentic result would
+        # also burn the pair, since a re-run returns `skipped_exists`.
         for i in range(1, n_iters):
-            try:
-                png = render_fn(best_path)
-                new_script = extract_script(vision_fn(critique_prompt(species, common), png))
-                run2 = run_fn(new_script, str(Path(td) / f"iter{i}.glb"))
-            except Exception:  # noqa: BLE001 — any revise-round failure stops refinement, keeps best mesh
-                break
+            png = render_fn(best_path)
+            new_script = extract_script(vision_fn(critique_prompt(species, common), png))
+            run2 = run_fn(new_script, str(Path(td) / f"iter{i}.glb"))
             if run2.get("status") == "ok" and run2.get("glb_path"):
                 best_path = run2["glb_path"]
                 iter_vertices.append(run2.get("mesh_stats", {}).get("vertices", 0))

@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **An agentic run whose renderer or vision call failed was recorded as
+  finished.** `agentic.agentic_generate` caught any exception in a revise
+  round and stopped refining, so a broken Blender render, a failed vision
+  dispatch or a `HarnessError` from the sandbox stored the model's one-shot
+  mesh as its agentic output (`ok`, one iteration). The pair was then burned:
+  a re-run returned `skipped_exists`. These failures now raise and record
+  nothing, as `commission.run_batch` already does; a model's invalid
+  revision still keeps the last valid mesh.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
