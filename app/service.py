@@ -1935,6 +1935,18 @@ def load_scopes(db: Session, judge_model: str | None = None) -> dict[int, dict]:
                 e,
             )
             continue
+        # Valid JSON that is not a list ("null", "5", an object) reached is_assessable as the
+        # parts set: a dict read as its keys, a number raised TypeError there. Same treatment.
+        if not isinstance(parts, list):
+            logger.error(
+                "output %s: ModelScope.parts_json %r (judge %r) is a %s, not a list; "
+                "left unscoped until the row is repaired",
+                s.output_id,
+                s.parts_json,
+                s.judge_model,
+                type(parts).__name__,
+            )
+            continue
         scopes[s.output_id] = {"is_plant": bool(s.is_plant), "visible_parts": parts}
     return scopes
 
@@ -1996,8 +2008,13 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
             # Skipping an unreadable row took the median over fewer meshes than the board says,
             # and raising 500'd the whole board. The failure is this generator's row: no median,
             # an error naming the attempt, logged at ERROR.
+            # A non-object ("null", "[]", "5") parsed, then `.get` raised an uncaught
+            # AttributeError that 500'd the board; it is the same unreadable row.
             try:
-                verts.append(int(json.loads(a.mesh_stats_json or "{}").get("vertices", 0)))
+                stats = json.loads(a.mesh_stats_json or "{}")
+                if not isinstance(stats, dict):
+                    raise TypeError(f"is a {type(stats).__name__}, not an object")
+                verts.append(int(stats.get("vertices", 0)))
             except (ValueError, TypeError) as e:
                 verts_error = (
                     f"commission attempt {a.id}: unreadable mesh_stats_json "
@@ -2410,10 +2427,15 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
             # Deliberate: this runs on every ballot of an exempt task, and a malformed meta row
             # must not crash it (tests/test_reference_image.py pins that). Skipping costs one
             # reference photo, never a wrong one: a photo is shown only if it parses AND is cleared.
+            # A row that parses to a non-object ("[1]", "5") is malformed the same way; `.get` on
+            # it raised an AttributeError this skip did not catch, failing every such ballot.
             try:
-                img = (json.loads(o.meta_json or "{}") or {}).get("input_image")
+                meta = json.loads(o.meta_json or "{}") or {}
             except (ValueError, TypeError):
                 continue
+            if not isinstance(meta, dict):
+                continue
+            img = meta.get("input_image")
             if img and img not in seen and _image_name(img) in cleared_images:
                 seen.add(img)
                 out.append({"url": st.url_for(img), "credit": "reconstruction input photo"})

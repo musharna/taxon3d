@@ -117,7 +117,11 @@ design spec (internal).
   median). An unreadable scope is logged at ERROR naming the output, which
   then reads as not scoped yet; an unreadable attempt makes that model's
   `/procedural` median an error naming the attempt, logged, while the other
-  rows are unaffected.
+  rows are unaffected. A value that parses but has the wrong shape (`null`,
+  a number, an object where a list belongs) is treated as unreadable in the
+  same way; before, it raised a bare `AttributeError`/`TypeError` or passed
+  through as data. That includes the exempt-task ballot's `meta_json` skip,
+  which caught a row that did not parse but not one that parsed to a list.
 - **A storage error on a structure sidecar scored the output against the
   wrong record.** `structure_records.load_sidecar` read the sidecar under
   `except Exception: return None`, so a 403 or 5xx on a sidecar that exists
