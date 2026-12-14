@@ -132,7 +132,8 @@ design spec (internal).
   stored as `error`, naming the keys it did carry. An output whose
   `meta_json` did not parse was likewise read as having no species and left
   N/A on the organ axis; it is now recorded as that output's `error`, naming
-  it, and logged at ERROR, while `rescore_all` goes on with the rest.
+  it, and logged at ERROR, while `rescore_all` goes on with the rest. A
+  `meta_json` that parses to a non-object gets the same named error.
 - **A recon-scorer card with no measurement was stored as scored.**
   `recon_service.score_and_store` read a card's `metrics` block as `{}` when
   it was missing or null, so an error body was stored as `ok` with every
