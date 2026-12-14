@@ -48,6 +48,13 @@ design spec (internal).
   parse: `ModelScope.parts_json` (every part-requiring trait then dropped
   out of the output's score) and a commission attempt's `mesh_stats_json`
   (left out of the board's vertex median). Each now raises, naming the row.
+- **A storage error on a structure sidecar scored the output against the
+  wrong record.** `structure_records.load_sidecar` read the sidecar under
+  `except Exception: return None`, so a 403 or 5xx on a sidecar that exists
+  looked like "no sidecar yet" and the organ-fidelity score used the
+  species' seed record instead. Absence is now asked of `storage.exists()`,
+  which already re-raises everything but a not-found, and a failed read
+  propagates.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

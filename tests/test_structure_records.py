@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app import structure_records as sr
 
 
@@ -49,6 +51,16 @@ class _FakeStorage:
     def read(self, rel: str) -> bytes:
         return self._files[rel]  # raises KeyError when absent (like a missing object)
 
+    def exists(self, rel: str) -> bool:
+        return rel in self._files
+
+
+class _BrokenStorage(_FakeStorage):
+    """The sidecar is there, but reading it fails (a 403, a 5xx, a permission error)."""
+
+    def read(self, rel: str) -> bytes:
+        raise PermissionError(f"403 Forbidden reading {rel}")
+
 
 def test_sidecar_path_derivation_and_verbatim_load():
     body = {"species": "Zea mays", "leaf_axis_count": 18}
@@ -63,3 +75,11 @@ def test_sidecar_absent_or_malformed_returns_none():
     assert sr.load_sidecar(bad, "seed/foo.glb") is None
     no_species = _FakeStorage({"seed/foo__structure.json": b'{"leaf_axis_count": 1}'})
     assert sr.load_sidecar(no_species, "seed/foo.glb") is None
+
+
+def test_a_sidecar_that_exists_but_cannot_be_read_raises():
+    """`except Exception: return None` on the read made a storage failure look like "no sidecar
+    yet", so the output was quietly scored against the species' seed record instead of its own."""
+    storage = _BrokenStorage({"seed/foo__structure.json": b'{"species": "Zea mays"}'})
+    with pytest.raises(PermissionError, match="seed/foo__structure.json"):
+        sr.load_sidecar(storage, "seed/foo.glb")
