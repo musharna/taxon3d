@@ -217,10 +217,13 @@ def api_traits(db: Session = Depends(get_db)):
 
     rubrics = []
     for r in db.execute(select(TraitRubric)).scalars():
+        # Read as [], an unparseable rubric was served as one with no traits.
         try:
             traits = json.loads(r.traits_json or "[]")
-        except json.JSONDecodeError:
-            traits = []
+        except json.JSONDecodeError as e:
+            raise ValueError(
+                f"trait rubric {r.id} ({r.taxon!r}): traits_json is not valid JSON ({e})"
+            ) from e
         rubrics.append({"taxon": r.taxon, "task_id": r.task_id, "traits": traits})
     return {"rubrics": rubrics}
 

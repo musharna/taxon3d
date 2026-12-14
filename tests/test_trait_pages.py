@@ -83,3 +83,12 @@ def test_trait_scorecard_shows_the_rubric_entry_for_each_verdict():
         r = client.get(f"/trait/{output_id}")
     assert r.status_code == 200
     assert "deep crimson" in r.text and "Flora Europaea" in r.text
+
+
+def test_traits_json_raises_on_a_rubric_that_does_not_parse():
+    """`except JSONDecodeError: traits = []` served a corrupt rubric as one with no traits."""
+    with _rubric('[{"key": "a"') as (_, rubric_id, _):
+        with pytest.raises(ValueError, match=rf"trait rubric {rubric_id} .*not valid JSON"):
+            client.get("/api/traits.json")
+    # Positive control: with the corrupt row gone the endpoint serves (shape test above).
+    assert client.get("/api/traits.json").status_code == 200
