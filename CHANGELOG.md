@@ -127,7 +127,11 @@ design spec (internal).
 - **An unreadable untextured flag kept a grey blob in the vote pool.**
   `sourcing.is_untextured_output` read a `meta_json` that did not parse as
   "not flagged", so a flagged geometry-only output stayed in matchmaking and
-  in the judges' work lists. It now raises, naming the output.
+  in the judges' work lists. A single-output read now raises, naming the
+  output. Passes over every output (the Mode-A leaderboards, the vote pool,
+  the completeness and semantic work lists, the judge scripts) log the row at
+  ERROR naming it and leave it out, so one bad row cannot 500 every
+  leaderboard or serve the blob to a voter.
 - **A template that named a missing static file rendered a dead link.**
   The templates' `asset()` helper (`web_common._asset_url`) returned a bare
   `/static/<name>` when the file did not exist, so a typo rendered fine and

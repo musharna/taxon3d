@@ -225,7 +225,7 @@ def _vote_pool_predicate(db: Session):
         they keep their pages and boards, they just don't spend scarce human votes
     """
     from .. import admissibility
-    from ..sourcing import is_reference_scan, is_untextured_output
+    from ..sourcing import is_reference_scan, untextured_flag
 
     # Precomputed ONCE per request so the per-output predicate stays O(1).
     gated = admissibility.non_admitted_output_ids(db)
@@ -235,7 +235,7 @@ def _vote_pool_predicate(db: Session):
     def excluded(o) -> bool:
         return (
             is_reference_scan(o.source)
-            or is_untextured_output(o)
+            or untextured_flag(o) is not False  # unreadable meta: logged, never served
             or o.hidden_at is not None
             or o.id in gated
             or o.generator_id in app_hidden_gids

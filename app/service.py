@@ -20,7 +20,7 @@ from . import config, kingdoms, matchmaking, paradigms, ranking
 from .calibration import cohens_kappa
 from .scope import is_assessable
 from .paradigms import same_paradigm
-from .sourcing import is_reference_scan, is_untextured_output
+from .sourcing import is_reference_scan, untextured_flag
 from .storage import get_storage
 from .models import (
     Category,
@@ -184,8 +184,11 @@ def untextured_generator_ids(db: Session) -> set[int]:
     outs = db.execute(select(ModelOutput).where(ModelOutput.is_gold.is_(False))).scalars().all()
     flagged: dict[int, tuple[int, int]] = {}
     for o in outs:
+        flag = untextured_flag(o)
+        if flag is None:  # unreadable: logged at ERROR by untextured_flag, counts neither way
+            continue
         u, t = flagged.get(o.generator_id, (0, 0))
-        flagged[o.generator_id] = (u + int(is_untextured_output(o)), t + 1)
+        flagged[o.generator_id] = (u + int(flag), t + 1)
     return {gid for gid, (u, t) in flagged.items() if t > 0 and u == t}
 
 

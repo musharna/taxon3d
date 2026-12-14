@@ -53,3 +53,25 @@ def test_no_outputs_is_the_empty_set(db):
     gen(db, "empty")
     db.commit()
     assert service.untextured_generator_ids(db) == set()
+
+
+def test_an_unreadable_output_is_logged_and_counted_neither_way(db, caplog):
+    """One corrupt meta_json raised out of here, and so out of mode_a_excluded_generator_ids
+    and every Mode-A leaderboard that calls it. It is that output's failure: logged at ERROR
+    naming it, and the other outputs decide their generators as before."""
+    t = task(db, cat(db, "plants"))
+    flat_and_bad = gen(db, "flat-and-bad")
+    textured_and_bad = gen(db, "textured-and-bad")
+    only_bad = gen(db, "only-bad")
+    out(db, t, flat_and_bad, meta_json=FLAT)
+    bad1 = out(db, t, flat_and_bad, meta_json='{"untextured": tru')
+    out(db, t, textured_and_bad, meta_json="{}")
+    bad2 = out(db, t, textured_and_bad, meta_json="{")
+    bad3 = out(db, t, only_bad, meta_json="not json")
+    db.commit()
+    with caplog.at_level("ERROR", logger="app.sourcing"):
+        assert service.untextured_generator_ids(db) == {flat_and_bad.id}
+        assert flat_and_bad.id in service.mode_a_excluded_generator_ids(db)
+    logged = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    for bad in (bad1, bad2, bad3):
+        assert any(f"output {bad.id}: meta_json is not valid JSON" in m for m in logged), logged

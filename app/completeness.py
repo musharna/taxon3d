@@ -163,7 +163,7 @@ def enumerate_completeness_work(db, task_ids) -> list[dict]:
     that HAVE a TraitRubric with an inventory-covered taxon. Mirrors trait_judge.enumerate_work."""
     from app.models import Task, TraitRubric
     from app.organ_inventory import inventory_for
-    from app.sourcing import is_reference_scan, is_untextured_output
+    from app.sourcing import is_reference_scan, untextured_flag
 
     items = []
     for tid in task_ids:
@@ -174,7 +174,8 @@ def enumerate_completeness_work(db, task_ids) -> list[dict]:
         if task is None:
             continue
         for out in task.outputs:
-            if out.is_gold or is_reference_scan(out.source) or is_untextured_output(out):
+            # untextured_flag is None for an unreadable meta_json: logged, and not queued.
+            if out.is_gold or is_reference_scan(out.source) or untextured_flag(out) is not False:
                 continue
             items.append({"output_id": out.id, "taxon": rubric.taxon})
     return items

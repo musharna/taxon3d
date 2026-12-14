@@ -23,7 +23,7 @@ from app.models import (  # noqa: E402
     TraitRubric,
     TraitVerdict,
 )
-from app.sourcing import is_reference_scan, is_untextured_output  # noqa: E402
+from app.sourcing import is_reference_scan, untextured_flag  # noqa: E402
 
 GRID_CONDITION = "multi4"
 JUDGE_MODEL = judge.JUDGE_MODEL
@@ -50,7 +50,8 @@ def enumerate_work(db, task_ids) -> list[dict]:
         for out in task.outputs:
             if out.is_gold:
                 continue
-            if is_reference_scan(out.source) or is_untextured_output(out):
+            # untextured_flag is None for an unreadable meta_json: logged, not queued
+            if is_reference_scan(out.source) or untextured_flag(out) is not False:
                 continue
             items.append(
                 {

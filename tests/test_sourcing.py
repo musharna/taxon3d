@@ -89,3 +89,22 @@ def test_is_untextured_output_raises_on_unparseable_meta_json():
         is_untextured_output(out)
     # Positive control: the same flag, readable, is read.
     assert is_untextured_output(types.SimpleNamespace(id=41, meta_json='{"untextured": true}'))
+
+
+def test_untextured_flag_logs_an_unreadable_row_and_returns_none(caplog):
+    """The many-output form: an unreadable row is that row's failure (None, logged at ERROR
+    naming it), so a pass over every output is not taken down by it."""
+    import types
+
+    from app.sourcing import untextured_flag
+
+    with caplog.at_level("ERROR", logger="app.sourcing"):
+        assert untextured_flag(types.SimpleNamespace(id=42, meta_json="{")) is None
+    assert any(
+        r.levelname == "ERROR" and "output 42: meta_json is not valid JSON" in r.getMessage()
+        for r in caplog.records
+    )
+    # Positive controls: readable rows read as before.
+    assert untextured_flag(types.SimpleNamespace(id=1, meta_json='{"untextured": true}')) is True
+    assert untextured_flag(types.SimpleNamespace(id=2, meta_json="{}")) is False
+    assert untextured_flag(types.SimpleNamespace(id=3, meta_json=None)) is False

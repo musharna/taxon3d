@@ -9,7 +9,10 @@ pre-public cleanup.
 from __future__ import annotations
 
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 _CC_MARKERS = ("cc0", "cc-by", "cc by", "creativecommons", "creative commons", "public domain")
 # Sketchfab short codes returned by objaverse.load_annotations (license field).
@@ -167,6 +170,14 @@ _Z_UP_SCAN_SOURCES: tuple[str, ...] = (
 )
 
 
+class UnreadableOutputMeta(ValueError):
+    """An output's meta_json does not parse, so the flags stored in it cannot be read."""
+
+    def __init__(self, output_id, err: Exception):
+        self.output_id = output_id
+        super().__init__(f"output {output_id}: meta_json is not valid JSON ({err})")
+
+
 def is_untextured_output(output) -> bool:
     """True if an output was flagged geometry-only (renders as a flat grey blob).
 
@@ -180,10 +191,25 @@ def is_untextured_output(output) -> bool:
     try:
         meta = json.loads(raw)
     except ValueError as e:
-        raise ValueError(
-            f"output {getattr(output, 'id', None)}: meta_json is not valid JSON ({e})"
-        ) from e
+        raise UnreadableOutputMeta(getattr(output, "id", None), e) from e
     return bool(meta.get("untextured"))
+
+
+def untextured_flag(output) -> bool | None:
+    """`is_untextured_output` for a pass over many outputs (a leaderboard, the vote pool, a
+    judge's work list): None when this output's meta_json cannot be read.
+
+    The failure belongs to that one output, so it is logged at ERROR naming it and the caller
+    leaves the output out; raising here took down every page that scans the outputs (every
+    Mode-A leaderboard) over a single bad row. Callers fail closed: an unreadable output is
+    never served to a voter or queued for a judge, and does not count for or against its
+    generator's Mode-A exclusion. A single-output read still raises: call is_untextured_output.
+    """
+    try:
+        return is_untextured_output(output)
+    except UnreadableOutputMeta as e:
+        logger.error("%s; left out of this pass until the row is repaired", e)
+        return None
 
 
 def is_z_up_scan(source: str | None) -> bool:
