@@ -39,6 +39,16 @@ design spec (internal).
   message, and another tool's block was read as the forced one. Both now
   match the block by name and raise `ValueError("no record_... tool_use
   block in response")`, as every other forced-tool parser does.
+- **A license label's export answer depended on how often it was
+  backfilled.** `normalize_license` matched Objaverse short codes before
+  stripping a trailing note and collapsing separators, so `by (Sketchfab,
+  author)` and `by_sa` came out as `BY` and `BY-SA`, which the next pass maps
+  to `CC-BY-4.0` and `CC-BY-SA-4.0`. `scripts/backfill_licenses.py`, which
+  says it is idempotent, stored a different license on its second run, and
+  the export gate excluded the row until then. A note that spans lines was
+  kept the same way, and a label that was only a note gave `""` instead of
+  None. The function now cleans the label first and matches the code on the
+  cleaned form, so one pass gives what any later pass leaves.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
