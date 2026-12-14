@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from sqlalchemy import select
 
 from app import recon_service, structure_service
@@ -279,5 +281,47 @@ def test_board_surfaces_organ_fidelity_beside_chamfer():
         by_name = {r["generator"]: r for r in board}
         assert by_name["AgriGen-board"]["organ_fidelity"] == 1.0
         assert by_name["TRELLIS-board"]["organ_fidelity"] is None  # recon → N/A on organ axis
+    finally:
+        db.close()
+
+
+def test_a_card_with_neither_fidelity_nor_note_is_an_error_not_no_reference():
+    """`no_reference` is a null fidelity WITH a note. A card carrying neither (an error body, a
+    changed schema) used to be stored as an honest `no_reference` and rendered as "—"."""
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, "nocard")
+        m = structure_service.score_and_store(
+            db, out, scorer=lambda r: {"detail": "Internal Server Error"}
+        )
+        assert m is not None and m.status == "error"
+        assert "neither botanical_fidelity nor a note" in m.detail
+        assert "detail" in m.detail  # the keys it did carry are named
+    finally:
+        db.close()
+
+
+def test_an_unparseable_meta_json_raises_instead_of_reading_as_no_species():
+    """With no ReconTask slug the species comes from meta_json's `variant`. A meta_json that did
+    not parse used to read as no variant, so the output was silently N/A on the organ axis."""
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, "badmeta", species_slug=None)
+        out.meta_json = '{"variant": "maize"'
+        db.flush()
+        with pytest.raises(ValueError, match=rf"output {out.id}: meta_json is not valid JSON"):
+            structure_service.score_and_store(db, out, scorer=lambda r: fake_structure_card())
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_a_variant_alone_still_resolves_the_species():
+    """Positive control for the test above: a readable meta_json's variant names the species."""
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, "variant-only", species_slug=None, variant="maize")
+        m = structure_service.score_and_store(db, out, scorer=lambda r: fake_structure_card())
+        assert m is not None and m.status == "scored" and m.species_slug == "zea_mays"
     finally:
         db.close()

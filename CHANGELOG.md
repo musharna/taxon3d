@@ -55,6 +55,13 @@ design spec (internal).
   species' seed record instead. Absence is now asked of `storage.exists()`,
   which already re-raises everything but a not-found, and a failed read
   propagates.
+- **A structure-scorer error body was stored as "no botanical reference".**
+  `structure_service.score_and_store` read any card with a null
+  `botanical_fidelity` as an honest N/A, but the contract's N/A carries a
+  `note`. A card with neither (an error body, a changed schema) is now
+  stored as `error`, naming the keys it did carry. An output whose
+  `meta_json` did not parse was likewise read as having no species and left
+  N/A on the organ axis; it now raises, naming the output.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

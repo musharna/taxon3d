@@ -56,10 +56,11 @@ def resolve_record(db: Session, output: ModelOutput) -> tuple[dict | None, str]:
 
     slug = species_slug_for_task(db, output.task_id)
     if not slug:
+        # Read as "no variant", an unparseable meta_json made the output silently N/A here.
         try:
             variant = json.loads(output.meta_json or "{}").get("variant")
-        except (ValueError, TypeError):
-            variant = None
+        except ValueError as e:
+            raise ValueError(f"output {output.id}: meta_json is not valid JSON ({e})") from e
         slug = VARIANT_SPECIES.get(variant) if variant else None
     record = seed_record_for_species(slug)
     return record, (slug or "")
@@ -117,6 +118,13 @@ def score_and_store(
         return m
     try:
         fidelity = card.get("botanical_fidelity")
+        if fidelity is None and not card.get("note"):
+            # Not an honest N/A: that is a null fidelity WITH a note. A card with neither is
+            # an error body or a changed schema, and storing it as no_reference showed "—".
+            raise ValueError(
+                f"structure scorer card has neither botanical_fidelity nor a note "
+                f"(keys: {sorted(card)})"
+            )
         m.botanical_fidelity = fidelity
         m.n_attributes = int(card.get("n_attributes") or 0)
         m.attributes = json.dumps(card.get("attributes") or {})
