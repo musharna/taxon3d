@@ -1,4 +1,6 @@
 # tests/test_dgen_loop.py
+import uuid
+
 from app.database import SessionLocal, init_db
 from app.models import Category, Task, TraitRubric, DGenRun, DGenIteration
 from app.dgen import _select_best, refine_loop
@@ -9,7 +11,8 @@ def setup_module(_m):
 
 
 def _seed(db, taxon="Zea mays"):
-    cat = Category(slug=f"{taxon[:4].lower()}-loop", name=taxon)
+    # A fresh slug per call: mutmut runs these tests again and again against one database.
+    cat = Category(slug=f"{taxon[:4].lower()}-loop-{uuid.uuid4().hex[:8]}", name=taxon)
     db.add(cat)
     db.flush()
     task = Task(category_id=cat.id, title="t", prompt=f"a {taxon} plant")
