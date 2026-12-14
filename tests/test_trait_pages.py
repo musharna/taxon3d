@@ -1,13 +1,16 @@
 # tests/test_trait_pages.py
 from __future__ import annotations
 
+import re
 import uuid
 from contextlib import contextmanager
 
 import pytest
 
 from fastapi.testclient import TestClient
+from app.database import SessionLocal
 from app.main import app
+from app.models import TraitRubric
 
 client = TestClient(app)
 
@@ -85,10 +88,24 @@ def test_trait_scorecard_shows_the_rubric_entry_for_each_verdict():
     assert "deep crimson" in r.text and "Flora Europaea" in r.text
 
 
-def test_traits_json_raises_on_a_rubric_that_does_not_parse():
-    """`except JSONDecodeError: traits = []` served a corrupt rubric as one with no traits."""
-    with _rubric('[{"key": "a"') as (_, rubric_id, _):
-        with pytest.raises(ValueError, match=rf"trait rubric {rubric_id} .*not valid JSON"):
-            client.get("/api/traits.json")
-    # Positive control: with the corrupt row gone the endpoint serves (shape test above).
-    assert client.get("/api/traits.json").status_code == 200
+def test_traits_json_names_a_rubric_that_does_not_parse_and_serves_the_rest(caplog):
+    """`except JSONDecodeError: traits = []` served a corrupt rubric as one with no traits.
+    Raising instead failed the whole endpoint over one rubric. That rubric's entry now carries
+    no traits and an error naming it, logged at ERROR; the others are served as before."""
+    good_traits = '[{"key": "b", "expected": "green"}]'
+    with _rubric(good_traits) as (_, good_id, _), _rubric('[{"key": "a"') as (_, bad_id, _):
+        with caplog.at_level("ERROR", logger="app.routes.research"):
+            r = client.get("/api/traits.json")
+        assert r.status_code == 200
+        with SessionLocal() as db:
+            bad_task = db.get(TraitRubric, bad_id).task_id
+            good_task = db.get(TraitRubric, good_id).task_id
+        by_task = {e["task_id"]: e for e in r.json()["rubrics"]}
+        assert by_task[bad_task]["traits"] is None
+        assert re.match(rf"trait rubric {bad_id} .*not valid JSON", by_task[bad_task]["error"])
+        assert by_task[good_task]["traits"] == [{"key": "b", "expected": "green"}]
+        assert "error" not in by_task[good_task]
+    assert any(
+        rec.levelname == "ERROR" and f"trait rubric {bad_id}" in rec.getMessage()
+        for rec in caplog.records
+    )
