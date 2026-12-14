@@ -70,6 +70,13 @@ design spec (internal).
   card is now stored as `error`, naming the keys it carried. The method
   board's organ detail likewise read unparseable `OrganMetric.attributes`
   as empty; it now raises, naming the output.
+- **A broken open_clip install was reported as not installed.**
+  `species_id.available` caught any exception from `import open_clip`, so an
+  install that failed to load (torch unable to open a CUDA library raises
+  `OSError`) read as absent: gallery QA printed that open_clip was
+  unavailable and skipped the BioCLIP check, and the input-subject backfill
+  asked for an install that was already there. Only `ImportError` now means
+  absent; any other failure propagates.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
