@@ -27,8 +27,19 @@ router = APIRouter()
 ADMIN_COOKIE = "bio3d_admin"
 
 
+def admin_token_matches(token: str | None) -> bool:
+    """Constant-time check of a presented admin token.
+
+    Compared as UTF-8 bytes: `hmac.compare_digest` raises TypeError on a str holding any
+    non-ASCII character, and every caller passes request data (form, header, cookie), so a
+    single 'é' turned a refusal into a 500."""
+    return bool(token) and hmac.compare_digest(
+        token.encode("utf-8"), config.ADMIN_TOKEN.encode("utf-8")
+    )
+
+
 def _require_admin(token: str | None) -> None:
-    if not token or not hmac.compare_digest(token, config.ADMIN_TOKEN):
+    if not admin_token_matches(token):
         raise HTTPException(status_code=401, detail="Invalid or missing admin token")
 
 

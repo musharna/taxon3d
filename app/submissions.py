@@ -13,7 +13,7 @@ import json
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import ingest
@@ -44,9 +44,11 @@ def create_submission(
     if not generator_slug:
         raise ingest.IngestError("generator_slug is required.")
     stats = ingest.validate_asset(data, ext)  # reject unparseable/empty up front
+    # Submitter-supplied keys first, server-computed ones last: the moderator reads sha256 and
+    # the geometry stats from this record, so the submitter must not be able to restate them.
+    provenance = {**(meta or {}), "sha256": ingest.sha256(data), "submitted": True, **stats}
     rel = str(Path("submissions") / f"{uuid.uuid4().hex}.{ext.lower()}").replace("\\", "/")
     get_storage().save(rel, data)
-    provenance = {"sha256": ingest.sha256(data), "submitted": True, **stats, **(meta or {})}
     sub = Submission(
         task_id=task_id,
         generator_slug=generator_slug,
@@ -100,6 +102,17 @@ def reject(db: Session, submission_id: int, note: str = "") -> Submission:
     sub.review_note = note
     sub.reviewed_at = _utcnow()
     return sub
+
+
+def pending_count_for_session(db: Session, session_id: str) -> int:
+    """Unmoderated submissions this session is holding in storage right now."""
+    return int(
+        db.execute(
+            select(func.count(Submission.id)).where(
+                Submission.session_id == session_id, Submission.status == "pending"
+            )
+        ).scalar_one()
+    )
 
 
 def list_submissions(db: Session, status: str | None = None) -> list[Submission]:

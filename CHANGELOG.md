@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **Community submissions are bounded and their provenance is server-owned.**
+  `POST /api/submit` used the vote budget (60 requests a minute per session,
+  no per-IP cap) although each request can store a 50 MB upload until a
+  moderator acts on it. It now has its own limit per session and per client
+  IP (`BIO3D_SUBMIT_RATE_LIMIT`, default 5 per window) and refuses a session
+  holding more than `BIO3D_SUBMIT_MAX_PENDING` (default 5) unmoderated
+  submissions. A `meta` field that was not a JSON object returned a 500 after
+  the upload had been written to storage; it is now a 400 and nothing is
+  stored. `meta` keys can no longer overwrite the server-computed `sha256`,
+  `submitted` flag or geometry stats that moderators read.
+- **A non-ASCII admin token was a 500, not a 401.** The admin token check
+  compared `str` values with `hmac.compare_digest`, which raises on non-ASCII
+  input, so such a token in the login form, the `X-Admin-Token` header or the
+  admin cookie (on a hidden output's media URL) crashed the request. Tokens
+  are now compared as UTF-8 bytes.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

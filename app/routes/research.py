@@ -25,6 +25,23 @@ from .admin import require_admin_header
 router = APIRouter()
 
 
+def _parse_meta(meta: str) -> dict:
+    """The `meta` form field as a JSON object, or a 400.
+
+    It is merged into a provenance dict, so anything but an object used to 500 the request, and
+    the public route had already written the upload to storage by then. Deep nesting raises
+    RecursionError, not JSONDecodeError, so that is a 400 too."""
+    try:
+        parsed = json.loads(meta) if meta else {}
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise HTTPException(400, f"meta must be valid JSON: {exc}") from exc
+    if parsed is None:
+        return {}
+    if not isinstance(parsed, dict):
+        raise HTTPException(400, "meta must be a JSON object")
+    return parsed
+
+
 @router.get("/api/coverage.json")
 def api_coverage(db: Session = Depends(get_db)):
     return service.coverage_summary(db)
@@ -282,10 +299,7 @@ async def api_register_output(
 ):
     """Register a generator's baked 3D asset for a task (validated + deduped)."""
     ext = (file.filename or "asset.glb").rsplit(".", 1)[-1].lower()
-    try:
-        meta_dict = json.loads(meta) if meta else {}
-    except json.JSONDecodeError as exc:
-        raise HTTPException(400, f"meta must be valid JSON: {exc}") from exc
+    meta_dict = _parse_meta(meta)
     try:
         output, created = ingest.register_output(
             db,
@@ -339,19 +353,18 @@ async def api_submit(
 ):
     """Public: queue a community 3D output for moderation (rate-limited, validated)."""
     sid = request.state.session_id
-    if not integrity.check_rate_limit(sid):
+    if not integrity.check_submit_rate_limit(sid, request.state.client_ip):
         raise HTTPException(429, "Rate limit exceeded — slow down")
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
+    if submissions.pending_count_for_session(db, sid) >= config.SUBMIT_MAX_PENDING:
+        raise HTTPException(429, "Too many submissions awaiting moderation — try again later")
+    meta_dict = _parse_meta(meta)
     # Read one byte past the cap: the whole body would otherwise sit in RAM before validation.
     data = await file.read(config.SUBMIT_MAX_BYTES + 1)
     if len(data) > config.SUBMIT_MAX_BYTES:
         raise HTTPException(413, f"Upload exceeds {config.SUBMIT_MAX_BYTES} bytes")
     ext = (file.filename or "asset.glb").rsplit(".", 1)[-1].lower()
-    try:
-        meta_dict = json.loads(meta) if meta else {}
-    except json.JSONDecodeError as exc:
-        raise HTTPException(400, f"meta must be valid JSON: {exc}") from exc
     try:
         sub = submissions.create_submission(
             db,

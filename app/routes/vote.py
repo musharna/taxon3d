@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import logging
 import random
@@ -39,7 +38,7 @@ from ..web_common import (
     storage,
     templates,
 )
-from .admin import ADMIN_COOKIE
+from .admin import ADMIN_COOKIE, admin_token_matches
 
 logger = logging.getLogger(__name__)
 
@@ -824,7 +823,7 @@ def _withheld(o: ModelOutput, token: str | None) -> bool:
     """
     if o.hidden_at is None:
         return False
-    return not token or not hmac.compare_digest(token, config.ADMIN_TOKEN)
+    return not admin_token_matches(token)
 
 
 @router.get("/media/o/{output_id}.lod.{ext}")
