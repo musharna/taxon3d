@@ -176,10 +176,14 @@ def is_untextured_output(output) -> bool:
     raw = getattr(output, "meta_json", None)
     if not raw:
         return False
+    # Read as "not flagged", an unparseable row kept a flagged grey blob in the vote pool.
     try:
-        return bool(json.loads(raw).get("untextured"))
-    except (ValueError, TypeError):
-        return False
+        meta = json.loads(raw)
+    except ValueError as e:
+        raise ValueError(
+            f"output {getattr(output, 'id', None)}: meta_json is not valid JSON ({e})"
+        ) from e
+    return bool(meta.get("untextured"))
 
 
 def is_z_up_scan(source: str | None) -> bool:

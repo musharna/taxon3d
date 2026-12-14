@@ -73,3 +73,19 @@ def test_volumetric_dataset_registry_barley():
     assert d["license"] == "CC-BY 4.0"
     assert d["modality"] == "MRI"
     assert "10.5447/IPK/2017/10" in d["url"]
+
+
+def test_is_untextured_output_raises_on_unparseable_meta_json():
+    """It used to read an unparseable meta_json as "not flagged", so an output flagged as a flat
+    grey blob stayed in the vote pool and in the judges' work lists, silently."""
+    import types
+
+    import pytest
+
+    from app.sourcing import is_untextured_output
+
+    out = types.SimpleNamespace(id=41, meta_json='{"untextured": tru')
+    with pytest.raises(ValueError, match=r"output 41: meta_json is not valid JSON"):
+        is_untextured_output(out)
+    # Positive control: the same flag, readable, is read.
+    assert is_untextured_output(types.SimpleNamespace(id=41, meta_json='{"untextured": true}'))

@@ -77,6 +77,10 @@ design spec (internal).
   unavailable and skipped the BioCLIP check, and the input-subject backfill
   asked for an install that was already there. Only `ImportError` now means
   absent; any other failure propagates.
+- **An unreadable untextured flag kept a grey blob in the vote pool.**
+  `sourcing.is_untextured_output` read a `meta_json` that did not parse as
+  "not flagged", so a flagged geometry-only output stayed in matchmaking and
+  in the judges' work lists. It now raises, naming the output.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
