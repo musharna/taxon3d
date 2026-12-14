@@ -5,6 +5,8 @@ vote-driven Rating.
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,6 +15,8 @@ from .models import Metric, ModelOutput, OrganMetric
 from .recon_client import score_output
 from .service import generator_display_names
 from .storage import get_storage
+
+logger = logging.getLogger(__name__)
 
 MESH_FORMATS = {"glb", "gltf"}
 
@@ -347,13 +351,15 @@ def _organ_summary(oms: list[OrganMetric]) -> dict:
         # No structure-known rows for this method → N/A on the organ axis.
         return {"organ_fidelity": None, "organ_note": "", "organ_attributes": {}}
     # attributes is NOT NULL and json.dumps'd by structure_service, so a parse failure is a corrupt
-    # row; reading it as {} blanked the board's explain-detail without a word.
+    # row; reading it as {} blanked the board's explain-detail without a word, and raising 500'd
+    # the whole board. The cell's note names the output instead, and it is logged at ERROR.
     try:
         attributes = json.loads(attrs_src.attributes or "{}") if attrs_src else {}
     except ValueError as e:
-        raise ValueError(
-            f"output {attrs_src.output_id}: OrganMetric.attributes is not valid JSON ({e})"
-        ) from e
+        msg = f"output {attrs_src.output_id}: OrganMetric.attributes is not valid JSON ({e})"
+        logger.error("recon board organ cell: %s", msg)
+        attributes = {}
+        note = msg
     return {"organ_fidelity": fidelity, "organ_note": note, "organ_attributes": attributes}
 
 

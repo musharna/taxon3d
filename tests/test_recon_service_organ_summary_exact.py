@@ -3,13 +3,13 @@
 Scored rows (an honest 0.0 included, a scored row with no value left out) are averaged and
 rounded to three places, with the attribute detail of the first scored row and no note; with no
 scored row, the first no-reference row gives the note (or a stock one) and the detail; with
-neither, the method is N/A. Detail that is not JSON raises. Rows are plain OrganMetric
+neither, the method is N/A. Detail that is not JSON is named
+in the note and logged. Rows are plain OrganMetric
 objects; nothing is stored.
 """
 
 from __future__ import annotations
 
-import pytest
 
 from app import recon_service
 from app.models import OrganMetric
@@ -73,10 +73,20 @@ def test_no_scored_or_no_reference_row_is_not_applicable():
     }
 
 
-def test_detail_that_is_not_json_raises_naming_the_output():
-    """It used to read as no attributes, so the board's explain-detail went blank silently."""
-    with pytest.raises(ValueError, match=r"output 7: OrganMetric.attributes is not valid JSON"):
-        recon_service._organ_summary([om("scored", 0.4, attributes="{not json", output_id=7)])
+def test_detail_that_is_not_json_is_named_in_the_cell_and_logged(caplog):
+    """It used to read as no attributes, so the board's explain-detail went blank silently.
+    Raising instead 500'd the whole recon board over one row. The cell now names the output
+    in its note and the failure is logged at ERROR; the fidelity is unaffected."""
+    with caplog.at_level("ERROR", logger="app.recon_service"):
+        cell = recon_service._organ_summary(
+            [om("scored", 0.4, attributes="{not json", output_id=7)]
+        )
+    assert cell["organ_fidelity"] == 0.4 and cell["organ_attributes"] == {}
+    assert cell["organ_note"].startswith("output 7: OrganMetric.attributes is not valid JSON")
+    assert any(
+        r.levelname == "ERROR" and "output 7: OrganMetric.attributes" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_absent_detail_reads_as_empty():
