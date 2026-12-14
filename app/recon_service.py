@@ -79,8 +79,12 @@ def score_and_store(db: Session, output: ModelOutput, *, scorer=_default_scorer)
         db.flush()
         return m
     try:
-        # Live §11 envelope: {task_id, bundle_version, metrics:{..., params:{...}}}.
-        metrics = card.get("metrics") or {}
+        # Live §11 envelope: {task_id, bundle_version, metrics:{..., params:{...}}}. `metrics` is
+        # the block that holds the measurement: a card without one measured nothing, and storing
+        # it as ok counted it as scored and offered its null pins as the task's confounds.
+        if not isinstance(card.get("metrics"), dict):
+            raise ValueError(f"scorer card has no metrics block (keys: {sorted(card)})")
+        metrics = card["metrics"]
         params = metrics.get("params") or {}
         m.chamfer = metrics.get("chamfer")
         # `chamfer` IS the ICP-matched min distance to the GT set (with matched_gt_index).
@@ -342,10 +346,14 @@ def _organ_summary(oms: list[OrganMetric]) -> dict:
     else:
         # No structure-known rows for this method → N/A on the organ axis.
         return {"organ_fidelity": None, "organ_note": "", "organ_attributes": {}}
+    # attributes is NOT NULL and json.dumps'd by structure_service, so a parse failure is a corrupt
+    # row; reading it as {} blanked the board's explain-detail without a word.
     try:
-        attributes = json.loads(attrs_src.attributes) if attrs_src else {}
-    except (ValueError, TypeError):
-        attributes = {}
+        attributes = json.loads(attrs_src.attributes or "{}") if attrs_src else {}
+    except ValueError as e:
+        raise ValueError(
+            f"output {attrs_src.output_id}: OrganMetric.attributes is not valid JSON ({e})"
+        ) from e
     return {"organ_fidelity": fidelity, "organ_note": note, "organ_attributes": attributes}
 
 

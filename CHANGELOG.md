@@ -62,6 +62,14 @@ design spec (internal).
   stored as `error`, naming the keys it did carry. An output whose
   `meta_json` did not parse was likewise read as having no species and left
   N/A on the organ axis; it now raises, naming the output.
+- **A recon-scorer card with no measurement was stored as scored.**
+  `recon_service.score_and_store` read a card's `metrics` block as `{}` when
+  it was missing or null, so an error body was stored as `ok` with every
+  measure null: `rescore_all` counted it as scored, and `recon_confounds`
+  could offer its null pins as the task's reproducibility record. Such a
+  card is now stored as `error`, naming the keys it carried. The method
+  board's organ detail likewise read unparseable `OrganMetric.attributes`
+  as empty; it now raises, naming the output.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

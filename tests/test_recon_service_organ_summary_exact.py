@@ -3,18 +3,26 @@
 Scored rows (an honest 0.0 included, a scored row with no value left out) are averaged and
 rounded to three places, with the attribute detail of the first scored row and no note; with no
 scored row, the first no-reference row gives the note (or a stock one) and the detail; with
-neither, the method is N/A. Detail that is not JSON reads as empty. Rows are plain OrganMetric
+neither, the method is N/A. Detail that is not JSON raises. Rows are plain OrganMetric
 objects; nothing is stored.
 """
 
 from __future__ import annotations
 
+import pytest
+
 from app import recon_service
 from app.models import OrganMetric
 
 
-def om(status, fidelity=None, *, attributes="{}", note=""):
-    return OrganMetric(status=status, botanical_fidelity=fidelity, attributes=attributes, note=note)
+def om(status, fidelity=None, *, attributes="{}", note="", output_id=None):
+    return OrganMetric(
+        status=status,
+        botanical_fidelity=fidelity,
+        attributes=attributes,
+        note=note,
+        output_id=output_id,
+    )
 
 
 NA = {"organ_fidelity": None, "organ_note": "", "organ_attributes": {}}
@@ -65,12 +73,13 @@ def test_no_scored_or_no_reference_row_is_not_applicable():
     }
 
 
-def test_detail_that_is_not_json_reads_as_empty():
-    assert recon_service._organ_summary([om("scored", 0.4, attributes="{not json")]) == {
-        "organ_fidelity": 0.4,
-        "organ_note": "",
-        "organ_attributes": {},
-    }
+def test_detail_that_is_not_json_raises_naming_the_output():
+    """It used to read as no attributes, so the board's explain-detail went blank silently."""
+    with pytest.raises(ValueError, match=r"output 7: OrganMetric.attributes is not valid JSON"):
+        recon_service._organ_summary([om("scored", 0.4, attributes="{not json", output_id=7)])
+
+
+def test_absent_detail_reads_as_empty():
     assert recon_service._organ_summary([om("no_reference", attributes=None, note="n")]) == {
         "organ_fidelity": None,
         "organ_note": "n",
