@@ -81,6 +81,11 @@ design spec (internal).
   `sourcing.is_untextured_output` read a `meta_json` that did not parse as
   "not flagged", so a flagged geometry-only output stayed in matchmaking and
   in the judges' work lists. It now raises, naming the output.
+- **A template that named a missing static file rendered a dead link.**
+  The templates' `asset()` helper (`web_common._asset_url`) returned a bare
+  `/static/<name>` when the file did not exist, so a typo rendered fine and
+  404'd in every browser with nothing in the server log. It now raises
+  `FileNotFoundError` with the path.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
