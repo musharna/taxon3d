@@ -27,6 +27,12 @@ design spec (internal).
   propagates. Ingest's duplicate check also skipped an existing output whose
   `meta_json` did not parse, which stored the same bytes a second time; it
   now raises, naming the output.
+- **A corrupt recon-input sidecar let its photo back in as a reference.**
+  `reference_qa.recon_input_photo_ids` skipped a `*_ref*.json` sidecar it
+  could not read or parse, or that was not an object. That photo then never
+  entered the exclusion set, so gallery QA could pass a copy of a recon's
+  own input photo as an independent reference. Such a sidecar now raises,
+  naming the file.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the

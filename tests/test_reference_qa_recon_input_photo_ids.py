@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.reference_qa import recon_input_photo_ids
 
 _INAT = "https://inaturalist-open-data.s3.amazonaws.com/photos/{}/original.jpg"
@@ -46,18 +48,28 @@ def test_the_first_key_that_parses_is_the_identity_and_the_rest_are_not_read(tmp
     assert recon_input_photo_ids(tmp_path) == {"inat:1", "inat:4", "inat:5"}
 
 
-def test_an_unreadable_sidecar_is_skipped_and_the_scan_goes_on(tmp_path):
-    _sidecar(tmp_path, "a_ref.json", "{not json")
-    (tmp_path / "b_ref.json").mkdir()  # read_text raises IsADirectoryError, an OSError
+def test_an_unparseable_sidecar_raises_naming_it(tmp_path):
+    """A sidecar that does not parse used to be skipped. Its photo then never entered the
+    exclusion set, so a gallery copy of a recon's own input photo passed QA as an independent
+    reference: the circular case this function exists to stop."""
+    _sidecar(tmp_path, "a_ref.json", '{"download_url": "' + _INAT.format(1) + '"')
     _sidecar(tmp_path, "c_ref.json", {"download_url": _INAT.format(7)})
-    assert recon_input_photo_ids(tmp_path) == {"inat:7"}
+    with pytest.raises(ValueError, match=r"a_ref\.json: recon-input sidecar is not valid JSON"):
+        recon_input_photo_ids(tmp_path)
 
 
-def test_a_sidecar_that_is_not_an_object_is_skipped_and_the_scan_goes_on(tmp_path):
-    _sidecar(tmp_path, "a_ref.json", [_INAT.format(1)])
-    _sidecar(tmp_path, "b_ref.json", '"' + _INAT.format(2) + '"')
+def test_an_unreadable_sidecar_raises(tmp_path):
+    (tmp_path / "b_ref.json").mkdir()  # read_text raises IsADirectoryError, an OSError
+    with pytest.raises(IsADirectoryError):
+        recon_input_photo_ids(tmp_path)
+
+
+@pytest.mark.parametrize("meta", [[_INAT.format(1)], '"' + _INAT.format(2) + '"'])
+def test_a_sidecar_that_is_not_an_object_raises_naming_it(tmp_path, meta):
+    _sidecar(tmp_path, "a_ref.json", meta)
     _sidecar(tmp_path, "c_ref.json", {"download_url": _INAT.format(8)})
-    assert recon_input_photo_ids(tmp_path) == {"inat:8"}
+    with pytest.raises(ValueError, match=r"a_ref\.json: recon-input sidecar is a \w+, not an obj"):
+        recon_input_photo_ids(tmp_path)
 
 
 def test_only_ref_sidecars_are_read_superseded_ones_included(tmp_path):

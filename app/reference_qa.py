@@ -63,15 +63,21 @@ def recon_input_photo_ids(reference_dir: Path) -> set[str]:
     is a `reference/<file>` that has one of these sidecars. Superseded inputs (`*_old.json`)
     are included on purpose — excluding a photo that ONCE fed a generator costs one reference
     image; including it risks a circular one.
+
+    A sidecar that cannot be read, does not parse, or is not an object raises: skipping it would
+    drop its photo from the exclusion set, which is the circular direction.
     """
     ids: set[str] = set()
     for sidecar in sorted(Path(reference_dir).glob("*_ref*.json")):
+        text = sidecar.read_text()
         try:
-            meta = json.loads(sidecar.read_text())
-        except (ValueError, OSError):
-            continue
+            meta = json.loads(text)
+        except ValueError as e:
+            raise ValueError(f"{sidecar}: recon-input sidecar is not valid JSON ({e})") from e
         if not isinstance(meta, dict):
-            continue
+            raise ValueError(
+                f"{sidecar}: recon-input sidecar is a {type(meta).__name__}, not an object"
+            )
         for key in ("download_url", "source_url", "url"):
             ident = photo_identity(meta.get(key))
             if ident:
