@@ -16,6 +16,13 @@ design spec (internal).
   public `POST /admin/login` form, the `X-Admin-Token` header or the admin
   cookie on a hidden asset answered 500 instead of 401 (or 404). The token is
   now compared as UTF-8 bytes, by one helper both routers share.
+- **A write script printed the database password for two URL forms.**
+  `dbguard.redact_url` masked the password only when the username was
+  non-empty and held no `@`, but SQLAlchemy reads a password after an empty
+  username (`postgresql://:pw@host`) and after an unencoded `@` in one
+  (Azure's `user@server` logins). `confirm_write_target` printed those URLs
+  with the password in clear. The redaction now uses SQLAlchemy's own
+  userinfo grammar.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
