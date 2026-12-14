@@ -273,11 +273,17 @@ def register_output(
         .all()
     )
     for out in existing:
+        # meta_json is NOT NULL and always written by json.dumps, so a parse failure is a
+        # corrupt row. Skipping it would store and register these bytes a second time.
         try:
-            if json.loads(out.meta_json).get("sha256") == digest:
-                return out, False
-        except (ValueError, TypeError):
-            continue
+            recorded = json.loads(out.meta_json)
+        except ValueError as e:
+            raise ValueError(
+                f"output {out.id}: meta_json is not valid JSON ({e}), so it cannot be checked "
+                f"for a duplicate of these bytes (sha256 {digest}); repair the row and retry"
+            ) from e
+        if recorded.get("sha256") == digest:
+            return out, False
 
     rel = str(Path("uploads") / f"{uuid.uuid4().hex}.{ext.lower()}").replace("\\", "/")
     get_storage().save(rel, data)
@@ -296,13 +302,12 @@ def register_output(
     )
     db.add(output)
     db.flush()
-    # Best-effort structural admissibility verdict so new assets are gated from first appearance.
-    # Guarded: a bad asset records a reject, never breaks ingest.
-    try:
-        from . import structural
+    # Structural admissibility verdict so new assets are gated from first appearance. A bad asset
+    # is recorded as a reject inside evaluate_outputs and never raises. Anything that does raise
+    # is the hook itself failing, and it propagates: an output left with no verdict is kept from
+    # every voter by the fail-closed gate, which looks like success to whoever ingested it.
+    from . import structural
 
-        with db.begin_nested():
-            structural.evaluate_outputs(db, [output.id])
-    except Exception:  # noqa: BLE001 — ingest must never fail on the admissibility hook
-        pass
+    with db.begin_nested():
+        structural.evaluate_outputs(db, [output.id])
     return output, True

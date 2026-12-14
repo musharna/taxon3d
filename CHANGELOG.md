@@ -18,6 +18,15 @@ design spec (internal).
   a re-run returned `skipped_exists`. These failures now raise and record
   nothing, as `commission.run_batch` already does; a model's invalid
   revision still keeps the last valid mesh.
+- **Ingest reported success for an output the arena would never show.**
+  `ingest.register_output` ran the structural admissibility hook under
+  `except Exception: pass`. A bad asset is already recorded as a reject
+  inside the hook, so the `pass` hid only the hook itself failing: the
+  output was created with no structural verdict, and the fail-closed gate
+  kept it from every voter while the upload looked fine. Such a failure now
+  propagates. Ingest's duplicate check also skipped an existing output whose
+  `meta_json` did not parse, which stored the same bytes a second time; it
+  now raises, naming the output.
 - **/models linked a method with no board to a 404 (#195).** A section of the
   model directory offered "view the ... board" for any paradigm that was not
   empty or app-hidden, but `/leaderboard/{modality}` serves only paradigms the
