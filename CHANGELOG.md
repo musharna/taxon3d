@@ -146,7 +146,8 @@ design spec (internal).
   card is now stored as `error`, naming the keys it carried. The method
   board's organ detail likewise read unparseable `OrganMetric.attributes`
   as empty; that method's organ note now names the output, logged at ERROR,
-  and the rest of the board renders.
+  and the rest of the board renders. Detail that parses to something other
+  than an object is named the same way instead of reaching the board as-is.
 - **A broken open_clip install was reported as not installed.**
   `species_id.available` caught any exception from `import open_clip`, so an
   install that failed to load (torch unable to open a CUDA library raises
