@@ -10,6 +10,28 @@ design spec (internal).
 
 ### Fixed
 
+- **Ingestion `meta` the app could not serve back is a 400, not a stored row
+  and a 500.** `POST /api/outputs` and `POST /api/submit` parsed `meta` with
+  `json.loads`, which accepts `NaN`, `Infinity`, `1e999` and a lone-surrogate
+  escape (`"\ud800"`) that no JSON reply can render. `/api/outputs` committed
+  the output and then answered 500, and so did every retry, since the
+  duplicate check serves the same meta back; `/api/submit` queued it. An
+  integer over 4,300 digits was a 500 on both, and so was JSON nested more
+  than about 1,000 levels deep, which parses but overflows FastAPI's encoder
+  when served back. All of these are now a 400 and nothing is stored; `meta`
+  may nest at most 500 levels (`MAX_JSON_DEPTH`). `/api/traits.json` likewise
+  names a rubric holding such JSON in its own entry instead of failing the
+  whole listing.
+- **`/api/submissions` listed in-flight upload reservations.** With no
+  `status` filter it served the `reserved` rows the submit route holds while
+  an upload is read (or that a worker left behind if it died mid-upload), as
+  submissions with no slug and an `asset_url` of the bare prefix. They are now
+  listed only with `?status=reserved`.
+- **The `/benchmark` default task and the task pickers had no defined order.**
+  `/benchmark` defaults to "the first scored task, else the first task", and
+  that list, `/api/tasks` and the `/submit` picker were read with no
+  `ORDER BY`. SQLite returns those rows by id; Postgres need not, so the
+  default could change between requests. They are now ordered by task id.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
