@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **The A′ voter-SD script reads Bradley–Terry strengths on the right scale,
+  and its upper bound no longer reports the edge of its search as a bound.**
+  `scripts/paper/aprime_voter_sd.py` turned the leave-one-voter-out strengths
+  into predictions with `sigmoid(s_a - s_b)`, but `_fit_strengths` returns
+  multiplicative strengths, so the Bradley–Terry probability is
+  `s_a / (s_a + s_b)`; a 10:1 strength ratio (91%) was read as a coin flip
+  (52%). The point estimate and upper bound in `docs/paper/aprime-power.md`
+  came from the old formula and need a re-run against the wave-2 database.
+  `upper_bound_sd` returned the grid's largest value when that value was not
+  ruled out (a "95% upper bound" of 3.0, or of 0.2 on a short grid, below a
+  point estimate of 0.9), returned 0.0 when the whole grid was ruled out or
+  empty, and kept the last passing value rather than the largest on an
+  unsorted grid; it now returns the largest ruled-in value strictly inside the
+  grid and raises `ValueError` otherwise. `--reps 0` was a `ZeroDivisionError`;
+  `reps < 1`, an `alpha` outside (0, 1), and NaN or out-of-range `p`/`y` (which
+  came out as a NaN SD, or were silently clipped) are now `ValueError`s naming
+  the bad value.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
