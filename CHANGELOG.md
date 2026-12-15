@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Text→3D generators were filed on the image-reconstruction board.**
+  `scripts/generate_api_text.py` set an output's `api:text:` source after
+  registering it, so the generator's paradigm was chosen from its slug alone,
+  and the Hunyuan3D, Tripo and Meshy text slugs read as `image_recon`. A
+  paradigm that is not blank is never healed later, so those generators stayed
+  on the wrong board. The source is now passed at registration and they are
+  `text_native`. Generators created before this fix keep their paradigm until
+  `scripts/backfill_paradigms.py --commit` is run. In the same script, one
+  taxon whose subject task is missing no longer stops the run for the
+  others: it is skipped and named, and the run exits 1.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
