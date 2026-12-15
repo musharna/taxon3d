@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/generate_helios.py` ingests every plant it generates.** `-n 12`
+  ran the Helios binary twelve times but hosted only the first ten, because
+  `ingest_helios` kept its default limit of 10. A relative `--bin tomato_gen`
+  passed the existence check against the working directory and was then looked
+  up on `PATH`, so every seed failed or a different binary ran; the checked
+  file is now the one run. A binary that cannot be executed (not executable,
+  wrong architecture) is a per-seed failure instead of a traceback. The OBJ
+  scratch directory is removed on every exit path instead of being left in the
+  temp dir. A negative `--max-faces` is refused before anything is generated,
+  rather than failing every plant afterwards. In `ingest_helios`, one item
+  that is not a path is counted as that item's error instead of aborting the
+  batch, and a negative `limit` raises instead of dropping the last items.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
