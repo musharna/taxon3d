@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **The difficulty scorecards dropped outputs, and tier assignment could not
+  be repeated before a commit.** `paradigm_tier_scorecard` (the /difficulty
+  paradigm grid and `/api/difficulty.json`) listed only registered paradigms
+  and `unspecified`, so every output of a generator tagged with any other
+  paradigm vanished; it now gets its own row, labelled by its raw value,
+  after the registered ones. Both scorecards listed only the three tiers and
+  `untiered`, so an output whose task held any other stored tier vanished;
+  such a tier now gets its own block after `untiered`.
+  `materialize_task_difficulty` (`scripts/assign_difficulty.py`) raised on the
+  first task whose title yields no species slug, so no other task was
+  materialized; that task is now listed in `skipped` and logged, and the
+  script still refuses to finish quietly. `set_task_difficulty(commit=False)`
+  called twice for one task failed on the `task_id` UNIQUE constraint instead
+  of updating the row. Scorecard means are now exact: two chamfers near the
+  float maximum no longer average to `inf`, and a mean never lies outside the
+  values it averages.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
