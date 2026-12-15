@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **A failed `--force` re-source could show new photos under old credits.**
+  `scripts/source_reference_gallery.py` downloaded new photos over
+  `1.jpg`, `2.jpg`, … in place. If a download failed part-way, the old
+  manifest stayed, with its `passed_qa: true` verdicts and the old
+  photographers' credit, so photos nobody had checked were shown to voters
+  credited to someone else. Photos are now downloaded into a staging
+  directory and moved in only when all of them have arrived. Numbered photos
+  the new manifest no longer lists are removed, and a failed run leaves no
+  files behind. The same script also:
+  - filled a gallery short when iNaturalist's observation pool repeated the
+    curated photos, although the pool held enough;
+  - returned one photo when asked for none (`--n 0` and negative counts are
+    now refused);
+  - applied its per-taxon pool rules only to the exact roster spelling, so
+    `--taxa rosa` filled the rose gallery from iNaturalist's wild pool
+    instead of Wikimedia Commons, and `danaus plexippus` let caterpillars in.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
