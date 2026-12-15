@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/render_thumbnails.py` loads every asset path, survives one
+  storage error and refuses a negative `--limit`.** The asset path was spliced
+  unencoded into the injected `<model-viewer>` markup, so a `#` or `?` in it
+  ended the URL early (404, then a blank "captured anyway" thumbnail), a `"`
+  added attributes to the element, and a literal `%25` fetched another file.
+  It is now percent-encoded and set as an attribute value. A storage error
+  while checking one output's existing thumbnail (an S3 403 or 5xx) aborted
+  the whole run before anything rendered; it is now that output's error and
+  the batch goes on. `--limit -1` rendered every output but the last and
+  reported success; a negative limit is now a usage error.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
