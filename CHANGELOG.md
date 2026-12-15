@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Admin forms refuse bad input instead of answering 500.** On `/admin`,
+  creating a category, criterion or generator with a slug that already exists
+  is now a 409 naming the slug. A task with an unknown `category_id`, or an
+  output upload with an unknown `task_id` or `generator_id`, is now a 400
+  naming the field. An id outside the database's integer range on any admin
+  form or `/admin/outputs/…` / `/admin/submissions/…` URL is now a 422 (SQLite
+  raised OverflowError past 64 bits). An upload the database refuses no longer
+  leaves an orphan file under `uploads/`: the row is inserted before the file
+  is written.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
