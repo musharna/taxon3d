@@ -10,6 +10,25 @@ design spec (internal).
 
 ### Fixed
 
+- **The /benchmark Spearman is Spearman.** The vote↔metric agreement ranked
+  methods by chamfer across every scored method but correlated only those with
+  votes, so a vote-less method between voted ones left a gap in the ranks and
+  bent the coefficient (0.982 for two orders that agree exactly); tied BT
+  scores were broken by row order, so an all-tied vote board read +1.0 or
+  -1.0 depending on storage order. It now ranks the correlated methods among
+  themselves with ties at their average rank (no signal when every vote ties),
+  which matches `scipy.stats.spearmanr`.
+- **A scorer card value no column can hold is that output's error.** An
+  infinite chamfer was stored as scored and then made `/api/benchmark` a 500;
+  a NaN one was stored as scored with no chamfer; an object, a list, a
+  non-integral count or a string wider than its column raised from the write
+  and stopped `/admin/rescore` at that output. Each now stores the output as
+  `error` naming the field, leaves the row's last good values in place, and the
+  batch goes on.
+- **One organ-fidelity detail that was JSON but not an object 500'd
+  /benchmark.** A list of attributes is stored as given and the board's tooltip
+  read it as a mapping. The cell now names the output, as unparseable detail
+  already did.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
