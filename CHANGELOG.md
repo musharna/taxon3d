@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **One NaN point no longer loses a whole point cloud.** A scan or GT cloud
+  with a NaN or infinite point (or a coordinate past float32's range) was
+  written to a GLB whose position bounds read `NaN` or `Infinity`, which is
+  not JSON, so the viewer could not load any of the cloud; with
+  `up_axis="z"` it also turned one coordinate of every point into NaN. Those
+  points are now dropped with their colours and counted in a warning, and the
+  rest of the cloud is written; a cloud with no finite point is refused.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
