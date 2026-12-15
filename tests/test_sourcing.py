@@ -104,6 +104,11 @@ def test_untextured_flag_logs_an_unreadable_row_and_returns_none(caplog):
         r.levelname == "ERROR" and "output 42: meta_json is not valid JSON" in r.getMessage()
         for r in caplog.records
     )
+    # Valid JSON that is not an object: it parsed, then `.get` raised an uncaught AttributeError.
+    for i, (raw, kind) in enumerate((("null", "NoneType"), ("[]", "list"), ("5", "int"))):
+        with caplog.at_level("ERROR", logger="app.sourcing"):
+            assert untextured_flag(types.SimpleNamespace(id=50 + i, meta_json=raw)) is None
+        assert f"output {50 + i}: meta_json is a {kind}, not an object" in caplog.text
     # Positive controls: readable rows read as before.
     assert untextured_flag(types.SimpleNamespace(id=1, meta_json='{"untextured": true}')) is True
     assert untextured_flag(types.SimpleNamespace(id=2, meta_json="{}")) is False
