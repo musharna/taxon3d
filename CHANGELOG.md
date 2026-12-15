@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **One failed write turned the rest of an agentic batch into errors.**
+  `scripts/generate_agentic.py` runs every (model, taxon) pair on one
+  database session and counts a pair that raises as an error. A pair that
+  failed while writing its row (a stale task id under `foreign_keys=ON`, a
+  lock timeout) left that session needing a rollback, so every later pair
+  raised `PendingRollbackError` and was counted as an error without being
+  generated. The batch now rolls back the failed pair and goes on.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
