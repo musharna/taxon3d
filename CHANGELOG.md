@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/ingest_bakeoff.py`: one bad GLB no longer loses the batch.**
+  A GLB that was not a mesh (or a `*.glb` entry that could not be read) raised
+  out of the loop, so every recon ingested before it in the run was rolled back
+  while its blob stayed in storage, a generator row could be created for the
+  bad file, and the session was left open. Each file is now its own
+  transaction: a bad one is printed as `FAIL <name>: <error>`, only its writes
+  are rolled back, the rest are ingested and scored, and the run exits 1. A
+  `--bakeoff-dir` holding glob characters (`bake[1]`) is now read literally
+  instead of as a pattern that matched a different directory; a missing
+  `--bakeoff-dir` is a usage error (exit 2) instead of "ingested 0" plus a
+  full rescore; and `--bakeoff-dir .` records the directory's name, not `.`,
+  as the outputs' `bakeoff` provenance.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
