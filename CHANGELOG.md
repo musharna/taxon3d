@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The judge could score a contact sheet that was truncated, stale or missing
+  views.** `judge_render.render_contact_sheets` wrote each sheet in place, so a
+  write that failed part-way (disk full, a killed render) left a truncated PNG
+  that the cache then treated as current. A mesh rewritten while it was being
+  captured got a sheet that looked newer than it but showed the old mesh. When
+  a re-render of a stale sheet failed, the stale sheet stayed on disk, and the
+  judge scripts, which treat an existing sheet as a successful render, scored
+  it. Sheets are now written to a temporary file and renamed into place,
+  stamped with the mesh's mtime from before capture, and a stale sheet is
+  removed when its re-render fails. `tile_contact_sheet` now raises
+  `ValueError` when the tiles do not exactly fill the grid or differ in size;
+  before, it dropped extra views, left grey cells, or cropped tiles without
+  any error.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
