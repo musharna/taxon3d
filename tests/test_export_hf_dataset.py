@@ -547,8 +547,8 @@ def test_meshes_are_byte_identical_originals(db_session, tmp_path):
     assert written > 0
     for oid in inc.output_ids:
         # No `if not src.exists(): continue` guard here, deliberately. copy_meshes raises
-        # FileNotFoundError on the first missing source (test_missing_source_mesh_raises), so the
-        # guard could never fire — and if copy_meshes were ever changed to skip instead of raise,
+        # FileNotFoundError before copying if any source is missing
+        # (test_missing_source_mesh_raises), so the guard could never fire — and if copy_meshes were ever changed to skip instead of raise,
         # that same guard would silently turn this byte-identity test into a no-op.
         src = Path(config.ASSET_DIR) / db_session.get(ModelOutput, oid).asset_path
         dst = tmp_path / "meshes" / f"{oid}.glb"

@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The Hugging Face export no longer drops a task over a space, or leaves a half-written tree.**
+  `scripts/export_hf_dataset.py --tasks "Fern, Moss"` asked for the task `" Moss"`, which
+  matched nothing, so Moss silently fell out of the dataset and the export reported success.
+  Names in `--tasks` and `--generators` are now trimmed and empty ones dropped. A `--dry-run`
+  now refuses a cleared output whose mesh file is missing, as the real run always did, and one
+  refusal names every missing mesh. A real run that fails partway (a missing mesh, a full disk)
+  now removes the files it wrote, so a retry no longer hits the "non-empty directory" refusal.
+  The dataset card quotes each viewer config name, so YAML cannot read a table name as a
+  boolean or null.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
