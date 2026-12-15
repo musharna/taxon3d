@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **A second D-Gen run no longer overwrites the first run's promoted GLB.**
+  `ingest_best` saved every promoted round as `dgen/<generator>_<task>.glb`, so
+  running `run_dgen.py` again for the same model replaced the file an earlier
+  run's arena output still served: that output then showed the new plant under
+  the old trait verdicts. The file is now named per run
+  (`dgen/<generator>_<task>_run<run_id>.glb`); existing outputs keep their
+  paths. A task with no trait rubric is now refused before the GLB is copied
+  or an output is written, rather than after.
+- **The D-Gen critique keeps the error the script died on.** A failed round's
+  error was cut to its first 1500 characters before it went back to the model,
+  and Blender's stderr opens with start-up output and ends with the exception,
+  so a long log reached the model without the line it had to fix. The critique
+  now keeps the last 1500 characters, as the commission repair prompt does.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a

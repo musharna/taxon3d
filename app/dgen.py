@@ -31,13 +31,17 @@ def build_critique(
     run_status: str,
     run_error: str,
 ) -> str:
-    """Actionable instruction list fed into the NEXT round. Empty only if nothing to fix."""
+    """Actionable instruction list fed into the NEXT round. Empty only if nothing to fix.
+
+    A run error is cut to its LAST 1500 chars: Blender's stderr opens with start-up noise and ends
+    with the exception, so the head would drop the one line the model has to fix (the same reason
+    commission.repair_prompt keeps the tail)."""
     expected_by_key = {t["key"]: t.get("expected", "") for t in traits}
     lines: list[str] = []
     if run_status and run_status != "ok":
         lines.append(
             f"The script failed to run (status: {run_status}). Fix this error:\n"
-            f"{(run_error or '')[:1500]}"
+            f"{(run_error or '')[-1500:]}"
         )
     for t in trait_results:
         v = t.get("verdict")
@@ -123,7 +127,11 @@ def ingest_best(
     """Promote the best round: copy its GLB, create a votable ModelOutput(source='commissioned')
     under the '<model>-dgen' generator, persist a TraitVerdict per trait result + a Completeness
     row (so it flows through the existing /procedural board with no board change), and mark the
-    iteration. Caller commits. Returns the new output id."""
+    iteration. Caller commits. Returns the new output id.
+
+    The rubric is looked up FIRST, so a task without one is refused before a GLB is copied or an
+    output is flushed. The GLB is named per D-Gen run: a second run of the same model on the same
+    task promotes a second output, and must not overwrite the file the first one serves."""
     import json
     import shutil
     from pathlib import Path
@@ -133,8 +141,14 @@ def ingest_best(
     from app.judge import JUDGE_MODEL
     from app.models import ModelOutput, TraitRubric, TraitVerdict
 
+    rubric = db.query(TraitRubric).filter_by(task_id=task_id).first()
+    if rubric is None:
+        raise ValueError(
+            f"ingest_best: no TraitRubric for task_id={task_id}; cannot persist trait verdicts"
+        )
+
     gen = get_or_create_generator(db, f"{model_id}-dgen")  # born procedural_llm; see the helper
-    rel = Path("dgen") / f"{gen.slug}_{task_id}.glb"
+    rel = Path("dgen") / f"{gen.slug}_{task_id}_run{best_iter.run_id}.glb"
     dst = Path(asset_dir) / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(glb_src, dst)
@@ -158,11 +172,6 @@ def ingest_best(
     db.add(out)
     db.flush()
 
-    rubric = db.query(TraitRubric).filter_by(task_id=task_id).first()
-    if rubric is None:
-        raise ValueError(
-            f"ingest_best: no TraitRubric for task_id={task_id}; cannot persist trait verdicts"
-        )
     for t in best_score.get("trait_results", []):
         db.add(
             TraitVerdict(
