@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **`generate_demeter.py` no longer files plants under the wrong subject or
+  drops samples.** An unsupported `--species` (Demeter also ships tobacco)
+  was attached to the Zea mays subject; it is now refused before any GPU
+  run. More than ten `--samples` were all generated but only the first ten
+  ingested; every generated sample is now ingested, and a sample named twice
+  is generated once. The Demeter generator is created with its
+  `procedural_expert` paradigm (it was left blank), a mesh with no faces is
+  skipped instead of counted as an error, an interpreter that cannot be
+  launched fails only its sample, and the temporary OBJ directory is removed.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
