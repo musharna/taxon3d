@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **The D-Gen cross-judge A/B (`scripts/run_dgen_ab.py`) reports what it judged.**
+  `--run-id 0` judged every run, and any `--run-id` with no row wrote an
+  empty report over the results doc; both now exit 2 having judged and
+  written nothing. A judge that returned an empty reply was counted as an
+  `inconsistent` verdict inside the A/B denominator; it is now an error row,
+  excluded like any other failed judge call. The report is written as UTF-8,
+  so an ASCII locale no longer crashes the write after every judge call has
+  been paid for. An unset or blank `OPENROUTER_API_KEY` is a usage error
+  before any work. `--backfill-from-tmp` now finds round-0 GLBs under an
+  asset dir whose path holds `[`, `*` or `?`, and a copy that fails part-way
+  no longer leaves a truncated baseline that later runs treat as real.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
