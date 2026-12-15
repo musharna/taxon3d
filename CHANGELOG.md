@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Image-to-3D outputs from SAM 3D and Pixal3D reach the arena vote pool.**
+  `scripts/generate_api_recon.py` set each output's `api:` source after
+  registering it, so the generator was classified from its slug alone, and a
+  slug with no model keyword (`fal:sam-3d`, `fal:pixal3d`) got no paradigm:
+  its outputs were hosted but never served for voting. The source is now
+  passed to registration, and an existing blank generator is tagged
+  `image_recon` on its next run. In the same script, `--only ","` (a
+  selection naming no slug) now stops with an error instead of a silent
+  zero-generated run, and a scorer failure that broke the database session
+  is no longer also counted as a provider error.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
