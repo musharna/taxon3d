@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A scope reply whose `is_plant` is not a boolean is refused, not guessed.**
+  The scope pass read the classifier's `is_plant` by truthiness, so the string
+  `"false"` stored a junk model as a plant (its traits were scored) and a
+  `null` stored a plant as junk (every trait on it was dropped), and
+  `scripts/scope_judge.py` never asked about that model again. Such a reply is
+  now an error for that one output, which the next run retries; the rest of
+  the batch is written as before.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
