@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
+  its dedup and its edge cases.** A `meta` object carrying a `sha256` key
+  replaced the computed digest, so re-posting identical bytes stored them
+  again; the server's `sha256`, `ingested` flag and geometry stats now win
+  over `meta`, as they already did for `/api/submit`. A `task_id` beyond a
+  64-bit integer was a 500; it is now the 400 for an unknown task. A MOL/SDF
+  whose title line held a vertical tab, form feed, `U+0085`, `U+2028` or
+  `U+2029` was rejected as having no counts line, and in a PDB the same
+  characters could start a phantom `ATOM` record; only `\n`, `\r\n` and `\r`
+  now split lines, as in 3Dmol.js. From Python, a rejected asset no longer
+  leaves a new or renamed generator in the session, and a `meta` that JSON
+  cannot encode fails before the upload is written to storage.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a

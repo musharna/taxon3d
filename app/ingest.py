@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import uuid
 from pathlib import Path
 
@@ -32,6 +33,16 @@ SDF_FORMATS = {"sdf", "mol"}  # rendered by 3Dmol.js (connection-table molfiles)
 MOLECULAR_FORMATS = PDB_FORMATS | SDF_FORMATS
 ALLOWED_FORMATS = MESH_FORMATS | MOLECULAR_FORMATS
 
+# The id columns are signed 64-bit integers (SQLite INTEGER, Postgres BIGINT/INTEGER). An id
+# outside that range names no row, but the driver raises OverflowError on it rather than
+# answering "no such row", so it is answered as unknown before it reaches the database.
+_ID_MIN, _ID_MAX = -(2**63), 2**63 - 1
+
+# MOL/SDF/PDB/mmCIF are line-oriented on \n, \r\n and \r, which is what 3Dmol.js splits on.
+# str.splitlines() also breaks on \x0b, \x0c, \x1c-\x1e, \x85, U+2028 and U+2029, which a
+# free-text title or REMARK line may hold.
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
 
 class IngestError(ValueError):
     """Raised for client errors (bad format, unparseable asset, missing task)."""
@@ -39,6 +50,14 @@ class IngestError(ValueError):
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _text_lines(text: str) -> list[str]:
+    """`text` split on real line breaks only; otherwise the same list as str.splitlines()."""
+    lines = _LINE_BREAK.split(text)
+    if lines[-1] == "":  # a trailing break ends the last line; it does not start a new one
+        lines.pop()
+    return lines
 
 
 def validate_asset(data: bytes, ext: str) -> dict:
@@ -88,7 +107,7 @@ def _validate_molecular(data: bytes, ext: str) -> dict:
         raise IngestError(f"Could not decode {ext} text: {exc}") from exc
 
     if ext in ("pdb", "ent"):
-        atoms = sum(1 for line in text.splitlines() if line.startswith(("ATOM", "HETATM")))
+        atoms = sum(1 for line in _text_lines(text) if line.startswith(("ATOM", "HETATM")))
         if atoms == 0:
             raise IngestError("PDB has no ATOM/HETATM records.")
         return {"kind": "molecular", "atoms": atoms}
@@ -96,14 +115,14 @@ def _validate_molecular(data: bytes, ext: str) -> dict:
     # mmCIF / CIF
     if "_atom_site" not in text:
         raise IngestError("mmCIF/CIF missing the _atom_site loop (no atoms).")
-    atoms = sum(1 for line in text.splitlines() if line.startswith(("ATOM ", "HETATM")))
+    atoms = sum(1 for line in _text_lines(text) if line.startswith(("ATOM ", "HETATM")))
     return {"kind": "molecular", "atoms": atoms}
 
 
 def _validate_sdf(data: bytes, ext: str) -> dict:
     """Validate an MDL MOL/SDF connection-table file (V2000 or V3000)."""
     text = data.decode("utf-8", errors="replace")
-    lines = text.splitlines()
+    lines = _text_lines(text)
     # MOL/SDF layout: 3 header lines, then the counts line.
     if len(lines) < 4:
         raise IngestError("SDF/MOL too short — missing the counts line.")
@@ -240,9 +259,14 @@ def register_output(
     text-to-3D run and a procedural sweep all arrive here, and guessing one for all of
     them is how the wrong board gets populated silently.
     """
-    task = db.get(Task, task_id)
+    task = db.get(Task, task_id) if _ID_MIN <= task_id <= _ID_MAX else None
     if task is None:
         raise IngestError(f"Unknown task_id {task_id}.")
+    # Validate before the generator upsert: that upsert flushes a new row (or renames an
+    # existing one) into the caller's session, so a rejected asset would otherwise leave a
+    # phantom generator behind for any batch that skips bad items and commits at the end.
+    stats = validate_asset(data, ext)
+    digest = sha256(data)
     if paradigm is None:
         # The canonical rules, not a local copy of them — and attempted for EVERY caller,
         # not only those that pass a source. classify_paradigm resolves a good share of
@@ -258,9 +282,6 @@ def register_output(
             generator_slug, "model", {source} if source else set()
         )
     gen = upsert_generator(db, generator_slug, name=generator_name, paradigm=paradigm)
-
-    stats = validate_asset(data, ext)
-    digest = sha256(data)
 
     # Dedup: same content for the same (task, generator) → return existing.
     existing = (
@@ -292,17 +313,21 @@ def register_output(
         if recorded.get("sha256") == digest:
             return out, False
 
+    # Caller keys first, server-computed ones last: "sha256" is the dedup key read above, so a
+    # caller meta that restated it would make identical bytes register again. Serialized before
+    # the write so a meta json cannot encode fails with nothing stored.
+    provenance = {**(meta or {}), "sha256": digest, "ingested": True, **stats}
+    meta_json = json.dumps(provenance)
     rel = str(Path("uploads") / f"{uuid.uuid4().hex}.{ext.lower()}").replace("\\", "/")
     get_storage().save(rel, data)
 
-    provenance = {"sha256": digest, "ingested": True, **stats, **(meta or {})}
     output = ModelOutput(
         task_id=task_id,
         generator_id=gen.id,
         title=title or f"{task.title} — {gen.name}",
         asset_path=str(rel).replace("\\", "/"),
         asset_format=ext.lower(),
-        meta_json=json.dumps(provenance),
+        meta_json=meta_json,
         # Omitted rather than passed as None so the column default ("bio3d-arena") still
         # applies for callers that do not state a source.
         **({"source": source} if source else {}),
