@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Draco compression no longer leaves its partial output in the public bundle, and can no
+  longer delete an original mesh.** `mesh_compress.compress_glb` removed its output only when
+  the model changed or did not shrink. When `gltf-transform` failed, timed out or wrote a file
+  that is not a binary GLB, the partial `<asset>.tmpdraco.glb` stayed in the export directory.
+  It is now removed on every failure. A stale file already at the output path is cleared first,
+  so it can no longer pass as this run's output. An output path that names the source (directly,
+  through a symlink or as a hard link) is refused before the tool runs; before this, a refusal
+  then deleted the original. `glb_json` now raises `MalformedGLB` (a `ValueError`), not a bare
+  `RecursionError`, on a deeply nested JSON chunk. `toolchain_ready` now also requires Node >=
+  20, the version the CLI needs, so the real-toolchain test skips under Node 18 instead of
+  failing with a `SyntaxError`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
