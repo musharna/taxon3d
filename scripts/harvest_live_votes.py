@@ -70,47 +70,89 @@ class HarvestConflict(RuntimeError):
     """A row we were about to insert already exists internally with that primary key."""
 
 
+#: Ids bound into one `IN (...)`. SQLite refuses a statement with more than 32,766 bound
+#: variables (999 before 3.32) and Postgres more than 65,535, so a backlog larger than that —
+#: exactly the backlog that most needs harvesting — made the lookup itself fail.
+_IN_CHUNK = 500
+
+
+def _chunks(ids: list, size: int = _IN_CHUNK):
+    for i in range(0, len(ids), size):
+        yield ids[i : i + size]
+
+
+def _ro_uri(path: Path) -> str:
+    """A read-only SQLite URI for a local file.
+
+    `as_uri()` percent-encodes the path. Spliced in raw, a `#` ended the URI's path, a `?` began
+    its query (and dropped `mode=ro`) and a `%` was read as an escape, so SQLite opened — and in
+    read-write mode created — a different, empty file beside the study.
+    """
+    return f"{Path(path).resolve().as_uri()}?mode=ro"
+
+
 def study_columns(con: sqlite3.Connection, table: str) -> list[str]:
     return [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
 
 
 def snapshot(study_path: Path) -> Path:
-    """sqlite3 backup API — never `cp`. Returns the snapshot path."""
+    """sqlite3 backup API — never `cp`. Returns the snapshot path.
+
+    The snapshot file is created exclusively: a second run in the same second would otherwise
+    back up into the first run's snapshot and replace the pre-harvest copy it had just printed.
+    A backup that fails part-way is removed, so no file under a PRE-HARVEST name is ever partial.
+    """
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     dst = study_path.with_suffix(f".PRE-HARVEST-{stamp}.db")
-    src = sqlite3.connect(f"file:{study_path}?mode=ro", uri=True)
-    out = sqlite3.connect(dst)
-    src.backup(out)
-    out.close()
-    src.close()
+    try:
+        with open(dst, "xb"):
+            pass
+    except FileExistsError:
+        raise FileExistsError(
+            f"snapshot {dst} already exists; refusing to overwrite it — re-run in a second"
+        ) from None
+    try:
+        src = sqlite3.connect(_ro_uri(study_path), uri=True)
+        try:
+            out = sqlite3.connect(dst)
+            try:
+                src.backup(out)
+            finally:
+                out.close()
+        finally:
+            src.close()
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
     return dst
 
 
 def plan(study_path: Path, public_url: str) -> dict:
     """Everything that would move, computed without writing anything."""
-    con = sqlite3.connect(f"file:{study_path}?mode=ro", uri=True)
-    max_vote = con.execute("select coalesce(max(id), 0) from vote").fetchone()[0]
-    have_votes = {r[0] for r in con.execute("select id from vote")}
-    have_comps = {r[0] for r in con.execute("select id from comparison")}
-    have_sessions = {r[0] for r in con.execute("select session_id from voter_session")}
-    # Every session holding a vote internally, not just the sessions of the votes moving in THIS
-    # run: a session harvested before this table was covered could otherwise never be backfilled,
-    # and a re-run once the votes have already landed would find nothing to do.
-    voted_sessions = {r[0] for r in con.execute("select distinct session_id from vote")}
-    cols = {t: study_columns(con, t) for t in TABLES}
-    con.close()
+    con = sqlite3.connect(_ro_uri(study_path), uri=True)
+    try:
+        max_vote = con.execute("select coalesce(max(id), 0) from vote").fetchone()[0]
+        have_votes = {r[0] for r in con.execute("select id from vote")}
+        have_comps = {r[0] for r in con.execute("select id from comparison")}
+        have_sessions = {r[0] for r in con.execute("select session_id from voter_session")}
+        # Every session holding a vote internally, not just the sessions of the votes moving in
+        # THIS run: a session harvested before this table was covered could otherwise never be
+        # backfilled, and a re-run once the votes have already landed would find nothing to do.
+        voted_sessions = {r[0] for r in con.execute("select distinct session_id from vote")}
+        cols = {t: study_columns(con, t) for t in TABLES}
+    finally:
+        con.close()
 
     eng = create_engine(normalize_database_url(public_url))
-    with eng.connect() as c:
-        vote_rows = [
-            dict(r._mapping)
-            for r in c.execute(
-                text("select * from vote where id > :m order by id"), {"m": max_vote}
-            )
-        ]
-        comp_ids = sorted({r["comparison_id"] for r in vote_rows})
-        comp_rows = []
-        if comp_ids:
+    try:
+        with eng.connect() as c:
+            vote_rows = [
+                dict(r._mapping)
+                for r in c.execute(
+                    text("select * from vote where id > :m order by id"), {"m": max_vote}
+                )
+            ]
+            comp_ids = sorted({r["comparison_id"] for r in vote_rows})
             # `IN` with an expanding bindparam, not Postgres's `= any(:ids)`. The public
             # instance is a SQLite file on a Fly volume now, and SQLite has no any(); the
             # Postgres spelling made this the one line that could not run against production.
@@ -118,17 +160,25 @@ def plan(study_path: Path, public_url: str) -> dict:
             comp_stmt = text("select * from comparison where id in :ids").bindparams(
                 bindparam("ids", expanding=True)
             )
-            comp_rows = [dict(r._mapping) for r in c.execute(comp_stmt, {"ids": comp_ids})]
+            comp_rows = [
+                dict(r._mapping)
+                for ids in _chunks(comp_ids)
+                for r in c.execute(comp_stmt, {"ids": ids})
+            ]
 
-        want_sessions = sorted(
-            (voted_sessions | {r["session_id"] for r in vote_rows}) - have_sessions
-        )
-        sess_rows = []
-        if want_sessions:
+            want_sessions = sorted(
+                (voted_sessions | {r["session_id"] for r in vote_rows}) - have_sessions
+            )
             sess_stmt = text("select * from voter_session where session_id in :ids").bindparams(
                 bindparam("ids", expanding=True)
             )
-            sess_rows = [dict(r._mapping) for r in c.execute(sess_stmt, {"ids": want_sessions})]
+            sess_rows = [
+                dict(r._mapping)
+                for ids in _chunks(want_sessions)
+                for r in c.execute(sess_stmt, {"ids": ids})
+            ]
+    finally:
+        eng.dispose()
 
     new_comps = [r for r in comp_rows if r["id"] not in have_comps]
     return {
@@ -138,11 +188,36 @@ def plan(study_path: Path, public_url: str) -> dict:
         "voter_sessions": sess_rows,
         "vote_collisions": sorted({r["id"] for r in vote_rows} & have_votes),
         "comparison_collisions": sorted({r["id"] for r in comp_rows} & have_comps),
-        "gold_votes": sum(1 for r in comp_rows if r.get("is_gold")),
+        # Printed as "gold among them" under "new comparisons needed", so it counts the new
+        # comparisons only — not ones the study already holds (those are collisions).
+        "gold_votes": sum(1 for r in new_comps if r.get("is_gold")),
         "sessions": len({r.get("session_id") for r in vote_rows}),
         "cohorts": sorted({str(r["cohort"]) for r in sess_rows if r.get("cohort")}),
         "columns": cols,
     }
+
+
+def _existing_ids(con: sqlite3.Connection, table: str, ids: list) -> list:
+    """Which of `ids` already exist as primary keys in `table` (one of TABLES' keyed by `id`)."""
+    found: set = set()
+    for chunk in _chunks(sorted(set(ids))):
+        marks = ",".join("?" for _ in chunk)
+        found |= {
+            r[0]
+            for r in con.execute(
+                f"select id from {table} where id in ({marks})",  # nosec B608 - table is a literal from apply(); ids bound via ?
+                chunk,
+            )
+        }
+    return sorted(found)
+
+
+def _refuse_collisions(votes: list, comparisons: list) -> None:
+    if votes or comparisons:
+        raise HarvestConflict(
+            f"refusing to overwrite internal rows — vote ids {votes[:8]}, "
+            f"comparison ids {comparisons[:8]}"
+        )
 
 
 def apply(study_path: Path, p: dict) -> dict:
@@ -157,14 +232,19 @@ def apply(study_path: Path, p: dict) -> dict:
     once any session exists on both sides, every later harvest fails outright. Keeping the
     internal row is still the rule — `or ignore` never overwrites.
     """
-    if p["vote_collisions"] or p["comparison_collisions"]:
-        raise HarvestConflict(
-            f"refusing to overwrite internal rows — vote ids {p['vote_collisions'][:8]}, "
-            f"comparison ids {p['comparison_collisions'][:8]}"
-        )
+    _refuse_collisions(p["vote_collisions"], p["comparison_collisions"])
     con = sqlite3.connect(study_path)
     try:
         con.execute("PRAGMA foreign_keys=ON")
+        # The plan read the study in a separate, earlier connection, and the internal instance can
+        # write to it in between. Take the write lock first, then re-read the collisions under it,
+        # so a row that landed after the plan is refused as a conflict, not met as an
+        # IntegrityError half-way through the inserts.
+        con.execute("BEGIN IMMEDIATE")
+        _refuse_collisions(
+            _existing_ids(con, "vote", [r["id"] for r in p["votes"]]),
+            _existing_ids(con, "comparison", [r["id"] for r in p["comparisons"]]),
+        )
         for row in p.get("voter_sessions", []):
             keep = p["columns"]["voter_session"]
             use = [k for k in keep if k in row]
