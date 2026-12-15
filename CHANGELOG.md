@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/purge_orphan_judge_votes.py --apply` failed on large orphan
+  sets.** It deleted by `id IN (<every orphan id>)`, so more orphans than the
+  driver's bind-parameter limit (32,766 on SQLite, 65,535 on Postgres via
+  psycopg) raised `too many SQL variables` and nothing was purged. It now
+  deletes with one statement on the orphan predicate, and `deleted` reports
+  the rows the delete removed rather than the number found beforehand.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
