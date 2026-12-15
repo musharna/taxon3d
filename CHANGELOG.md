@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **`verify_input_subjects.py`: its `--i-mean-it` override works, and its sweep can no
+  longer pass for clean.** The refusal on a non-test database told the operator to re-run
+  with `--i-mean-it`, but argparse did not declare the flag and rejected it, so the intended
+  study-DB backfill could not run at all; the same refusal printed the database URL with its
+  password. It is now a declared flag and the URL is redacted. `--margin` refuses values no
+  classification can meet (`nan`, `inf`, anything above 1), each of which made every visible
+  output a "mismatch" and, with `--apply`, a flag. An input photo the storage backend could
+  not read was skipped without a word, so a denied bucket reported "0 mismatch(es)"; it
+  still skips only its own output, and each one is now listed on stderr.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
