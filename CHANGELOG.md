@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **A public deploy booted with an empty base URL.** The start-up guard
+  refused only the localhost default, so `BIO3D_PUBLIC_BASE_URL` set to
+  `""`, whitespace or `/` started a public instance whose canonical links,
+  share cards, sitemap and OAuth `redirect_uri` were all relative. Such a
+  value is now refused like an unset one, and surrounding whitespace is
+  trimmed from the base URL.
+- **A password or query string could pass a real database as a test copy.**
+  `config.is_safe_test_db_target`, which the write scripts use to refuse a
+  non-copy database, looked for its `test`, `/tmp/`, `:memory:` and
+  `bio3d_test_` markers anywhere in the URL, so a password such as
+  `my_test_pw` or a parameter such as `?sslrootcert=/tmp/ca.pem` marked a
+  production database as disposable. It now reads the URL without its
+  password and query string.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
