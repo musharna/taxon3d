@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The Python client no longer registers an output whose `meta` holds NaN or
+  Infinity.** `Taxon3DClient.register_output` serialized `meta` with Python's
+  default `json.dumps`, which writes those floats as bare `NaN`/`Infinity`,
+  text that is not JSON. `POST /api/outputs` stored the output and then
+  answered 500, and every later registration of the same asset (a dedup hit,
+  which echoes the stored `meta`) answered 500 too. The client now raises
+  `ValueError` before it uploads anything, as its JSON calls already did.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
