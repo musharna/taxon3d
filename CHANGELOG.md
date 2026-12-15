@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The Blender tomato generator gave a negative seed its positive twin's
+  plant, and could name a file it never wrote.** `random.seed` ignores an
+  integer's sign, so `blender/gen_tomato.py -- out.glb -3` exported a GLB
+  byte-identical to seed `3`. A negative seed now builds its own plant;
+  every seed of 0 and up builds exactly the plant it did before. When the
+  output path did not end in `.glb` (`-- plant 1`, `-- plant.gltf 1`),
+  Blender's exporter wrote `plant.glb` but the script printed
+  `EXPORTED plant`; the line now names the file on disk. Where the file is
+  written is unchanged.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
