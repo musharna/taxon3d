@@ -10,6 +10,27 @@ design spec (internal).
 
 ### Fixed
 
+- **An image-to-3D API key with a trailing newline was printed in full.** A
+  key that no HTTP header can carry (a trailing newline, space or CR, a
+  control character, non-ASCII) made h11 raise "Illegal header value" with
+  the whole `Authorization` value, key included. The fal and Replicate paths
+  retried that for 30 s first, and the generation scripts print every
+  provider failure. `app/image3d.py` now refuses such a key before any
+  request, and its message names no key. A key that went out before, such as
+  one with a leading space, still goes out unchanged.
+- **Reference photos went to image-to-3D providers on their side.** The
+  downscale re-encodes to a JPEG without EXIF and did not apply the EXIF
+  orientation first, so a portrait phone photo reached the provider rotated
+  and was fitted to `max_dim` on the wrong sides. The orientation is now
+  applied to the pixels before the resize.
+- **Each image-to-3D job left an HTTP client open.** `generate_tripo`,
+  `generate_fal`, `generate_replicate` and `generate_nvs` built a transport
+  per job when none was passed and never closed it, so its pooled sockets
+  stayed open until garbage collection, one pool per provider per task in a
+  batch. The transport they build is now closed when the job ends, whether
+  it succeeds or fails. A client the caller passes in is still the caller's to close.
+- **A finished fal job without a `response_url` ended in `KeyError`.** It
+  now raises `Image3DError`, as a missing `status_url` already did.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a

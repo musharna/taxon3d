@@ -11,6 +11,7 @@ are NEVER logged here.
 from __future__ import annotations
 
 import base64
+import contextlib
 import functools
 import time
 
@@ -38,6 +39,70 @@ _FLAKY_403_ATTEMPTS = 3
 # not a job: the generate_* functions check their budget (300 s by default) only between polls,
 # so a job can still overrun it, by minutes where it could be hours.
 _MAX_RETRY_AFTER_S = 60.0
+
+
+# Characters h11 refuses anywhere in a header value (NUL, CR, LF, VT, FF), and the whitespace it
+# refuses at the end of one. httpx encodes header values as ASCII, so anything else non-ASCII fails
+# too, as a UnicodeEncodeError naming the character.
+_HEADER_FORBIDDEN = frozenset("\x00\n\r\x0b\x0c")
+
+
+def _auth_header(scheme: str, api_key: str) -> dict:
+    """The Authorization header for `api_key`, or Image3DError if no HTTP header can carry it.
+
+    Refused here, before any request, because h11 refuses such a header with a LocalProtocolError
+    whose text is the whole header value, key included. That error is an httpx.TransportError, so
+    _send_with_retry would retry it four times (30 s of backoff) and then raise it, and the batch
+    scripts print every provider failure as `{type}: {e}`. A trailing newline is the usual cause:
+    `export FAL_KEY=$(cat key.txt)` keeps none, but a key file read by other means or a CRLF .env
+    line does. The message names the scheme, never the key.
+    """
+    value = f"{scheme} {api_key}"
+    if (
+        not api_key
+        or not value.isascii()
+        or not _HEADER_FORBIDDEN.isdisjoint(value)
+        or value[-1] in " \t"
+    ):
+        raise Image3DError(
+            f"{scheme} API key is empty or holds a character an HTTP header cannot carry (a "
+            "trailing newline or space, a control character, non-ASCII); check the environment "
+            "variable it came from. The key is not shown."
+        )
+    return {"Authorization": value}
+
+
+class _LiveTransport:
+    """The httpx.Client a live transport sends with, and who closes it.
+
+    A transport closes only a client it built: one passed in belongs to the caller. The generate_*
+    functions build a transport when none is given and close it when the job ends, either way; a
+    client left open kept its pooled connections until the garbage collector reached it.
+    """
+
+    _SCHEME = "Bearer"
+
+    def __init__(self, client: httpx.Client | None = None):
+        self._owns_client = client is None
+        self._client = httpx.Client(timeout=60) if client is None else client
+
+    def _hdr(self, api_key: str) -> dict:
+        return _auth_header(self._SCHEME, api_key)
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+
+def _transport_for(given, build):
+    """`given` as is (the caller closes it), or a transport from `build()` closed on exit."""
+    return contextlib.nullcontext(given) if given is not None else build()
 
 
 def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
@@ -87,23 +152,23 @@ def generate_tripo(
     poll_interval_s: int = 5,
 ) -> bytes:
     """Tripo image->3D: upload image -> create image_to_model task -> poll -> download GLB."""
-    t = transport or TripoTransport()
-    file_token = t.upload(image_bytes, api_key)
-    task_id = t.create_task(file_token, api_key)
-    waited = 0
-    while True:
-        status, model_url = t.poll(task_id, api_key)
-        if status in _SUCCESS:
-            if not model_url:
-                raise Image3DError("tripo: success but no model url")
-            break
-        if status in _FAILED:
-            raise Image3DError(f"tripo task {task_id} ended: {status}")
-        if waited >= timeout_s:
-            raise Image3DError(f"tripo task {task_id} timed out after {timeout_s}s")
-        time.sleep(poll_interval_s)
-        waited += poll_interval_s
-    glb = t.download(model_url)
+    with _transport_for(transport, TripoTransport) as t:
+        file_token = t.upload(image_bytes, api_key)
+        task_id = t.create_task(file_token, api_key)
+        waited = 0
+        while True:
+            status, model_url = t.poll(task_id, api_key)
+            if status in _SUCCESS:
+                if not model_url:
+                    raise Image3DError("tripo: success but no model url")
+                break
+            if status in _FAILED:
+                raise Image3DError(f"tripo task {task_id} ended: {status}")
+            if waited >= timeout_s:
+                raise Image3DError(f"tripo task {task_id} timed out after {timeout_s}s")
+            time.sleep(poll_interval_s)
+            waited += poll_interval_s
+        glb = t.download(model_url)
     if not glb:
         raise Image3DError("tripo: empty model download")
     return glb
@@ -117,7 +182,7 @@ def _ok(resp: httpx.Response) -> dict:
     return body["data"]
 
 
-class TripoTransport:
+class TripoTransport(_LiveTransport):
     """Real Tripo API transport (LIVE BINDING — verify exact field names/paths against
     https://platform.tripo3d.ai/docs at implementation; only the key-gated real test runs
     this). Flow: POST /upload -> file_token; POST /task type=image_to_model -> task_id;
@@ -125,12 +190,6 @@ class TripoTransport:
     Success envelope: {"code":0,"data":{...}}."""
 
     BASE = "https://api.tripo3d.ai/v2/openapi"
-
-    def __init__(self, client: httpx.Client | None = None):
-        self._client = client or httpx.Client(timeout=60)
-
-    def _hdr(self, api_key: str) -> dict:
-        return {"Authorization": f"Bearer {api_key}"}
 
     def upload(self, image_bytes: bytes, api_key: str) -> str:
         r = self._client.post(
@@ -180,13 +239,16 @@ def _downscale_image(image_bytes: bytes, *, max_dim: int = 1024, quality: int = 
     request bodies that providers reject (fal returns 422) and that trip TLS resets mid-upload.
     Image-to-3D models work from ~1024px, so shrink first. Returns the original bytes unchanged
     if Pillow cannot decode them (don't fail a generation over a thumbnailing edge case).
+    An EXIF orientation is applied first, so max_dim bounds the sides a viewer would see.
     """
     import io
 
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     try:
-        im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        # exif_transpose: the JPEG written below carries no EXIF, so a phone photo's orientation
+        # tag has to be applied to the pixels here or the provider sees the photo on its side.
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
     except Exception:  # noqa: BLE001 — undecodable input: pass through rather than abort the job
         return image_bytes
     if max(im.size) > max_dim:
@@ -226,40 +288,35 @@ def generate_fal(
     `extra_input` merges model-specific input params into the request (e.g. hunyuan3d/v2 needs
     `textured_mesh=True` or it returns an untextured white mesh).
     """
-    t = transport or FalTransport()
-    req = t.submit(source, model, api_key, mode, image_field, extra_input)
-    start = time.monotonic()  # wall-clock budget: counts retry/backoff time inside poll(), too
-    while True:
-        status, glb_url = t.poll(req, api_key)
-        s = (status or "").lower()
-        if s in _SUCCESS:
-            if not glb_url:
-                raise Image3DError(f"fal {model}: completed but no model url")
-            break
-        if s in _FAILED:
-            raise Image3DError(f"fal {model}: {status}")
-        if time.monotonic() - start >= timeout_s:
-            raise Image3DError(f"fal {model}: timed out after {timeout_s}s")
-        time.sleep(poll_interval_s)
-    glb = t.download(glb_url)
+    with _transport_for(transport, FalTransport) as t:
+        req = t.submit(source, model, api_key, mode, image_field, extra_input)
+        start = time.monotonic()  # wall-clock budget: counts retry/backoff time inside poll(), too
+        while True:
+            status, glb_url = t.poll(req, api_key)
+            s = (status or "").lower()
+            if s in _SUCCESS:
+                if not glb_url:
+                    raise Image3DError(f"fal {model}: completed but no model url")
+                break
+            if s in _FAILED:
+                raise Image3DError(f"fal {model}: {status}")
+            if time.monotonic() - start >= timeout_s:
+                raise Image3DError(f"fal {model}: timed out after {timeout_s}s")
+            time.sleep(poll_interval_s)
+        glb = t.download(glb_url)
     if not glb:
         raise Image3DError(f"fal {model}: empty download")
     return glb
 
 
-class FalTransport:
+class FalTransport(_LiveTransport):
     """Real fal.ai queue transport (LIVE BINDING — verify exact paths/fields against
     fal.ai/docs at impl; only the key-gated run exercises it). submit POSTs the image to the
     model's queue endpoint → request handle; poll returns (status, glb_url-when-COMPLETED);
     download fetches the GLB. Auth: `Authorization: Key <api_key>`."""
 
     BASE = "https://queue.fal.run"
-
-    def __init__(self, client: httpx.Client | None = None):
-        self._client = client or httpx.Client(timeout=60)
-
-    def _hdr(self, api_key: str) -> dict:
-        return {"Authorization": f"Key {api_key}"}
+    _SCHEME = "Key"
 
     def submit(
         self,
@@ -300,6 +357,8 @@ class FalTransport:
         status = r.json().get("status", "")
         if status.lower() not in _SUCCESS:
             return status, None
+        if not req.get("response_url"):  # the finished job's result is read there; not KeyError
+            raise Image3DError(f"fal: job {status} but no response_url in submit response")
         res = _send_with_retry(
             lambda: self._client.get(req["response_url"], headers=self._hdr(api_key))
         )
@@ -332,40 +391,34 @@ def generate_replicate(
     `extra_input` merges model-specific params into the prediction input (e.g. Shap-E needs
     `output_type="mesh"` — its default output is a rotating GIF, not a mesh), mirroring generate_fal.
     """
-    t = transport or ReplicateTransport()
-    req = t.submit(source, model, api_key, mode, extra_input)
-    start = time.monotonic()  # wall-clock budget: counts retry/backoff time inside poll(), too
-    while True:
-        status, glb_url = t.poll(req, api_key)
-        s = (status or "").lower()
-        if s in _SUCCESS:
-            if not glb_url:
-                raise Image3DError(f"replicate {model}: succeeded but no model url")
-            break
-        if s in _FAILED:
-            raise Image3DError(f"replicate {model}: {status}")
-        if time.monotonic() - start >= timeout_s:
-            raise Image3DError(f"replicate {model}: timed out after {timeout_s}s")
-        time.sleep(poll_interval_s)
-    glb = t.download(glb_url)
+    with _transport_for(transport, ReplicateTransport) as t:
+        req = t.submit(source, model, api_key, mode, extra_input)
+        start = time.monotonic()  # wall-clock budget: counts retry/backoff time inside poll(), too
+        while True:
+            status, glb_url = t.poll(req, api_key)
+            s = (status or "").lower()
+            if s in _SUCCESS:
+                if not glb_url:
+                    raise Image3DError(f"replicate {model}: succeeded but no model url")
+                break
+            if s in _FAILED:
+                raise Image3DError(f"replicate {model}: {status}")
+            if time.monotonic() - start >= timeout_s:
+                raise Image3DError(f"replicate {model}: timed out after {timeout_s}s")
+            time.sleep(poll_interval_s)
+        glb = t.download(glb_url)
     if not glb:
         raise Image3DError(f"replicate {model}: empty download")
     return glb
 
 
-class ReplicateTransport:
+class ReplicateTransport(_LiveTransport):
     """Real Replicate predictions transport (LIVE BINDING — verify against replicate.com/docs
     at impl; only the key-gated run exercises it). submit creates a prediction for the model
     with the image input; poll returns (status, glb_url-when-succeeded); download fetches it.
     Auth: `Authorization: Bearer <api_key>`."""
 
     BASE = "https://api.replicate.com/v1"
-
-    def __init__(self, client: httpx.Client | None = None):
-        self._client = client or httpx.Client(timeout=60)
-
-    def _hdr(self, api_key: str) -> dict:
-        return {"Authorization": f"Bearer {api_key}"}
 
     # image input field name varies by model (TRELLIS=images[list], Hunyuan/Rodin=image, …);
     # resolved from the model's input schema rather than hard-coded.
@@ -643,36 +696,30 @@ def generate_nvs(
     """Single image → N novel views via a multi-view-diffusion API (e.g. Zero123++).
     transport.poll(req, api_key) -> (status, outputs|None) where outputs is a list of downloaded
     image bytes (n_views separate images, or 1 tiled sheet)."""
-    t = transport or NvsReplicateTransport()
-    req = t.submit(image_bytes, model, api_key)
-    start = time.monotonic()
-    while True:
-        status, outs = t.poll(req, api_key)
-        s = (status or "").lower()
-        if s in _SUCCESS:
-            if not outs:
-                raise Image3DError(f"NVS {model}: succeeded but no output images")
-            break
-        if s in _FAILED:
-            raise Image3DError(f"NVS {model}: {status}")
-        if time.monotonic() - start >= timeout_s:
-            raise Image3DError(f"NVS {model}: timed out after {timeout_s}s")
-        time.sleep(poll_interval_s)
+    with _transport_for(transport, NvsReplicateTransport) as t:
+        req = t.submit(image_bytes, model, api_key)
+        start = time.monotonic()
+        while True:
+            status, outs = t.poll(req, api_key)
+            s = (status or "").lower()
+            if s in _SUCCESS:
+                if not outs:
+                    raise Image3DError(f"NVS {model}: succeeded but no output images")
+                break
+            if s in _FAILED:
+                raise Image3DError(f"NVS {model}: {status}")
+            if time.monotonic() - start >= timeout_s:
+                raise Image3DError(f"NVS {model}: timed out after {timeout_s}s")
+            time.sleep(poll_interval_s)
     return _normalize_views(outs, n_views, grid)
 
 
-class NvsReplicateTransport:
+class NvsReplicateTransport(_LiveTransport):
     """Replicate NVS transport (LIVE BINDING — verify against replicate.com/docs at the key-gated
     run). submit creates a version-pinned prediction with the image input; poll returns
     (status, [downloaded image bytes]) when succeeded. Auth: Bearer."""
 
     BASE = "https://api.replicate.com/v1"
-
-    def __init__(self, client: httpx.Client | None = None):
-        self._client = client or httpx.Client(timeout=60)
-
-    def _hdr(self, api_key: str) -> dict:
-        return {"Authorization": f"Bearer {api_key}"}
 
     def submit(self, image_bytes: bytes, model: str, api_key: str) -> dict:
         m = _send_with_retry(
