@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **IndexNow refuses what the API would refuse, one URL at a time.**
+  `scripts/submit_indexnow.py` posted a batch whose URL had no scheme or host
+  as `host: ""` with `keyLocation: ":///indexnow-key.txt"`, and one sitemap
+  entry `urlsplit` cannot parse (an unclosed IPv6 bracket) stopped the run
+  with an error naming no URL. Such a URL is now logged by name and left out,
+  and the rest of its batch is still submitted. A key outside the documented
+  8-128 characters of `[a-zA-Z0-9-]` is refused before the request instead
+  of earning a 403 from the API.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
