@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **Sketchfab ingest (`scripts/generate_sketchfab.py`) no longer leaks its work
+  dir or can print the token.** Every run left its temp dir of archives,
+  extracted textures and GLBs behind (about 100 MB per heavy scan); it is now
+  removed when the run ends, including on failure. `SKETCHFAB_TOKEN` was not
+  stripped, unlike the token file, so a trailing newline made every request
+  fail with an error that quoted the token; it is now stripped, and a token
+  that still contains control characters is refused without being printed.
+  A negative `--max-faces` or `--max-tex` decimated every mesh to 2% (or every
+  texture to 1 px) and is now a usage error. An unknown `--only` slug, and an
+  asset Blender converted without writing a GLB, are now named in the output
+  instead of dropped silently. In `ingest_sketchfab`, a malformed record is
+  counted under `errors` instead of aborting the batch, a record missing a
+  field no longer leaves its upload orphaned in storage, and a negative
+  `limit` is a `ValueError` instead of dropping the last item.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
