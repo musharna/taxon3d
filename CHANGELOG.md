@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **A VLM-judge verdict with a non-string rationale is refused, not stored.**
+  `judge.parse_verdict` returned whatever JSON value the `record_verdict` call
+  carried as the rationale, so a `true` was stored in `judge_vote.rationale`
+  as the text `1`, and a `null` came back as `None` against its
+  `tuple[str, str]` contract. A null rationale is now `""` (none given) and any
+  other non-string is a `ValueError`, as the trait parser already does;
+  `scripts/judge_vlm.py` counts that one vote as an error and keeps the rest of
+  the run.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
