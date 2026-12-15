@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **One unjudgeable Wikidata value no longer stops the morphology rubric load.**
+  `build_morphology_rubric` checked only the authored traits for judgeability,
+  so a Wikidata value such as "variable" or a blank label came back in the
+  rubric (and could take the dedup slot of an authored trait).
+  `scripts/author_morphology_rubrics.py --commit` then raised in
+  `upsert_rubric` partway through its per-taxon loop, after earlier taxa had
+  been written. That one db-tier trait is now logged at ERROR and dropped; the
+  rest of the taxon's rubric is kept.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
