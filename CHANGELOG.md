@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **Public export: gold attention-check rows are gated on every claim to their
+  bytes.** A gold "good" row reuses a real output's GLB. When several non-gold
+  outputs shared that path, the posture filter used whichever one the database
+  returned first, so a commercial, non-commercial or hard-excluded asset could
+  ship through its gold copy if a permissive row came first. Every one of them
+  must now pass. A gold copy of a deny-listed or app-hidden generator's output
+  (Helios, retrieval, procedural_expert, …) is now left out of the include set.
+  Before, only the gold row's own calibration generator was checked. A misspelt
+  `posture` passed to the posture filters is now refused even when the
+  candidate set is empty or entirely gated. Before, it was refused only when an
+  output reached the posture check, so with nothing left to check an export
+  could run under no posture at all.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
