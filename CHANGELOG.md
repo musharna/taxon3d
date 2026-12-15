@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The Blender procedural tomato is tagged `procedural_expert` at ingest.**
+  `scripts/generate_blender.py` set `procedural:blender` on the output after
+  registering it, so the `blender` generator was created with no paradigm and
+  escaped `APP_HIDDEN_PARADIGMS` until `backfill_paradigms` ran. The source is
+  now passed to `register_output`, and the next run heals an existing untagged
+  row. The same script also ingests every seed it asked Blender for (`-n 12`
+  used to run Blender twelve times and host ten), names a seed whose Blender
+  run exited 0 without writing a GLB, removes its temporary directory, records
+  a `None` path as one error instead of aborting the batch, and refuses a
+  negative `limit` instead of dropping the last paths.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
