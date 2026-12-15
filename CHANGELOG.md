@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **The Study C′ export (`scripts/paper/cprime_export.py`) no longer half-writes, crashes on
+  an unplanned structural reason, or miscounts unevaluated outputs.** A missing contact sheet
+  was found while copying, after the sheets before it were written, so a failed re-run into an
+  earlier export's directory left that export's manifest beside sheets of other outputs; every
+  sheet is now checked first, nothing is written on failure, and the error names every missing
+  sheet. A visible output rejected structurally as `too_small`, `non_finite` or `unreadable`
+  raised `KeyError` and stopped the export; it is now counted under a new
+  `excluded_structural_other` key. An output the gate rejected only because a predicate never
+  scored it (no structural or no completeness row beside a semantic `ok`) was counted as a
+  completeness-only reject; it is now `excluded_unevaluated`. A negative `sensitivity_n` is
+  refused instead of selecting every main row but the last. The sampled frame is unchanged.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
