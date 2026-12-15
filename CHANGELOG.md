@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Seeding completeness-scope rubrics no longer writes a task's rubric twice or
+  hides a mis-scoped one.** `scripts/seed_completeness_rubrics.py` checked for an
+  existing rubric in a session that does not autoflush, so a task id given twice,
+  or a second `seed_scope_rubrics` call before the commit, added a second rubric
+  row. A rubric of another taxon (one completeness cannot reach, or one naming
+  another organism's inventory) was reported as `existing`; it is now listed
+  under `existing_other_taxon` as (task, title taxon, rubric taxon) and still left
+  untouched. A task id too large for an integer key crashed the whole run; it is
+  reported under `missing_task`. A malformed `--tasks` value is a usage error
+  (exit 2) raised before the database is opened, where it used to fail with a
+  traceback after `init_db()` had run.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
