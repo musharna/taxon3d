@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/archive/verify_viewer_controls.py` passes a working toolbar and
+  reports every failure.** A default local boot is the internal instance,
+  which gives each slot a third button (the curator's ⚑ flag), and the script
+  failed every such run with `expected 2 .viewer-ctl per slot, got A=3 B=3`.
+  It now finds the Reset and Fullscreen buttons by their labels and allows
+  the flag. A slot without its toolbar used to end the run in a `TypeError`
+  traceback before the failure list was printed; each check now reports what
+  it could not do and the others still run. The fullscreen checks read the
+  page 300 ms after each click, and Chromium's exit can take longer on a slow
+  machine, so a working button was reported as broken; they now wait for the
+  `fullscreenchange` event (up to 5 s), and the exit is checked only after an
+  enter. Importing the module no longer launches a browser.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
