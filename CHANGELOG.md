@@ -582,6 +582,21 @@ design spec (internal).
   0.3 MB of mutation results, so the nightly of 2026-11-16 checked every mutant
   from scratch. No job caches pip downloads now (the install takes 20 s to
   5 min longer, by download speed), and a test fails if one turns it back on.
+- **The trait judge (`scripts/trait_judge.py`) judged stale sheets, ignored
+  `--max` and ended on one bad rubric.** When a contact sheet's re-render
+  failed, the old sheet (a picture of the mesh before its last rewrite) was
+  still sent to the VLM and verdicts were stored on it; the render failure now
+  fails that output. `--max N` counted only outputs that wrote a verdict, so a
+  judge that answered with nothing new, or whose answer failed to parse, let
+  every queued output through to the paid API; it now caps the outputs sent to
+  the judge. A rubric whose `traits_json` parsed but was not a list of traits
+  with string `key` and `trait_class` stopped the whole run (and `--dry-run`)
+  with a `KeyError`/`TypeError`; that rubric is now logged at ERROR and its
+  task left out, and a rubric that does not parse is logged instead of being
+  skipped silently. A task named twice (`--tasks 7,7`, or two rubrics on one
+  task) was queued twice and doubled the dry-run estimate. The summary's
+  `written` count included rows rolled back when an output failed part-way or
+  lost a race with a concurrent run.
 
 ## [0.2.0] - 2026-09-06
 
