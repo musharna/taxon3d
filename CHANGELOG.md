@@ -10,6 +10,11 @@ design spec (internal).
 
 ### Fixed
 
+- **The D-Gen cross-judge reads a quoted answer.** The A/B prompt asks the
+  judge to reply `"A"` or `"B"`, but a reply in that exact form, or one
+  wrapped in markdown or brackets (`**B**`, `(B)`), was read as no pick, so
+  one such reply made the pair "inconsistent" whatever the judge chose.
+  `scripts/run_dgen_ab.py` now reads the letter inside the wrapping.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
