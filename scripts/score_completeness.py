@@ -31,11 +31,19 @@ CONDITION = "turntable"
 
 
 def _sheet_provider(db, capture_multi):
-    """Render (idempotently) then read the turntable contact-sheet PNG bytes for an output."""
+    """Render (idempotently) then read the turntable contact-sheet PNG bytes for an output.
+
+    A render failure raises RuntimeError naming the render's own error. It is checked before
+    the file is read, because a cached sheet can still be on disk after a failed re-render:
+    render_contact_sheets re-renders exactly the sheets that are older than their mesh, so a
+    file left behind by a failure is a picture of a mesh that no longer exists."""
     import os
 
     def sheet_for(output_id: int) -> bytes:
-        render_contact_sheets(db, [output_id], CONDITION, capture_multi=capture_multi)
+        res = render_contact_sheets(db, [output_id], CONDITION, capture_multi=capture_multi)
+        errors = [f["error"] for f in res["failures"] if f["oid"] == output_id]
+        if errors:
+            raise RuntimeError(f"render failed for output {output_id} ({CONDITION}): {errors[0]}")
         path = os.path.join(config.ASSET_DIR, contact_sheet_path(output_id, CONDITION))
         with open(path, "rb") as f:
             return f.read()
@@ -55,9 +63,31 @@ def _capture_multi():
     return browser_capture_multi_factory()
 
 
+def _task_ids(raw: str) -> list[int]:
+    """Parse --tasks: comma-separated task ids -> sorted, de-duplicated ids.
+
+    The empty string is the default ("every task with a rubric") and parses to []. A value
+    that names no id at all ("," or blanks) is refused rather than read as that default, and
+    any non-integer entry is refused; both before a database session is opened."""
+    if raw == "":
+        return []
+    parts = [x.strip() for x in raw.split(",") if x.strip()]
+    if not parts:
+        raise argparse.ArgumentTypeError(f"no task ids in {raw!r}")
+    ids = set()
+    for x in parts:
+        try:
+            ids.add(int(x))
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not a task id: {x!r}") from None
+    return sorted(ids)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Batch-score organism-level completeness.")
-    ap.add_argument("--tasks", default="", help="comma task ids (default: all with a rubric)")
+    ap.add_argument(
+        "--tasks", type=_task_ids, default=[], help="comma task ids (default: all with a rubric)"
+    )
     add_write_target_args(ap)
     args = ap.parse_args()
     confirm_write_target(args, purpose="score completeness and upsert Completeness rows")
@@ -66,7 +96,7 @@ def main() -> int:
         from app.models import Task, TraitRubric
 
         if args.tasks:
-            task_ids = sorted(set(int(x) for x in args.tasks.split(",") if x.strip()))
+            task_ids = args.tasks
         else:
             task_ids = [
                 t.id for t in db.query(Task).join(TraitRubric, TraitRubric.task_id == Task.id)
