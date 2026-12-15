@@ -127,3 +127,34 @@ def test_ingest_xfrog_scoring_failure_keeps_hosted_object(tmp_path):
         assert out.asset_path
     finally:
         db.close()
+
+
+def test_ingest_xfrog_generator_gets_the_paradigm_its_source_implies(tmp_path):
+    """register_output classifies a new generator from the `source` it is handed; assigning
+    `out.source` afterwards left every xfrog generator with a NULL paradigm (and a logged
+    "OFF the arena vote roster" warning) although found:xfrog classifies as retrieval."""
+    from app import paradigms
+    from app.models import Generator
+
+    db = SessionLocal()
+    try:
+        _tomato_task(db)
+        report = ingest_xfrog(
+            db,
+            [(str(tmp_path / "s41.glb"), 41)],
+            to_glb=lambda _p: trimesh.creation.box(extents=(1, 2, 41)).export(file_type="glb"),
+        )
+        assert report == {
+            "hosted": 1,
+            "skipped": 0,
+            "errors": 0,
+            "by_variant": {"xfrog-AG15-s41": 1},
+        }
+        gen = db.execute(select(Generator).where(Generator.slug == "xfrog-AG15-s41")).scalar_one()
+        expected = paradigms.classify_paradigm("xfrog-AG15-s41", "model", {"found:xfrog"})
+        assert expected == "retrieval"  # the classifier's own answer for this source
+        assert gen.paradigm == expected
+        out = db.execute(select(ModelOutput).where(ModelOutput.generator_id == gen.id)).scalar_one()
+        assert out.source == "found:xfrog"  # positive control: provenance is still stored
+    finally:
+        db.close()

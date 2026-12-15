@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`generate_xfrog.py` reported a failed Blender conversion as nothing at all.**
+  Blender exits 0 when its `-P` script raises unless `--python-exit-code` is
+  set, so a stage whose FBX→GLB conversion crashed wrote no GLB and was
+  dropped without a message. Blender is now told to exit 1, and a stage that
+  exits 0 with no GLB is named. An `OSError` on one stage (such as a binary
+  that cannot be executed) no longer aborts the rest of the run, a repeated
+  `--stages` entry is converted once, and the `xfrog_*` work directory of
+  converted GLBs is removed when the run ends instead of being left in the
+  temp dir. Xfrog generators are now created with the `retrieval` paradigm
+  their `found:xfrog` source classifies as, instead of none.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
