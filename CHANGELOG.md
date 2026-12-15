@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The hero bake can no longer publish a cloud the home page cannot load.**
+  `scripts/bake_hero_points.py` wrote each cloud with `json.dumps`'s default
+  `allow_nan=True`, so a NaN coordinate became the bare token `NaN` (and
+  `normalize` spreads one NaN to every point), which `Response.json()` in
+  `hero_points.js` refuses. It also overwrote each committed hero file in
+  place, so a write that failed partway left it truncated. A non-finite cloud
+  is now refused for that kingdom only (the run exits 1, the other kingdoms
+  still bake), each file is replaced atomically from a temp file, and a
+  reconstruction skipped as unreadable is named on stderr instead of silently
+  passed over for a lower-ranked one.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
