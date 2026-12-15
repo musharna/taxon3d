@@ -48,6 +48,21 @@ design spec (internal).
   one bad file aborted the export without saying which. The readers now share
   `app/gltf_shape.py` (the walk `hero_points` already used since #194), which
   raises `MalformedGLB`, a `ValueError` naming the field.
+- **`scripts/shoot_spotlight.py` failed on every run, and passed under
+  `python -O`.** It checked the `/spotlight` index for "Subject Spotlight",
+  which the page now renders as "Subject spotlight", so the check never
+  passed. Its checks were `assert`s, which `python -O` removes: it then
+  reported "All real-execution checks passed." for any server. The index
+  check now also requires a link to the seeded subject, and the checks raise
+  explicitly. Other fixes: the server is started with internal pages on, so a
+  shell with `BIO3D_INTERNAL_PAGES=false` no longer 404s every route. A
+  server that exits at startup is reported straight away, and once it has
+  exited, another process answering on its port no longer counts as ready.
+  A server that ignores
+  the terminate signal is killed, and its timeout no longer hides the check
+  failure. A page answered with a 2xx other than 200 fails, as the docstring
+  says. Probe responses are closed. The temp DB and the GLB scratch
+  directory are removed (the screenshot is kept).
 - **Reference-gallery QA stopped with a bare `StopIteration`.**
   `reference_qa.assess_composition` and `assess_subject` took the first
   tool_use block with `next()`, so a response with no tool call (a refusal,
