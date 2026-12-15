@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The input advisor no longer stops at one unreadable reference photo.**
+  `scripts/advise_inputs.py` raised out of the whole run when a subject's
+  `reference/<slug>_ref.jpg` was not an image, was truncated, was a directory
+  or was a decompression bomb, so no other subject was graded and no report
+  was written. That subject now gets an `ERROR` line naming the file and the
+  error, every other subject is graded, the report and JSON sidecar are
+  written, and the run exits 1. A whitespace-only `ANTHROPIC_API_KEY` now
+  gives a heuristics-only run with the usual note instead of a crash, and the
+  report is written as UTF-8 whatever the locale (under a non-UTF-8 locale
+  the em dash in its title raised and left an empty file).
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
