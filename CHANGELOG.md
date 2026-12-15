@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **Semantic scoring kept paying for renders and VLM calls after losing its
+  database.** When the database connection dropped part-way through a
+  `scripts/score_semantic.py` chunk, `semantic.evaluate_outputs` recorded the
+  dead session as one more output's error, so every output left in the chunk
+  still cost a headless render and a VLM call before failing the same way, and
+  the script's commit then raised anyway. The batch now stops at the first
+  output that finds the session unwritable, raising the database error with a
+  note naming that output and how many were left. A per-output write failure
+  on a live connection is still that output's error only. A judge answer whose
+  `verdict` is a JSON array or object is now a `ValueError` naming
+  `record_admissibility`, as every other malformed tool call is, instead of a
+  bare `TypeError: unhashable type`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
