@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **A D-Gen run could not promote its best round when the trait judge named
+  a trait twice.** `traits.parse_traits` returned every row of the judge's
+  reply, so a repeated trait was counted twice in that round's fidelity, and
+  `dgen.ingest_best` inserted both rows and failed on the one-verdict-per-trait
+  constraint after every paid round had run. The parser now keeps the first
+  row for each trait, which is the row the trait-judge batch already stored.
+- **A rubric trait naming another taxon could pass the judgeability screen.**
+  `traits.judgeable_reason` allows an off-taxon word (such as "arabidopsis") on
+  that taxon's own rubric, but it checked only the first such word. So an
+  Arabidopsis trait that also said "as in commelina" was accepted. Every match
+  is now checked.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
