@@ -2292,6 +2292,13 @@ def trait_scorecard_page(output_id: int, request: Request, db: Session = Depends
             raise ValueError(
                 f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is not valid JSON ({e})"
             ) from e
+        # A dict iterated as its keys (str has no .get), a number raised TypeError: neither
+        # named the rubric.
+        if not isinstance(traits, list):
+            raise ValueError(
+                f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is a "
+                f"{type(traits).__name__}, not a list"
+            )
         for t in traits:
             rubric_by_key[t.get("key")] = t
 
