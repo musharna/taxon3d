@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A flaky link could still end a bundle upload on the HEAD.**
+  `scripts/import_public.py` retried each PUT up to four times, but the
+  `size()` HEAD that decides whether to upload ran once, and the S3 backend
+  re-raises every fault that is not a 404. One bad TLS record on a HEAD ended
+  the release. The HEAD now gets the same retries and backoff as the PUT.
+  The import also closes the database engine it opens, including when the
+  row phase fails.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
