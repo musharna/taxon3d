@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **One bad benchmark manifest entry no longer sinks the rest, or leaves rows behind.**
+  `load_benchmarks` stopped at the first entry whose file was missing or whose asset did not
+  validate. That entry's Task and Generator were already in the session, and
+  `python -m app.seed` commits after it prints "benchmark load skipped", so they were kept
+  while the seed reported zero benchmarks. Each entry now loads inside its own savepoint. A
+  bad entry is rolled back, logged at ERROR and listed in the summary's new `failed` list
+  (index, file, error), and the other entries still load. A manifest that is not a JSON list
+  still raises. The manifest is now read as bytes, so a UTF-8 BOM or a non-UTF-8 locale no
+  longer makes a valid manifest unreadable. An entry that is not an object, or whose
+  required fields are not strings, is an `IngestError` naming the entry (a string entry used
+  to pass the field check by substring match). An entry `file` that leaves the assets
+  directory (`..` or an absolute path elsewhere) is refused instead of being read and
+  registered.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
