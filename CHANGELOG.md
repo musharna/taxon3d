@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The nightly R2 backup prunes against the whole bucket, and `--dry-run`
+  plans the prune the real run makes.** `scripts/backup_to_r2.py` read one
+  ListObjectsV2 page (at most 1000 keys, oldest stamps first), so past that
+  size the seven-copy floor was counted against the oldest copies and `kept N
+  copies` reported part of the bucket; it now reads every page, and a listing
+  that claims more pages without a usable token fails instead of looping.
+  `--dry-run` planned without the copy it skipped uploading, so at the floor
+  it listed one deletion fewer than the real run made. A negative
+  `--keep-days` put the cutoff in the future and deleted every copy past the
+  floor; it is now a usage error before anything is uploaded or deleted.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
