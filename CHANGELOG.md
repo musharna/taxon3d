@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Text→3D generators no longer land on the Image→3D board.** A new
+  generator is classified from its slug when the caller sets the output's
+  source after `register_output`, which `scripts/generate_api_text.py` does.
+  The slug keywords read `hunyuan`, `tripo` and `meshy` as Image→3D, so
+  `fal:hunyuan3d-v3-text`, `fal:meshy-v6-text`, both Tripo text slugs and
+  `replicate:hunyuan3d-3.1-text` were tagged `image_recon`, and the two Rodin
+  text slugs were left unclassified. A slug ending in `-text` (the
+  `TEXT_PROVIDERS` naming convention) is now `text_native`. An explicit source
+  prefix still takes precedence. Existing rows keep their tag until
+  `scripts/backfill_paradigms.py --commit` is run.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
