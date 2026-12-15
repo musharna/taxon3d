@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **The multi-view recon's view cache could mix two NVS runs, or crash on a
+  stray file.** `scripts/generate_multiview_recon.py` rewrote
+  `view_0..view_<n-1>.png` over the old cache and left any higher-numbered
+  view, so a `--refresh` that got fewer views, or a write that failed partway,
+  left a cache the next run fed to the paid reconstruction as one set. The
+  cache is now staged and swapped whole: a failed write keeps the old cache
+  and leaves no temp file. Any `view_*.png` that is not `view_<digits>.png`
+  (`view_final.png` crashed the read; `view_1_0.png` was read as view 10) is
+  no longer read as a view. A subject whose task is not in the database now
+  fails before the Replicate NVS call is paid for, the recon report counts
+  the providers skipped for a missing key (it always said 0), and one
+  subject's failure is printed against that subject while the others still
+  run, with exit status 1.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
