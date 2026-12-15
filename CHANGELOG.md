@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **The Mode-C labeler no longer loses saved labels when a save fails.**
+  `scripts/label_server.py` truncated its label store and then rewrote it row by
+  row, so an error partway through (a full disk, or a note like "café" under an
+  ASCII locale) left only the rows written so far and every earlier label was
+  gone. The store is now written to a temp file and renamed into place, so a
+  failed save keeps the previous file. That save now answers with a JSON error
+  the page shows; before, it was a plain-text 500 the page ignored, and the
+  label still counted as done although it never reached disk. A malformed
+  `/api/save` body is a 400 instead of a 500, a fractional or boolean
+  `output_id` (e.g. `1.9`, which was truncated to 1) is refused rather than
+  labelling another row, and a `--seed` path that does not exist is reported
+  instead of skipped in silence.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
