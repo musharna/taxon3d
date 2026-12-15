@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Volume ingest no longer hosts a mesh made from something that is not a scan.**
+  `volume_convert` read a single 2-D colour `.tif` (a photo or preview image,
+  shape rows × columns × 3) as a three-slice volume and turned it into a mesh;
+  it is now refused, as colour slices in a directory already were. A NIfTI
+  whose header gives a NaN or infinite voxel size came back as a GLB with NaN
+  or Infinity in its JSON chunk, which no viewer can parse; it is now refused.
+  A volume with NaN voxels is refused for those voxels instead of as
+  "threshold … outside volume range", and a sub-directory named like a slice
+  (`thumbnails.tif`) no longer makes a directory of slices unreadable. Each is
+  a `VolumeConvertError`, so `scripts/source_volumetric.py` skips that volume
+  and hosts the rest of the batch.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
