@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A seen 4-up ballot no longer retires a task that still has fresh ones.**
+  When a session had already been shown a task's least-sampled 4-up ballot,
+  the k-wise picker gave up on that paradigm group even if it held a fifth
+  model, or another output of one of the four, that made a ballot the session
+  had not seen, so the voter was moved to another task or dropped to a
+  pairwise ballot. It now serves the next least-sampled unseen 4-up ballot from
+  the same group first.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
