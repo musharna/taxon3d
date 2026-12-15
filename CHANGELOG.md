@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **The dataset's surface-topology columns misread several kinds of mesh.**
+  `outputs.jsonl` (`watertight`, `open_edge_fraction`, `boundary_loop_count`,
+  `topology_note`) is now measured on each GLB as its nodes place it. Before,
+  each mesh was read in its own local frame, so two leaves modelled at the
+  origin and placed apart were glued into one closed solid, and a mesh used by
+  several nodes counted once. A face whose corners merge to one point (a
+  zero-area sliver) no longer reads as a hole, or hides a real one. A tiny hole
+  in a mesh of millions of edges no longer rounds to `open_edge_fraction`
+  0.0. A hole that touches two other holes at single vertices is one hole,
+  not two. A face index past its vertex buffer is recorded as
+  `unreadable: face index N out of range for M vertices` instead of aborting
+  the whole export. A GLB of only polylines is noted `lines`, not
+  `point_cloud`.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
