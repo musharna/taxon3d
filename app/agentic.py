@@ -63,21 +63,29 @@ def _render_env(in_glb: str, out_png: str) -> dict:
 
 def render_glb_png(glb_path, *, blender_bin: str = "blender", timeout_s: int = 120) -> bytes:
     """Headless-Blender render of a GLB to PNG bytes (3/4 view, 512²). Raises RuntimeError on
-    any failure (non-zero exit, missing/empty output)."""
+    any failure (non-zero exit, missing/empty output, a Blender that hangs or cannot be started).
+    Blender's output is decoded with replacement, so a byte that is not UTF-8 cannot lose a render
+    that finished."""
     glb_path = str(glb_path)
     with tempfile.TemporaryDirectory() as td:
         script = Path(td) / "render.py"
         script.write_text(RENDER_SCRIPT)
         out_png = Path(td) / "out.png"
         cmd = [blender_bin, "--background", "--python", str(script)]
-        proc = subprocess.run(
-            cmd,
-            env=_render_env(glb_path, str(out_png)),
-            cwd=td,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                env=_render_env(glb_path, str(out_png)),
+                cwd=td,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"render failed: blender did not finish within {timeout_s}s") from e
+        except OSError as e:
+            raise RuntimeError(f"render failed: cannot execute {blender_bin!r}: {e}") from e
         if proc.returncode != 0 or not out_png.exists() or out_png.stat().st_size == 0:
             raise RuntimeError(f"render failed: rc={proc.returncode} {proc.stderr[-500:]}")
         return out_png.read_bytes()

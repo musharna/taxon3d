@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The agentic renderer's failures were not the `RuntimeError` it
+  promises.** `agentic.render_glb_png` raised `subprocess.TimeoutExpired`
+  for a Blender that hung, `FileNotFoundError` for one that could not be
+  started, and `UnicodeDecodeError` when Blender printed a byte that is not
+  UTF-8, which also threw away a render that had finished. A hang or a
+  missing Blender is now a `RuntimeError` naming it, and Blender's output is
+  decoded with replacement.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
