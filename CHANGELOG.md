@@ -582,6 +582,19 @@ design spec (internal).
   0.3 MB of mutation results, so the nightly of 2026-11-16 checked every mutant
   from scratch. No job caches pip downloads now (the install takes 20 s to
   5 min longer, by download speed), and a test fails if one turns it back on.
+- **A failed spotlight render no longer replaces the model's critic note.**
+  `scripts/render_spotlight.py` recorded a failed render by writing
+  `render failed: <exception>` into `Critique.critic_note`, which the public
+  spotlight page shows as the critique, and a later good render left it there.
+  The failure now sets `status="error"` and is printed to stderr with the
+  output id; a good render clears a note this script stored that way. One bad
+  output no longer stops the batch: an id with no output (the foreign key
+  refused the error row), a locked database, or a `Critique` row inserted at
+  the same moment by `render_thumbnails.py` each raised out of the loop. The
+  capture now finds GLBs whose file names hold `#`, `?`, `%`, `"` or `\`,
+  refuses a path outside the asset directory instead of rendering a different
+  file, and closes its page on a timeout and its browser, Playwright driver
+  and local server when the run ends.
 
 ## [0.2.0] - 2026-09-06
 
