@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`author_morphology_rubrics.py --commit` could leave the study DB half
+  loaded.** The trait gate the database write applies (`validate_trait`) ran
+  only as each taxon was written, after the taxa before it had been
+  committed, so one Wikidata value it refuses (a flower colour of "variable",
+  say) stopped the load with some taxa on the authored rubric and the rest
+  still on the literature one. Every trait is now checked before the first
+  write: a refused Wikidata value is dropped from its taxon and named on
+  stderr, and an authored trait the gate refuses still stops the run, now
+  with nothing written.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
