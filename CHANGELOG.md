@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The input grader read a 16-bit greyscale photo as a plain white background.**
+  Pillow's RGB conversion clips 16-bit samples at 255, so every level above
+  that read as white, and a busy background in a 16-bit greyscale PNG or TIFF
+  passed the background check and graded `good`. Those photos are now scaled
+  onto the 8-bit range before the corners are measured. The corner spread is
+  also measured in float64: in float32 a flat background on a large photo read
+  above 0 (0.02 at 48 MP, against the 0.12 threshold). Only the four corner
+  regions are converted to float now; the whole frame as float32 was 12 bytes
+  a pixel.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
