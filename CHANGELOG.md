@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **One bad recon output stopped the input-photo species backfill.**
+  `input_verify.scan_and_flag` (run by `scripts/verify_input_subjects.py`)
+  raised on the first output whose `meta_json` did not parse or was not a JSON
+  object, or whose input photo Pillow could not decode (an HTML error page, a
+  truncated or empty file, a decompression bomb). The dry run printed nothing,
+  and `--apply` rolled back every flag already recorded in that sweep. Such an
+  output is now logged at ERROR, naming it, and left out of the scan. Every
+  other output is still classified and flagged. A classifier failure that is
+  not about the photo, such as CUDA running out of memory, still stops the
+  scan.
+- **A taxon listed twice in a species panel was its own runner-up.**
+  `input_verify.verify_input_subject` passed a caller's panel to the
+  classifier with its duplicates. A claimed taxon listed twice therefore got a
+  margin of 0, and any `min_margin` refused a correct, confident match. A
+  duplicate also took a second share of the probability mass. Each taxon is
+  now classified once.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
