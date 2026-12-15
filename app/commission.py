@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import trimesh
 
@@ -141,7 +142,8 @@ def _final_exception_line(error: str) -> str:
     real = [ln for ln in lines if "@@BIO3D_MODEL_ERROR@@" not in ln]
     for ln in reversed(real):
         head = ln.split(":", 1)[0].strip()
-        if ("Error" in head or "Exception" in head) and head.replace(".", "").isalnum():
+        name = head.replace(".", "").replace("_", "")
+        if ("Error" in head or "Exception" in head) and name.isalnum():
             return ln
     return real[-1] if real else ""
 
@@ -224,15 +226,31 @@ def openrouter_complete(
     raise RuntimeError("openrouter_complete: max_retries must be >= 1")
 
 
+def _carries_password(value: str) -> bool:
+    """True if `value` is a URL with a password in it (`scheme://user:pw@host`, `redis://:pw@h`).
+
+    A credentialed URL is a secret whatever its variable is called: BIO3D_PUBLIC_DATABASE_URL and
+    BIO3D_REDIS_URL are not named like one, and the name check alone handed both to the model."""
+    if "://" not in value or "@" not in value:
+        return False
+    try:
+        return urlsplit(value).password is not None
+    except ValueError:  # malformed (an unclosed IPv6 bracket): cannot tell, so keep it from the
+        return True  # untrusted script; a value with no "://" or no "@" never gets here
+
+
 def _sandbox_env(out_glb, base_env=None) -> dict:
     """Environment for the untrusted bpy subprocess: inherit the parent env MINUS any
-    secret-looking vars (name contains KEY/TOKEN/SECRET/PASSWORD, or is BIO3D_DATABASE_URL),
-    then inject OUT_GLB. Keeps PATH/HOME/etc. so Blender still runs."""
+    secret-looking vars (name contains KEY/TOKEN/SECRET/PASSWORD, or is BIO3D_DATABASE_URL, or
+    the value is a URL carrying a password), then inject OUT_GLB. Keeps PATH/HOME/etc. so Blender
+    still runs."""
     src = os.environ if base_env is None else base_env
     out = {
         k: v
         for k, v in src.items()
-        if k not in _SECRET_ENV_EXACT and not any(m in k.upper() for m in _SECRET_ENV_MARKERS)
+        if k not in _SECRET_ENV_EXACT
+        and not any(m in k.upper() for m in _SECRET_ENV_MARKERS)
+        and not _carries_password(v)
     }
     out["OUT_GLB"] = str(out_glb)
     return out
@@ -296,7 +314,7 @@ def preflight_sandbox(
     cmd = [*(sandbox_prefix or []), blender_bin, "--version"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    except FileNotFoundError as e:
+    except OSError as e:  # missing, not executable, not a binary: the same stop as run_bpy's
         raise HarnessError(f"sandbox preflight: cannot execute {cmd!r} — {e}") from None
     except subprocess.TimeoutExpired:
         raise HarnessError(f"sandbox preflight: {cmd!r} hung past 60s") from None
@@ -346,7 +364,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 GEN, OUT = os.environ["GEN_SCRIPT"], os.environ["OUT_GLB"]
 
 try:
-    src = open(GEN).read()
+    src = open(GEN, encoding="utf-8").read()
     exec(compile(src, "gen.py", "exec"), {"__name__": "__main__", "__file__": GEN})
 except SystemExit:
     pass  # a script calling sys.exit() after building its scene is fine
@@ -404,21 +422,38 @@ def run_bpy(
     tests run bare.
 
     Status is one of: ok | script_error (the model's code raised) | invalid_mesh (it ran and built
-    nothing) | timeout | error (Blender itself died)."""
+    nothing) | timeout | error (Blender itself died).
+
+    Text crosses the process boundary as UTF-8 both ways, whatever the locale: the script is
+    written as UTF-8 and the runner reads it so, and the child's output is decoded with
+    replacement, because it is the untrusted script's to fill. A strict decode turned one stray
+    byte into an exception that run_batch filed as a dispatch failure. Any GLB already at
+    `out_glb` is removed first: run_with_repair hands every round the same path, and a run that
+    exports nothing must not be scored on the mesh an earlier round left there."""
     out_glb = Path(out_glb)
     prefix = list(sandbox_prefix or [])
     start = time.monotonic()
+    out_glb.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as td:
         script_path = Path(td) / "gen.py"
-        script_path.write_text(script_text)
+        # surrogatepass: a lone surrogate cannot be UTF-8, so the runner's read fails on it and
+        # the run is the model's script_error, instead of the write raising out of the harness.
+        script_path.write_text(script_text, encoding="utf-8", errors="surrogatepass")
         runner_path = Path(td) / "runner.py"
-        runner_path.write_text(RUNNER_SRC)
+        runner_path.write_text(RUNNER_SRC, encoding="utf-8")
         env = _sandbox_env(out_glb)
         env["GEN_SCRIPT"] = str(script_path)
         cmd = [*prefix, blender_bin, "--background", "--python", str(runner_path)]
         try:
             proc = subprocess.run(
-                cmd, env=env, cwd=td, capture_output=True, text=True, timeout=timeout_s
+                cmd,
+                env=env,
+                cwd=td,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_s,
             )
         except subprocess.TimeoutExpired:
             return {
@@ -502,17 +537,42 @@ def run_with_repair(
     return {"run": run, "script": script, "rounds": rounds, "status_oneshot": status_oneshot}
 
 
+# A fence tagged as Python, in any of the spellings models use (```py, ```Python, ```python3),
+# optionally followed by an info string, and a CRLF line end. Only `python` with LF used to count,
+# so ```py was read as no fence at all and its tag line was handed to Blender as line 1.
+_PY_FENCE = re.compile(
+    r"```[ \t]*(?:python|py)3?(?:[ \t][^\n]*)?\r?\n(.*?)```", re.DOTALL | re.IGNORECASE
+)
+# Any closed block (tag captured) and any unclosed opener. A tag never holds whitespace or a
+# backtick, so a closing fence is never read as the opening of the next block.
+_ANY_FENCE = re.compile(r"```[ \t]*([^\s`]*)[^\n`]*\n(.*?)```", re.DOTALL)
+_OPEN_FENCE = re.compile(r"```[^\n`]*\n(.*)", re.DOTALL)
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
 def extract_script(text: str) -> str:
-    """Pull the Python script out of a chat completion. Prefer a CLOSED ```python fenced
-    block; if the model opened a fence but never closed it (truncation / unterminated output),
-    still strip the opening fence line and take the rest — otherwise the literal ```python line
-    lands in the script and it dies on line 1. No nested/ambiguous quantifiers."""
+    """Pull the Python script out of a chat completion.
+
+    Prefer a CLOSED block fenced as Python (```python, ```py, ```Python3, CRLF or LF); then the
+    first closed block with no tag; then the first closed block of any tag. If the model opened a
+    fence but never closed it (truncation / unterminated output), still strip the opening fence
+    line and take the rest — otherwise the literal fence line lands in the script and it dies on
+    line 1. With no fence at all, the whole reply is the script.
+
+    A lone surrogate (half of a pair split by truncation, decoded from a JSON escape) becomes
+    U+FFFD: it cannot be encoded as UTF-8, so it would fail the script's write to the sandbox and
+    the attempt's write to the database, which aborted the whole batch."""
     if not text:
         return ""
-    m = re.search(r"```(?:python)?[ \t]*\n(.*?)```", text, re.DOTALL)
+    text = _LONE_SURROGATE.sub("\ufffd", text)
+    m = _PY_FENCE.search(text)
     if m:
         return m.group(1).strip()
-    m2 = re.search(r"```(?:python)?[ \t]*\n(.*)", text, re.DOTALL)
+    blocks = list(_ANY_FENCE.finditer(text))
+    if blocks:
+        untagged = [b for b in blocks if not b.group(1)]
+        return (untagged or blocks)[0].group(2).strip()
+    m2 = _OPEN_FENCE.search(text)
     if m2:
         return m2.group(1).strip()
     return text.strip()

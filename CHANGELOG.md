@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **Commission harness: edge inputs no longer score the model for our failure.**
+  A script fenced as ```` ```py ````, ```` ```Python ```` or ```` ```python3 ````, or
+  with CRLF line ends, kept its fence line and failed on line 1 as the model's
+  `script_error`. A non-Python block before the script made the parser return the
+  prose between them. Both now read the script. One non-UTF-8 byte in the
+  script's output, or a non-ASCII character in the script under a non-UTF-8
+  locale, raised out of the sandbox and the cell was counted as
+  `dispatch_failed` (no row, re-billed on every resume). The sandbox now
+  passes text as UTF-8 both ways. A lone surrogate in a reply crashed the
+  attempt's database write and aborted the whole batch; it is now U+FFFD. A
+  run that exported nothing was scored on a GLB an earlier repair round left at
+  the same path; that file is now removed before each run. Any environment
+  variable whose value is a URL carrying a password (such as
+  `BIO3D_PUBLIC_DATABASE_URL` or `BIO3D_REDIS_URL`) is no longer passed to the
+  untrusted script. A Blender that is not executable now fails the preflight as
+  a `HarnessError`, the same way a missing one does.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
