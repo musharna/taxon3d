@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **Two input-advisor runs started together no longer crash each other.**
+  `scripts/advise_inputs.py` seeds `plant_morphology` on every run, and the
+  seed read each subject and then inserted it if missing, so when a second
+  run committed the same subject in between, the first died on the
+  `subject_slug` UNIQUE constraint and lost every row it had added. Each
+  insert now runs in its own SAVEPOINT; a subject another run created first
+  is re-read and reconciled like an existing row (notes kept, form set to the
+  seed and counted only if it differed).
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
