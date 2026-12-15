@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/prune_study_snapshots.py` could delete the only copy of a vote.**
+  It built its SQLite URI from the raw path, so a `%`, `#` or `?` in a name
+  made it read a different file (or create a stray empty one) and then delete
+  the file it had not read; with no live DB in `--study-dir` it created an
+  empty `arena-study.db`. It read the live DB without its WAL, so a vote a
+  destructive step had just deleted still counted as held and the `PRE-`
+  snapshot holding it was removed. It ignored a non-empty rollback journal
+  (a `cp` taken mid-transaction), and it recognised the live DB by name, so
+  the file behind a symlinked `arena-study.db` could be pruned as a
+  snapshot. All four now protect the snapshot or refuse. One file it cannot
+  stat or delete is reported as `FAILED` and the run goes on, exiting 1,
+  where it used to abort the run and lose the report of what it had already
+  deleted.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
