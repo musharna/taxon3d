@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/commission_arena.py` refuses arguments that billed calls for
+  nothing.** `--timeout 0` (or negative) made every sandboxed run time out
+  before Blender started, so each cell billed its unaided and repair calls and
+  was recorded as the model timing out; it is now refused at the parser, as
+  are a negative `--max` or `--max-repairs`. A model named twice in `--roster`
+  is now one contestant: the plan counted its cells twice, and a cell whose
+  first call failed to dispatch was billed again in the same run.
+  `--rerun-failed-of P` with `--protocol P` (the default `repair`) skipped
+  every cell it selected and exited 0; it is now an error asking for a fresh
+  `--protocol`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
