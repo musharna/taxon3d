@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **A few `.env` lines stopped every script from starting, or loaded under the
+  wrong name.** `app.config` loads the repo's `.env` at import. A line with no
+  name (`=value`) or a NUL byte raised from `os.environ` after the lines above
+  it were already set; such a line is now skipped and the rest of the file
+  loads. A UTF-8 byte-order mark (Windows editors write one) became part of
+  the first variable's name, and `export<TAB>KEY=…` loaded as a variable named
+  `export\tKEY`; both now load as `KEY`, and the database guard now sees a
+  database variable written either way. A value holding a form feed, NEL,
+  U+2028 or another non-newline separator was cut short there; only a newline
+  ends a line now. A worktree whose `.git` file holds a relative `gitdir:`
+  (`git worktree add --relative-paths`) found the main checkout's `.env`
+  relative to the current directory instead of the worktree, and a checkout
+  directory whose name is not valid UTF-8 raised `UnicodeDecodeError`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
