@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Organ-fidelity rescoring keeps promoted scores and no longer stops on one bad card.**
+  On the public instance, where scoring is off, `/admin/rescore` stored "scoring disabled"
+  as every structure-known output's error, so it overwrote every promoted organ-fidelity
+  score with an error and an empty fidelity. It now leaves them alone and says in the
+  `organ` tally (`disabled`) that scoring is off. On a scoring instance, a
+  `/score_structure` answer whose `botanical_fidelity` was a word or a list, or whose
+  `n_attributes` did not fit a 64-bit integer, made the database write fail and stopped the
+  rescore (a 500) for every output after it. List-shaped `attributes` were stored and then
+  broke the `/benchmark` page. These answers, and fidelities outside [0, 1] (which used to be
+  shown), are now recorded as that one output's error. An error row no longer keeps the
+  fidelity of an earlier run, which the difficulty scorecard went on counting.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
