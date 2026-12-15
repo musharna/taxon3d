@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **The wave report missed a top voter just over the 20% threshold.**
+  `scripts/analyse_wave.py` compared the pre-registered 20% dominance
+  threshold against `top_voter_share` after rounding it to three places, so a
+  voter holding 81 of 404 ballots (20.05%) rounded to 0.200 and the report
+  printed no warning. The threshold is now judged on the unrounded share and
+  carried in a new `top_voter_above_threshold` field of `analyse()`'s result;
+  `top_voter_share` itself is unchanged.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
