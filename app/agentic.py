@@ -14,11 +14,12 @@ import tempfile
 import time
 from pathlib import Path
 
+from .commission import _SECRET_ENV_EXACT as _SECRET_EXACT
+from .commission import _SECRET_ENV_MARKERS as _SECRET_MARKERS
 from .commission import build_prompt, extract_script
 from .organ_inventory import inventory_for
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-_SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 # Trusted (our own) headless render: import the GLB at IN_GLB, frame all mesh geometry with a
 # 3/4 camera + sun over a dark world, render a 512² PNG to OUT_PNG. Uses Blender's default engine.
@@ -55,7 +56,13 @@ bpy.ops.render.render(write_still=True)
 
 
 def _render_env(in_glb: str, out_png: str) -> dict:
-    env = {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in _SECRET_MARKERS)}
+    """The render child's environment: the parent's minus every name the generation sandbox drops
+    (commission._sandbox_env), since it imports a GLB a model authored, plus IN_GLB and OUT_PNG."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in _SECRET_EXACT and not any(m in k.upper() for m in _SECRET_MARKERS)
+    }
     env["IN_GLB"] = in_glb
     env["OUT_PNG"] = out_png
     return env

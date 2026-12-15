@@ -17,6 +17,11 @@ design spec (internal).
   UTF-8, which also threw away a render that had finished. A hang or a
   missing Blender is now a `RuntimeError` naming it, and Blender's output is
   decoded with replacement.
+- **The agentic render child was handed the database URL.**
+  `agentic._render_env` dropped names containing KEY, TOKEN, SECRET or
+  PASSWORD but passed `BIO3D_DATABASE_URL`, which carries the database
+  password and which the generation sandbox drops by name. The render imports
+  a GLB a model wrote, so it now uses the sandbox's own list.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
