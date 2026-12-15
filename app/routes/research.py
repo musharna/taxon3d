@@ -241,8 +241,13 @@ def api_traits(db: Session = Depends(get_db)):
         # whole endpoint over one rubric. Its entry carries no traits and an error naming it.
         try:
             traits = json.loads(r.traits_json or "[]")
+            problem = (
+                None if isinstance(traits, list) else f"is a {type(traits).__name__}, not a list"
+            )
         except json.JSONDecodeError as e:
-            msg = f"trait rubric {r.id} ({r.taxon!r}): traits_json is not valid JSON ({e})"
+            problem = f"is not valid JSON ({e})"
+        if problem is not None:  # a non-list was served as the rubric's traits
+            msg = f"trait rubric {r.id} ({r.taxon!r}): traits_json {problem}"
             logger.error("/api/traits.json: %s", msg)
             rubrics.append({"taxon": r.taxon, "task_id": r.task_id, "traits": None, "error": msg})
             continue
