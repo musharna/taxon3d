@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The Helios textured-leaf pass refuses a GLB it would have corrupted.**
+  `scripts/helios_glb.force_mask_alpha` rewrote a truncated GLB under a
+  header claiming it was whole, re-chunked a glTF 1.0 binary with the 2.0
+  layout, and wrote a NaN or infinite `alpha_cutoff` as the non-JSON tokens
+  `NaN`/`Infinity`; each is now a `ValueError`, as are short input and
+  malformed material JSON (before: `struct.error`, `AttributeError`). An
+  invalid cutoff is refused before Blender runs. A Blender binary that exists
+  but cannot be executed raises `BlenderUnavailable`, and non-UTF-8 Blender
+  stderr no longer hides Blender's error behind a `UnicodeDecodeError`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
