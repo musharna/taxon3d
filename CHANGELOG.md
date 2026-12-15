@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A taxon listed twice in a species panel was its own runner-up.**
+  `species_id.classify_species` sent each copy to the softmax, so the
+  duplicated taxon's probability was split between them and its margin was 0:
+  a photo the model read as the claimed taxon by 3:1 came back with prob 0.43
+  and failed `species_matches` for any `min_margin` above 0. A taxon is now
+  classified once, and `zero_shot` scores a repeated label once, so its values
+  sum to 1. Two different taxa that the template renders as the same prompt
+  (a template with no `{}`) used to tie and rank in panel order, which passed
+  the claim whenever it came first; they now raise a `ValueError` naming both,
+  as does an empty panel, before the model runs.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
