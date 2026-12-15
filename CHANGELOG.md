@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **`promote_generators.py` no longer misfiles or drops rows when ids
+  disagree.** A generator the target already held under another id had its
+  outputs written with the source id, credited to whatever generator the target
+  keeps there; a source id the target uses for another slug passed the dry-run
+  and then died on a raw `IntegrityError`. A target commission attempt with the
+  same id but another generator made the source's attempt be skipped as
+  "already promoted", so a failed attempt could vanish and inflate pass@1, and a
+  failed attempt on a task the target lacks was written as an orphan. Each case
+  now stops the run, dry-run included, with a `PromoteError` naming the
+  generator, row or task. A missing `--source` or `--target` path is an error
+  instead of a new empty database file; the source is opened read-only, and an
+  apply holds the target's write lock from its checks to its commit. An
+  unclassified output-referencing table whose key is not called `output_id`, or
+  any table whose name needs quoting, no longer crashes the run.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
