@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **The CLIP/BioCLIP probe reads each domain's verdict off that domain's items.**
+  `scripts/probe_clip_bioclip.py` scored the render GO/NO-GO over photo items
+  too: photo BioCLIP never predicts `wrong_species`, so every photo labelled
+  `wrong_species` was a render false negative (a perfect render result read as
+  recall 0.50 and NO-GO, and a run with no renders printed a NO-GO instead of
+  NO DATA), and render hits counted as in-domain photo results. One unreadable
+  asset or VLM error now fails only that item, which is named and listed in the
+  report, and the run exits 1 after writing it, where it used to abort with no
+  report after the paid calls. A `--runid` that cannot name one file (a `/`, a
+  NUL, over 255 bytes, or not UTF-8) is refused before any model loads, and a
+  render item with `"shown_as": null` is checked against its own taxon, not
+  "None".
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
