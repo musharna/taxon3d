@@ -10,6 +10,27 @@ design spec (internal).
 
 ### Fixed
 
+- **A public bundle with 4-up ballot votes could not be imported.** Each
+  comparison resolved from a 4-up ballot carries `ballot_id`, a foreign key to
+  `kballot`, and `scripts/export_public.py` never shipped that table. An import
+  into a database that enforces foreign keys, which the public Postgres
+  instance does, refused the whole bundle. The bundle now carries the ballots
+  behind the comparisons it ships, and no others.
+- **The export's reference-gallery copy follows the manifest the app reads.** A
+  gallery `manifest.json` that parsed but was not a list either crashed the
+  export with a bare `TypeError` (`null`) or shipped an empty gallery without a
+  word (an object). It now fails as an unreadable manifest that names the
+  taxon. A `file` entry that is absolute or climbs out with `..` could copy
+  another taxon's photo, one its own manifest withholds, into the bundle. It is
+  now skipped with a warning. A `file` in a subfolder, a key the app already
+  serves, crashed the export and now ships.
+- **The export no longer dies or leaves partial files while staging meshes.**
+  Stamping the LOD flag on a `meta_json` that was valid JSON but not an object
+  raised `TypeError` partway through the asset loop. When gltf-transform failed
+  after writing part of its output, the half-written `*.tmpdraco.glb` or
+  `*.lod.glb` stayed under `assets/`, which the importer uploads in full. The
+  export still stops on that failure, but it now removes the partial file.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
