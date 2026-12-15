@@ -73,9 +73,7 @@ def test_generate_blender_main_succeeds_when_ingest_succeeds(monkeypatch, tmp_pa
     strict=True,
     reason="generate_blender.main() exits 0 when every ingest raised (hosted=0, errors=N)",
 )
-def test_generate_blender_main_exits_nonzero_when_every_asset_fails(
-    monkeypatch, tmp_path, capsys
-):
+def test_generate_blender_main_exits_nonzero_when_every_asset_fails(monkeypatch, tmp_path, capsys):
     def boom(db, **kw):
         raise ValueError(f"bad glb {kw['title']}")
 
@@ -125,9 +123,7 @@ def test_fetch_benchmarks_main_records_a_fetched_entry(monkeypatch, tmp_path):
     strict=True,
     reason="fetch_benchmarks.main() exits 0 when every download failed and nothing was fetched",
 )
-def test_fetch_benchmarks_main_exits_nonzero_when_every_fetch_fails(
-    monkeypatch, tmp_path, capsys
-):
+def test_fetch_benchmarks_main_exits_nonzero_when_every_fetch_fails(monkeypatch, tmp_path, capsys):
     def refused(url, timeout):
         raise OSError("connection refused")
 
