@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The hero bake no longer shrinks a twinned point cloud to a few points.**
+  `hero_points.largest_component` sized its link distance from the median
+  distance to each point's nearest other point. When most points had an exact
+  twin (split mesh vertices, repeated scan returns) that median was 0, so only
+  twins were linked: one connected 1,200-point cloud was "isolated" to 4
+  points. The spacing is now measured between distinct positions, and a cloud
+  with no twins is isolated exactly as before. In the same module, a POSITION
+  accessor narrower than VEC3 and a JSON chunk nested past the parser's depth
+  are now a `MalformedGLB` naming the fault, not a two-column "positions"
+  array or a `RecursionError`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
