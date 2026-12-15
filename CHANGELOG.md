@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **A model's share card no longer fails on a line break in its name, and no
+  longer denies votes the model has.** `GET /og/models/{slug}.png` answered
+  500 when the model name or method held a line feed (PIL refuses to measure
+  it) or another paragraph separator such as a CR (raqm's layout fails); the
+  leaderboard card did the same for its scope label. Each card line is now
+  drawn with its whitespace collapsed to single spaces. A model whose votes
+  had produced no rank yet (a "both bad" vote counts as a vote but never
+  enters the Bradley–Terry fit) read "No blind votes yet" on its card and in
+  its og:description; it now states the vote count and that there is no rank
+  yet. One vote or one model now reads "1 blind human vote" and "1 model
+  ranked", the unrated card's evidence line is cut to the card's width like
+  every other line, `og.fit_font` no longer returns a size below its floor
+  when the size span is odd, and with no DejaVu font installed the cards keep
+  their font sizes (PIL's default face at the requested size, with a logged
+  warning) instead of drawing every line at 10px.
+
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
