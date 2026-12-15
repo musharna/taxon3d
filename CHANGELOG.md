@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The completeness validation misread two kinds of human note.**
+  `scripts/validate_completeness.py` derives its human ground truth by finding
+  keywords in the calibration notes. Two cases went wrong. First, a keyword was
+  also found inside a longer "-less" word, so "just leafless sticks" (bare
+  stems) was labelled an isolated organ instead of a partial organism, and
+  "junk / fruitless" was labelled an isolated organ instead of a fragment.
+  Second, a note whose words were separated by a doubled space, a line break or
+  a non-breaking space matched nothing, so that output was dropped from the
+  evaluation set. Now a keyword followed by "less" is not matched, and any run
+  of whitespace is read as a single space.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a

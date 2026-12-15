@@ -18,6 +18,8 @@ isolated-organ recall are experimental (small per-class n in the calibration cor
 
 from __future__ import annotations
 
+import re
+
 from app.calibration import cohens_kappa
 
 # Incompleteness keyword table over the REAL human-note vocabulary. Order matters: the FIRST
@@ -59,6 +61,13 @@ _KEYWORDS = [
     ),
 ]
 
+# Each bucket's keywords as one pattern. A keyword that runs on into "less" is the organ's
+# ABSENCE ("just leaf" inside "just leafless sticks", "/ fruit" inside "junk / fruitless"), the
+# opposite of what the keyword names, so it does not match there.
+_PATTERNS = [
+    (cat, re.compile("|".join(re.escape(k) + "(?!less)" for k in kws))) for cat, kws in _KEYWORDS
+]
+
 
 def map_note_to_category(human_verdict: str, note: str) -> str | None:
     """Map a human note to an INCOMPLETENESS category, or None (drop).
@@ -67,12 +76,13 @@ def map_note_to_category(human_verdict: str, note: str) -> str | None:
     "whole plant" note; it is assigned in `gt_by_output` from a `present_correct` trait verdict.
     `human_verdict` is folded into the searched text for robustness but the corpus's verdict
     tokens ("present_correct"/"absent"/"not_assessable") contain no keyword, so only the note
-    drives the mapping."""
-    text = f"{human_verdict} {note}".lower()
-    if not text.strip():
+    drives the mapping. Runs of whitespace (a doubled space, a line break or a non-breaking
+    space in a CSV cell) read as one space, the spacing the keywords are written with."""
+    text = " ".join(f"{human_verdict} {note}".lower().split())
+    if not text:
         return None
-    for cat, kws in _KEYWORDS:
-        if any(k in text for k in kws):
+    for cat, pattern in _PATTERNS:
+        if pattern.search(text):
             return cat
     return None  # trait-quibble / ambiguous -> drop from the eval set
 
