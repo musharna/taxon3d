@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/generate_lpy.py` cleans up after itself and reports an L-Py
+  python it cannot start.** Every run left its `lpy_*` work directory (the
+  OBJ and MTL) in the system temp dir, whether it succeeded or failed; it is
+  now removed on every path. A `--lpy-python` (or `LPY_ENV_PYTHON`) that
+  exists but cannot be run, such as a directory or a file without the exec
+  bit, ended in a `PermissionError` traceback; it is now reported as
+  `lpy run failed: …` with exit code 1, as a missing one already was.
+  `ingest_lpy(limit=…)` refuses a negative limit with a `ValueError`;
+  before, `limit=-1` silently dropped the last OBJ.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
