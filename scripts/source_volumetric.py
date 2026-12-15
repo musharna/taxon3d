@@ -21,6 +21,28 @@ from app.models import Task  # noqa: E402
 from app.sourcing import VOLUMETRIC_DATASETS  # noqa: E402
 from app.volume_convert import VolumeConvertError  # noqa: E402
 
+# Every extension the converter reads, matched without regard to case (app.volume_convert
+# lowercases the suffix before dispatching on it). Longest first, so .nii.gz is stripped whole.
+VOLUME_SUFFIXES = (".nii.gz", ".tiff", ".nii", ".tif")
+
+
+def _volume_id(path) -> str:
+    """The volume's file name without its volume extension: 'root_07.nii.gz' -> 'root_07'.
+    Path.stem drops only the last suffix, which left '.nii' on every gzipped NIfTI."""
+    name = Path(path).name
+    for suffix in VOLUME_SUFFIXES:
+        if name.lower().endswith(suffix) and len(name) > len(suffix):
+            return name[: -len(suffix)]
+    return Path(path).stem
+
+
+def find_volumes(root: Path) -> list[str]:
+    """Every path under root, recursively and in path order, named with a volume extension.
+    The extension is matched in any case, as the converter reads it: a scanner's 'SCAN.NII.GZ'
+    or 'ROSE.TIF' is a volume. A directory so named is listed too, as the converter reads a
+    directory of TIFF slices."""
+    return sorted(str(p) for p in root.rglob("*") if p.name.lower().endswith(VOLUME_SUFFIXES))
+
 
 def ingest_volumetric(
     db,
@@ -30,23 +52,32 @@ def ingest_volumetric(
     to_glb,
     score_fn=None,
     task_title,
-    modality="MRI",
+    modality=None,
     depiction="root_system",
     limit=5,
 ) -> dict:
     """Host each volume as source=`<modality.lower()>:<dataset>` on the subject task.
 
+    modality defaults to the dataset's own (VOLUMETRIC_DATASETS[dataset]['modality']), so a CT
+    dataset is hosted as 'ct:...' unless the caller says otherwise.
     depiction labels what the volume shows (e.g. 'root_system' for root MRI, 'whole_plant' for a
-    whole-plant CT) — drives the spotlight grouping + which outputs are GT-scorable."""
+    whole-plant CT) — drives the spotlight grouping + which outputs are GT-scorable.
+    limit caps how many of volume_paths are converted, the first ones in order: 0 or more, or
+    None for all of them."""
     meta_d = VOLUMETRIC_DATASETS[dataset]
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be 0 or more, got {limit}")
+    if modality is None:
+        modality = meta_d["modality"]
     source = f"{modality.lower()}:{dataset}"
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_depiction": {}}
     for path in list(volume_paths)[:limit]:
-        vid = Path(path).stem
+        vid = path
         try:
+            vid = _volume_id(path)
             try:
                 glb = to_glb(path)
             except VolumeConvertError as e:
@@ -58,6 +89,9 @@ def ingest_volumetric(
                 task_id=task.id,
                 generator_slug=source,
                 generator_name=meta_d["name"],
+                # Passed, not assigned afterwards: the generator's paradigm is classified from
+                # it (-> capture_scan), and the output is created with it.
+                source=source,
                 data=glb,
                 ext="glb",
                 title=f"{meta_d['name']} — {vid}",
@@ -70,7 +104,7 @@ def ingest_volumetric(
                     "not a polished asset",
                 },
             )
-            out.source = source
+            out.source = source  # an existing duplicate keeps the current provenance too
             out.license = meta_d["license"]
             out.attribution = meta_d["attribution"]
             out.external_url = meta_d["url"]
@@ -102,7 +136,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dataset", default="ipk-barley-mri", choices=sorted(VOLUMETRIC_DATASETS))
     ap.add_argument("--task", default=BARLEY_TITLE, help="subject task title to attach to")
-    ap.add_argument("--modality", default="MRI")
+    ap.add_argument(
+        "--modality", default=None, help="source prefix (default: the dataset's own, e.g. CT)"
+    )
     ap.add_argument(
         "--depiction", default="root_system", help="what the volume shows (e.g. whole_plant)"
     )
@@ -112,14 +148,14 @@ def main() -> int:
     ap.add_argument("--step", type=int, default=1, help="marching-cubes downsample stride")
     ap.add_argument("--limit", type=int, default=1)
     args = ap.parse_args()
+    if args.limit < 0:
+        ap.error(f"--limit must be 0 or more, got {args.limit}")
 
     root = Path(args.dir)
     if not root.exists():
         print(f"volume dir not found: {root}")
         return 1
-    vols = sorted(
-        str(p) for ext in ("*.nii", "*.nii.gz", "*.tif", "*.tiff") for p in root.rglob(ext)
-    )
+    vols = find_volumes(root)
     if not vols:
         print(f"no .nii/.nii.gz/.tif volumes under {root}")
         return 1
