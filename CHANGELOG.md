@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **The SQLite schema self-heal is atomic and safe to run from two processes.**
+  Rebuilding a pre-protocol `commission_attempt` table committed its rename
+  before copying the rows, so a copy that failed (for example on a legacy row
+  whose task had been deleted, which the app's foreign-key enforcement
+  refused) left every row in `commission_attempt_stale` behind an empty table
+  that later boots treated as current. The rebuild now runs in one
+  transaction with foreign-key checks suspended, as SQLite's table-rebuild
+  procedure requires: such rows are carried across, and any other failure
+  leaves the DB as it was. The table and column heal now holds the write lock
+  from its first check to its last change, so an app and a script booting on
+  one stale file no longer fail with "duplicate column name" or "table
+  already exists". A column added by the heal now gets the index its model
+  declares. A text default is written as a SQL literal rather than with
+  Python's `repr()`, which doubled backslashes and wrote newlines as `\n`.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
