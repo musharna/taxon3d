@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **A commissioned GLB holding a line primitive kept its stray floor.** The
+  scenery-floor strip `commission.run_bpy` applies (`app.mesh_subject`) read
+  `.bounding_box` off every placed geometry. trimesh loads a glTF LINES
+  primitive (Blender's loose edges) as a `Path3D`, which has none. So such a
+  scene raised `AttributeError`, the run logged "scenery strip failed" and the
+  `Plane`/`Soil` slab stayed in the output humans and the judge score. A mesh
+  with no vertices crashed the same way, and so did a flat point cloud named
+  like scenery. Every geometry type is now measured, and only triangle meshes
+  can be floors. Four further fixes in the same module:
+  - A mesh in the file that no node places no longer counts as "kept", so a
+    floor under nothing else is not stripped into an empty render.
+  - The scenery-name match is exact and ASCII, so `Plane\n` and `ſoil` no
+    longer match.
+  - `strip_named_geometry_from_glb` refuses a bare string of names instead of
+    stripping single-letter geometries, and reports a repeated name once.
+  - A failed rewrite no longer leaves `<name>.glb.tmp` beside the GLB.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
