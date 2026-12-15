@@ -10,6 +10,30 @@ design spec (internal).
 
 ### Fixed
 
+- **One malformed stored JSON value no longer takes down a whole board or ballot.**
+  A commission attempt whose `mesh_stats_json` parsed to a list, string or
+  number answered 500 on `/procedural` and `/api/procedural.json` for every
+  model; it is now that model's named median error, as an unparseable one
+  already was. A scope row whose `parts_json` was not a list of part names
+  crashed trait scoring and the procedural board (a number) or was read one
+  character at a time (a string); it is now logged and that output reads as
+  not scoped yet. An output of a taxon that shows its input photo whose
+  `meta_json` was not an object, or whose `input_image` was not a string,
+  answered 500 on every ballot of that taxon; that output's photo is now
+  skipped and the ballot is served.
+- **Kingdom boards printed vote counts as decimals before the first
+  recompute.** The live kingdom board showed "3.0" in the Votes column and
+  "27.0 more votes → firm", where the cached board shows 3. Both paths now
+  give the count.
+- **Two generators could share one display label.** Same-named generators
+  are told apart by the end of their slug, and two slugs can share that end
+  (`xfrog-rose`, `sketchfab-rose`). Both read "Rose · rose", and `/models`,
+  which matches rows by this label, showed one generator's numbers on the
+  other's card. Such pairs now show their full slugs.
+- **`/difficulty` kept a re-tiered task's votes in its old tier.** The
+  per-tier judge ranking was memoised on the judge votes alone, so after a
+  task's difficulty tier changed it stayed in the old tier until a judge vote
+  landed or the process restarted. The tier map is now part of the memo key.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
