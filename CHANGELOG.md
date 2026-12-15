@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The Study A′ power script refuses inputs it used to answer wrongly.**
+  `scripts/paper/aprime_power.py` turned a positive effect into a negative
+  one when the baseline rate was above its 0.999 ceiling, and returned NaN
+  for a baseline outside (0, 1) or a visual-arm rate at or below 0 (or raised
+  `ZeroDivisionError` at a baseline of exactly 1). These are now a
+  `ValueError` naming the input. A simulated wave with both arms constant at
+  the same value returned a NaN p-value; it is now 1.0. `power` with
+  `n_sims < 1` divided by zero or returned -0.0, and `--sims 0` crashed
+  mid-run; both are now refused up front. `solve_voters` returned the first
+  grid point reaching the target rather than the smallest when the grid was
+  not sorted. The module docstring no longer documents a `--check-glmm`
+  option that never existed. Results for valid inputs are unchanged, bit for
+  bit.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
