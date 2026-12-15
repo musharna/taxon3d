@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The calibration sampler is deterministic on every engine and no longer dies on a
+  repeat.** `build_calibration_set` shuffled active tasks in whatever order the database
+  returned them, so on Postgres the same seed could draw a different set; tasks are now
+  read in id order. A negative `n_per_criterion` drew every pair but the last few (it
+  sliced from the end) and is now a `ValueError`, raised before anything is deleted. A
+  criterion listed twice, or a `replace=False` run whose draw met a pair already kept,
+  aborted the whole build on the `uq_calibration_pair` constraint. A repeated criterion is
+  now drawn once, and a pair already kept is skipped and not counted as created.
+- **A stray vote winner no longer counts as a "second".** `calibration.canonical_label`
+  read any winner other than `a`, `tie` or `bad` (for example `"A"`, `""` or `None`) as
+  slot `b`, so a corrupt vote quietly shifted the human-vs-judge kappa and the judge's flip
+  rate. It now raises `ValueError`. The kappa and the flip rate skip only the pair or swap
+  group holding such a vote, log it at ERROR, and score the rest.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
