@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **One unwritable completeness row no longer loses the whole scoring batch.**
+  `scripts/score_completeness.py` and `score_completeness_from_sheets.py`
+  wrote no row until the final commit, so an output deleted while the batch
+  ran was reported as scored, and then the commit failed and discarded every
+  row in the batch (each one a paid VLM call). Each output's row is now written
+  as it is scored; that output is reported as an error and the rest are kept.
+- **The recon-reliability flag now fires at exactly its threshold.** A taxon
+  whose text→3D and recon means differ by exactly the threshold (0.7 against
+  0.3 at the default 0.4) was not flagged on `/difficulty`,
+  `/api/difficulty.json`, `scripts/flag_recon_reliability.py` or the export
+  advisory, because of floating-point rounding. Taxa with equal gaps are now
+  listed by name rather than in an order that changed between processes.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
