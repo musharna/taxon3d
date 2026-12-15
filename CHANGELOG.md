@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **Concurrent arena requests no longer 500 in the vote-integrity layer.**
+  The in-process rate limiter's periodic sweep iterated its key map while
+  other request threads added to it, so a vote could fail with "dictionary
+  changed size during iteration"; the captcha cache could raise `KeyError`
+  when a full cache evicted a session between two steps of one lookup; and
+  two concurrent first requests from one new session could both insert its
+  `voter_session` row, failing the second with an integrity error and losing
+  its vote. The limiter and the cache now hold a lock, and the row insert
+  runs in a savepoint that reads back the row the other request created.
+- **A session cookie can no longer spend another client's per-IP budget.**
+  The per-session vote limit used the session cookie verbatim as its key, so
+  a cookie set to `ip:<address>` drew down that address's vote, ballot or
+  submission budget. Session keys now carry their own `vote:sid:` namespace.
+- **A sub-second `BIO3D_VOTE_RATE_WINDOW` no longer breaks the Redis limiter.**
+  It truncated the window to 0 seconds and divided by zero on every request
+  (a negative window set a negative TTL, which deletes the counter). Redis
+  windows are now at least one second.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
