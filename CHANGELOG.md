@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/score_semantic.py`: a stopped run left its renderer running, and
+  failures were counted but never named.** Each render runs in its own session
+  so a wedge can be killed as a group, which also meant the terminal's Ctrl-C
+  never reached it: stopping the script left the render and its Chromium
+  running with no parent. The group is now killed whenever the wait ends
+  without an exit code, not only on the timeout. A chunk's failed outputs are
+  now printed to stderr with their errors (`failed: output 12: RuntimeError(...)`);
+  before, a run exiting 1 said only `+1 err`. `--limit -N` scored every output
+  but the last N; a negative limit is now refused (exit 2). A
+  `BIO3D_RENDER_TIMEOUT_S` of 0 or below killed every uncached render as
+  wedged at once; it is now refused at start with an error naming the variable.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
