@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **The judge capture loaded the wrong mesh, or none, for some GLB paths.**
+  `scripts/judge_capture.py` put the GLB's path into the page's URL and HTML
+  as it was, so a file name holding `#`, `?`, `%`, a quote or a backslash made
+  the page fetch another file under that name's prefix (a different mesh,
+  silently) or nothing, and wait out the 120 s load timeout; a path whose `..`
+  climbed out of the asset root rendered a file of the same name inside it.
+  The path is now percent-encoded per segment, a path outside the root the
+  server serves is a `ValueError`, and a missing GLB is a `FileNotFoundError`
+  at once, not a timeout. The server answers connections in parallel, so one
+  idle connection cannot hold the page. A factory that fails to start the
+  browser stops the server and Playwright it had started, and the returned
+  `capture_multi` has a `close()` that stops all three.
 - **`scripts/archive/verify_viewer_controls.py` passes a working toolbar and
   reports every failure.** A default local boot is the internal instance,
   which gives each slot a third button (the curator's ⚑ flag), and the script
