@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **The Mode-C calibration CSV round-trip (`scripts/calibration_labels.py`).**
+  `ingest` read a labelled sheet saved with a byte-order mark (Excel's "CSV
+  UTF-8", many editors) as a sheet with no `output_id` column and died with
+  `KeyError`; it now reads UTF-8 with or without the mark. `export` wrote the
+  CSV in the locale's encoding, so under an ASCII locale a taxon such as
+  `Musa × paradisiaca` crashed it mid-file; it now always writes UTF-8.
+  `export` sampled every judge's verdicts, so one trait two judges had seen
+  could be shown to the labeller twice and counted twice against the one
+  verdict `ingest` pairs with; it now samples only `judge.JUDGE_MODEL`'s.
+  `--classes "color, habit"` silently sampled no habit rows; names are now
+  stripped, and a name that matches nothing is warned about. One rubric whose
+  `traits_json` did not parse, or held an entry with no key or a non-string
+  `expected`, aborted the whole export; that rubric's part is now named on
+  stderr, its verdicts are left out and counted, and the rest is sampled.
+
 - **Rubric authoring's Wikidata tier found nothing, and one bad trait stopped
   the run.** `scripts/build_trait_rubrics.py` looked the taxon up as
   `'Zea mays'@en`, but Wikidata stores taxon names (P225) as plain strings,
