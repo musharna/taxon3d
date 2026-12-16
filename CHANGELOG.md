@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **One unjudgeable Wikidata value no longer stops the morphology rubric load.**
+  `build_morphology_rubric` checked only the authored traits for judgeability,
+  so a Wikidata value such as "variable" or a blank label came back in the
+  rubric (and could take the dedup slot of an authored trait).
+  `scripts/author_morphology_rubrics.py --commit` then raised in
+  `upsert_rubric` partway through its per-taxon loop, after earlier taxa had
+  been written. That one db-tier trait is now logged at ERROR and dropped; the
+  rest of the taxon's rubric is kept.
 - **Semantic scoring kept paying for renders and VLM calls after losing its
   database.** When the database connection dropped part-way through a
   `scripts/score_semantic.py` chunk, `semantic.evaluate_outputs` recorded the
