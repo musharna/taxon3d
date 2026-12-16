@@ -212,7 +212,9 @@ def test_filling_a_slot_twice_is_refused(mem, monkeypatch):
     # The same slot delivered a second time (a retried request) must not overwrite the first.
     with pytest.raises(ingest.IngestError, match=r"^Submission slot is no longer reserved\.$"):
         submissions.create_submission(mem, t.id, "gen-y", b"OTHER", session_id="s-fill", slot=slot)
-    assert (sub.generator_slug, len(saved)) == ("gen-x", 2)  # bytes stored, row untouched
+    # The row is untouched, and since PR #399 the refusal comes before the upload is stored, so
+    # no orphan blob is written either.
+    assert (sub.generator_slug, len(saved)) == ("gen-x", 1)
 
 
 @pytest.mark.xfail(
