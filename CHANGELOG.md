@@ -10,6 +10,24 @@ design spec (internal).
 
 ### Fixed
 
+- **Rubric authoring's Wikidata tier found nothing, and one bad trait stopped
+  the run.** `scripts/build_trait_rubrics.py` looked the taxon up as
+  `'Zea mays'@en`, but Wikidata stores taxon names (P225) as plain strings,
+  which a language-tagged literal never matches, so every `--live` run (and
+  `scripts/author_morphology_rubrics.py --commit`) got an empty db tier
+  without a word. The name is now a plain, escaped literal, and when two items
+  share the name only the cited item's properties are read. A source trait
+  that fails validation (an unjudgeable quote such as "glandular trichomes",
+  a missing field, a value of the wrong type) is now dropped and named on
+  stderr; before, it raised out of the build and stopped the run with every
+  later taxon unwritten. A taxon may name itself in its own rubric
+  ("arabidopsis" for *Arabidopsis thaliana*), as `build_morphology_rubric`
+  already allowed. `upsert_rubric` refuses a rubric that repeats a trait key.
+  ghostcite output of the wrong shape (no findings list, `with_doi` sent as
+  text) is a tool error, no longer a verified citation, and a ghostcite
+  timeout fails that one citation instead of the run. `--dry-run`'s
+  `est. LLM calls` no longer counts a result with nothing to cite. A citation
+  URL that cannot be probed is named on stderr.
 - **A model's share card no longer fails on a line break in its name, and no
   longer denies votes the model has.** `GET /og/models/{slug}.png` answered
   500 when the model name or method held a line feed (PIL refuses to measure
