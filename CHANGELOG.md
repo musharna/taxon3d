@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/score_structure_batch.py` commits per output and refuses when scoring is off.**
+  The batch committed once at the end, so an interrupted run stored nothing (and
+  `--only-missing` had nothing to resume from) and the SQLite write lock was held from
+  the first output's write through every later scorer call. Each output's row is now
+  committed as it is written. With an empty `BIO3D_RECON_SCORER_URL` the run used to
+  store an `error` row over every procedural output's existing score; it now exits 2
+  before opening the database. `--max` counted outputs whose organ record could not be
+  read toward the scorer-call cap, though the scorer was never called for them; it now
+  counts scorer calls only, and a negative `--max` is rejected rather than scoring
+  nothing. One output whose row cannot be stored is counted under `errors` and the run
+  continues.
 - **`scripts/ingest_synthetic_plants.py`: one bad GLB no longer loses the run.**
   The first GLB that could not be parsed (or had no geometry, or was blocked
   by a corrupt row) stopped the script with a traceback. The GLBs it had
