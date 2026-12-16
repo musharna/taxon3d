@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The Hugging Face export no longer drops a task over a space, or leaves a half-written tree.**
+  `scripts/export_hf_dataset.py --tasks "Fern, Moss"` asked for the task `" Moss"`, which
+  matched nothing, so Moss silently fell out of the dataset and the export reported success.
+  Names in `--tasks` and `--generators` are now trimmed and empty ones dropped. A `--dry-run`
+  now refuses a cleared output whose mesh file is missing, as the real run always did, and one
+  refusal names every missing mesh. A real run that fails partway (a missing mesh, a full disk)
+  now removes the files it wrote, so a retry no longer hits the "non-empty directory" refusal.
+  The dataset card quotes each viewer config name, so YAML cannot read a table name as a
+  boolean or null.
 - **Default timestamps are stored as UTC on every database.** The default
   behind every `created`, `updated`, `computed` and auto-hide `hidden_at`
   column produced a timezone-aware value, while the columns store naive UTC.
