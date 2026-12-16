@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/add_reference_photo.py` writes a photo and its record whole or not at all.**
+  With several destinations it checked each one only as it reached it, so a
+  clash in the second refused after the first was already written, and a
+  destination named twice refused itself after writing. It now checks every
+  destination first, writes a repeated one once, and a failure part-way takes
+  back what it wrote. Without `--force` a photo or record that appears after the
+  check is refused instead of overwritten. A taxon that is empty, has edge
+  whitespace or holds a path separator is refused (it wrote outside the
+  reference folder, or a record that cleared a different file name than the
+  photo). A missing `--image` is refused before any folder is made, and
+  `--force` with `--image` pointing at the photo already ingested rewrites the
+  record instead of failing with `SameFileError`.
 - **The wave report missed a top voter just over the 20% threshold.**
   `scripts/analyse_wave.py` compared the pre-registered 20% dominance
   threshold against `top_voter_share` after rounding it to three places, so a

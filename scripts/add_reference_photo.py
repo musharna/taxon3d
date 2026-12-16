@@ -27,6 +27,18 @@ from app.licensing import REDISTRIBUTABLE_LICENSES, normalize_license
 from app.reference_provenance import _REQUIRED
 
 
+def _check_taxon(taxon: str) -> None:
+    """The taxon becomes the stem of two file names in each destination, so it must be one plain
+    stem. A separator wrote the pair outside the destination (or into a subfolder the
+    `*_ref*.json` scan never reads), and edge whitespace wrote a record whose `file` the gate reads
+    stripped, so it cleared a name that is not the photo's."""
+    if not taxon or taxon != taxon.strip() or any(c in taxon for c in ("/", "\\", "\x00")):
+        raise ValueError(
+            f"taxon {taxon!r} is not a plain file-name stem (empty, edge whitespace, a path "
+            "separator or a NUL)"
+        )
+
+
 def write_reference_photo(
     *,
     taxon: str,
@@ -41,6 +53,14 @@ def write_reference_photo(
     dest_dirs: list[Path],
     force: bool = False,
 ) -> Path:
+    """Copy `image_path` to `{taxon}_ref_clean.jpg` and write `{taxon}_ref.json` in every one of
+    `dest_dirs`, returning the photo's path in the first. Every input is checked, and without
+    `force` every target in every destination, before anything is written; a destination named
+    twice is written once. Without `force` a target that appears after that check is refused,
+    not overwritten, and a failure part-way removes the files this call created."""
+    _check_taxon(taxon)
+    if not dest_dirs:
+        raise ValueError("dest_dirs is empty: there is nowhere to write the photo and its record")
     norm = normalize_license(license_)
     if norm not in REDISTRIBUTABLE_LICENSES:
         raise ValueError(
@@ -64,29 +84,61 @@ def write_reference_photo(
         raise ValueError(f"sidecar missing required fields: {sorted(missing)}")
     if not all(str(sidecar[k]).strip() for k in ("author", "attribution", "title", "subject")):
         raise ValueError("author/attribution/title/subject must all be non-empty")
+    if not image_path.is_file():
+        raise FileNotFoundError(f"reference photo {image_path} does not exist or is not a file")
 
-    first_jpg = None
+    # House convention: one record per taxon, named {taxon}_ref.json, whose `file` field points at
+    # the actual {taxon}_ref_clean.jpg image. Clearance follows that `file` field, so the record
+    # covers only the photo it names.
+    jpg_name, sidecar_name = f"{taxon}_ref_clean.jpg", f"{taxon}_ref.json"
+    dirs: list[Path] = []
+    seen: set[Path] = set()
     for d in dest_dirs:
-        d.mkdir(parents=True, exist_ok=True)
-        jpg = d / f"{taxon}_ref_clean.jpg"
-        # House convention: one record per taxon, named {taxon}_ref.json, whose `file` field
-        # points at the actual {taxon}_ref_clean.jpg image. Clearance follows that `file` field,
-        # so the record covers only the photo it names.
-        sidecar_path = d / f"{taxon}_ref.json"
-        # Guard the SIDECAR path too (not just the image): a taxon may already have a curated
-        # original {taxon}_ref.json (e.g. morel_ref.json = Philip Precey/iNat/CC0) even when no
-        # _ref_clean.jpg exists yet — writing unconditionally would silently destroy that
-        # provenance record. Refuse without force if EITHER target exists.
-        if not force and (jpg.exists() or sidecar_path.exists()):
+        if d.resolve() not in seen:
+            seen.add(d.resolve())
+            dirs.append(d)
+
+    # Guard the SIDECAR path too (not just the image): a taxon may already have a curated original
+    # {taxon}_ref.json (e.g. morel_ref.json = Philip Precey/iNat/CC0) even when no _ref_clean.jpg
+    # exists yet — writing unconditionally would silently destroy that provenance record. Refuse
+    # without force if EITHER target exists in ANY destination, before writing to any of them:
+    # checked per destination inside the write loop, a clash in the second left the first written.
+    if not force:
+        clash = [p for d in dirs for p in (d / jpg_name, d / sidecar_name) if p.exists()]
+        if clash:
             raise FileExistsError(
-                f"{jpg} or {sidecar_path} exists — use force=True to overwrite (this can replace a "
-                f"curated original {taxon}_ref.json provenance record)"
+                f"{', '.join(map(str, clash))} exists — use force=True to overwrite (this can "
+                f"replace a curated original {sidecar_name} provenance record); nothing was written"
             )
-        shutil.copyfile(image_path, jpg)
-        sidecar_path.write_text(json.dumps(sidecar, indent=2))
-        first_jpg = first_jpg or jpg
-    assert first_jpg is not None
-    return first_jpg
+
+    payload = json.dumps(sidecar, indent=2)
+    created: list[Path] = []
+    try:
+        for d in dirs:
+            d.mkdir(parents=True, exist_ok=True)
+            jpg, sidecar_path = d / jpg_name, d / sidecar_name
+            if force:
+                # The photo already in place (a re-run to correct the record) is not copied onto
+                # itself, which shutil refuses with SameFileError before the record is rewritten.
+                if not (jpg.exists() and jpg.samefile(image_path)):
+                    shutil.copyfile(image_path, jpg)
+                sidecar_path.write_text(payload, encoding="utf-8")
+                continue
+            # Exclusive create: a target that appeared since the check above (another ingest, a
+            # checkout landing mid-copy) is refused, not overwritten.
+            with open(image_path, "rb") as src, open(jpg, "xb") as out:
+                created.append(jpg)
+                shutil.copyfileobj(src, out)
+            with open(sidecar_path, "x", encoding="utf-8") as out:
+                created.append(sidecar_path)
+                out.write(payload)
+    except BaseException:
+        # Take back what this call created, so a failure leaves no photo without its record. Only
+        # files created here: under force an overwritten file has no earlier copy to restore.
+        for p in created:
+            p.unlink(missing_ok=True)
+        raise
+    return dirs[0] / jpg_name
 
 
 def main() -> int:
