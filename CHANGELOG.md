@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **The VLM judge's batch run no longer repeats a comparison or judges a stale sheet.**
+  `scripts/judge_vlm.py --batch` queued every unjudged work row, so the calibration
+  ladder's multi4 rows, which the full grid also emits, went into a batch twice: in
+  one batch the Message Batches API refuses the repeated `custom_id` and the whole run
+  stops, and across batches the vote was written twice. A task id given twice to
+  `--tasks` was also walked twice. Each ordered comparison is now queued and written
+  once. A contact sheet whose re-render failed was read from the stale file still on
+  disk and judged; the run now counts it as that pair's render error. A missing task
+  or criterion in a batch run is that row's error instead of stopping the run.
+  `--dry-run` without `--sample` was ignored and the paid run went ahead; it is now
+  refused before any client is built.
 - **A public deploy booted with an empty base URL.** The start-up guard
   refused only the localhost default, so `BIO3D_PUBLIC_BASE_URL` set to
   `""`, whitespace or `/` started a public instance whose canonical links,
