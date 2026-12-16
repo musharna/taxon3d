@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Hugging Face sign-in checks the provider's response before storing it.**
+  A username claim that was not a string (a number, list or object) made
+  `/auth/callback` a 500; it is now skipped for the next claim. A `null` or
+  empty `access_token` was accepted and sent on as `Bearer None`; it is now
+  a login error. A subject that was not a string or integer was stringified
+  into the account id, so every `"sub": true` was the same account; it is
+  now refused. A subject longer than the 64-character `user.hf_id` column
+  is refused rather than cut, and a username longer than 128 characters is
+  cut to its column, which Postgres enforces and SQLite does not.
+
 - **A GLB colour channel that is not a finite number no longer crashes or
   flips the untextured flag.** `texture_audit.is_geometry_only_glb`, which
   `scripts/flag_untextured.py` uses to keep flat grey blobs out of the Mode-A
