@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/archive/strip_default_cube.py` deletes only the startup cube.**
+  It measured each `Cube`/`Cube.NNN` mesh in its own local frame, so a cube
+  primitive a model had moved or scaled with its object transform (a pot, a
+  soil slab) was taken for the startup cube and deleted; it now measures every
+  instance where the scene places it. A GLB holding a point cloud crashed it,
+  and one unreadable or unverifiable file stopped the whole run: that file is
+  now reported on stderr and left as it was, the rest are processed, and the
+  exit status is 1. A failed rewrite no longer leaves a `.glb.tmp` behind, and
+  an existing backup holding a different file is no longer overwritten.
 - **One unreadable Objaverse row stopped the whole license backfill.**
   `scripts/backfill_licenses.py` read each Objaverse row's `meta_json` with
   `json.loads(...).get(...)`, so one row whose meta was not valid JSON, was
