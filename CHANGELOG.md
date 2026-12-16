@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Text→3D generators were filed on the image-reconstruction board.**
+  `scripts/generate_api_text.py` set an output's `api:text:` source after
+  registering it, so the generator's paradigm was chosen from its slug alone,
+  and the Hunyuan3D, Tripo and Meshy text slugs read as `image_recon`. A
+  paradigm that is not blank is never healed later, so those generators stayed
+  on the wrong board. The source is now passed at registration and they are
+  `text_native`. Generators created before this fix keep their paradigm until
+  `scripts/backfill_paradigms.py --commit` is run. In the same script, one
+  taxon whose subject task is missing no longer stops the run for the
+  others: it is skipped and named, and the run exits 1.
 - **The CLIP/BioCLIP probe reads each domain's verdict off that domain's items.**
   `scripts/probe_clip_bioclip.py` scored the render GO/NO-GO over photo items
   too: photo BioCLIP never predicts `wrong_species`, so every photo labelled
