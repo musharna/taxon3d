@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/submit_indexnow.py` submits the URLs the sitemap names, and one bad entry no
+  longer stops the run.** The sitemap was read with a text match, so a URL containing `&`
+  (written as `&amp;` in the XML) was submitted in its escaped form, and a `<loc>` spread over
+  several lines or held in a CDATA section was skipped without a message. The sitemap is now
+  parsed as XML, and a URL listed twice is submitted once. A `<loc>` that is not an absolute
+  http(s) URL, a host whose key file is missing, and a network error on one batch each used to
+  end the whole run, usually with nothing submitted. Now that entry, host or batch is reported
+  and skipped, the rest is submitted, and the exit status is 1. The key file is checked on the
+  host the API will check (each URL's own host, which can differ from `--base-url`). A key file
+  that is empty, an HTML page, or not 8–128 characters of `[a-zA-Z0-9-]` is refused with a
+  message naming the file; before, the run either crashed with a `ValueError` blaming the
+  local env var or got a 403 from the API. `--dry-run` no longer shows `...` after a list of
+  five URLs or fewer. A `--base-url` without `http(s)://` is a usage error, not a traceback.
+
 - **Asset storage: keys outside the asset root, unescaped URLs and half-written
   files.** The local backend joined a key onto `ASSET_DIR` without checking it,
   so an absolute key or one with `..` read or wrote outside the asset
