@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/archive/rerun_cube_only_agentic.py` keeps one bad target from
+  breaking the run.** It failed to start since its move into `archive/`
+  (`No module named 'scripts'`). With SQLite's foreign keys on, deleting a
+  cube-only output that something still references (a score or a vote) was
+  refused and aborted the run after earlier targets' GLBs had been moved
+  away, which left live rows pointing at missing files. One regeneration
+  that raised, or one unreadable GLB, also aborted every later target. Such
+  targets are now held untouched and reported (exit status 1), and the rest
+  go ahead. A target with no taxon is no longer deleted and sent to a model
+  as species `None`. Every row sharing a target's asset path is cleared, not
+  only the first. The Blender preflight runs before anything is deleted. The
+  pre-delete DB snapshot reads the path from the URL and opens the source
+  read-only, so a missing path or a non-SQLite URL refuses instead of
+  "backing up" an empty file. The target manifest is written atomically.
+
 - **The calibration sampler is deterministic on every engine and no longer dies on a
   repeat.** `build_calibration_set` shuffled active tasks in whatever order the database
   returned them, so on Postgres the same seed could draw a different set; tasks are now
