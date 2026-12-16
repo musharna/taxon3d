@@ -64,9 +64,13 @@ def _upload_assets(b: Path, storage: StorageBackend, *, attempts: int = 4) -> di
     record — and the only recovery on offer was to re-upload everything that had already
     landed, plus re-run the row import, because the two phases were welded together.
 
-    So: `exists()` makes the pass resumable (re-running costs a HEAD per object, not a PUT), and
+    So: `size()` makes the pass resumable (re-running costs a HEAD per object, not a PUT), and
     the retry loop keeps a transient network fault from ending the run at all. Together they
     make the upload converge on a bad link instead of merely being likely to survive one.
+
+    The HEAD is retried as well as the PUT. It crosses the same link, and the S3 backend's
+    `size()` re-raises every fault that is not a 404 — so a retry around the PUT alone still let
+    one corrupted record on a HEAD end the run.
     """
     sent = skipped = replaced = 0
     for rel, p in _bundle_assets(b):
@@ -75,28 +79,33 @@ def _upload_assets(b: Path, storage: StorageBackend, *, attempts: int = 4) -> di
         # exists()-only check skips every one of them, reports success, and changes nothing.
         # That would have silently discarded a 9.1x recompression of the whole corpus.
         local_size = p.stat().st_size
-        remote_size = storage.size(rel)
+        remote_size = _retrying(lambda: storage.size(rel), f"HEAD {rel}", attempts)
         if remote_size == local_size:
             skipped += 1
             continue
         if remote_size is not None:
             replaced += 1
-        for attempt in range(1, attempts + 1):
-            try:
-                storage.save(rel, p.read_bytes())
-                sent += 1
-                break
-            except Exception as e:  # noqa: BLE001 — any transport fault is worth one more try
-                if attempt == attempts:
-                    raise
-                delay = 2**attempt
-                print(
-                    f"upload {rel} failed ({type(e).__name__}: {e}); "
-                    f"retry {attempt}/{attempts - 1} in {delay}s",
-                    file=sys.stderr,
-                )
-                time.sleep(delay)
+        _retrying(lambda: storage.save(rel, p.read_bytes()), f"upload {rel}", attempts)
+        sent += 1
     return {"uploaded": sent, "already_present": skipped, "replaced": replaced}
+
+
+def _retrying(op, what: str, attempts: int):
+    """Run `op()` up to `attempts` times with exponential backoff; re-raise the last fault."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return op()
+        except Exception as e:  # noqa: BLE001 — any transport fault is worth one more try
+            if attempt >= attempts:
+                raise
+            delay = 2**attempt
+            print(
+                f"{what} failed ({type(e).__name__}: {e}); "
+                f"retry {attempt}/{attempts - 1} in {delay}s",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+    raise ValueError(f"attempts must be >= 1, got {attempts}")
 
 
 def sync_id_sequences(conn) -> dict[str, int]:
@@ -184,27 +193,39 @@ def import_bundle(
     counts = {}
     if rows:
         eng = create_engine(database_url, future=True, **engine_kwargs(database_url))
-        Base.metadata.create_all(eng)
-        with Session(eng) as s:
-            for model in EXPORT_MODELS:  # FK-safe order
-                name = model.__tablename__
-                if name in BOARD_CACHE_TABLES:
-                    continue  # handled below by replace_board_caches (natural-key tables)
-                for d in tables.get(name, []):
-                    s.merge(model(**_coerce_datetimes(model, d)))  # merge = idempotent by PK
-                counts[name] = len(tables.get(name, []))
-            s.commit()
-        # After the referenced rows (generator, criterion) exist, so the FKs resolve.
-        counts.update(replace_board_caches(eng, tables))
-        # Must run AFTER the merges land: explicit-id inserts leave every sequence behind, and
-        # the next organic insert would collide. Reported so an import that silently fixed a
-        # lagging sequence is visible in the output rather than invisible.
-        with eng.begin() as conn:
-            synced = sync_id_sequences(conn)
-        if synced:
-            counts["sequences_synced"] = len(synced)
+        # Disposed on every path: the pool otherwise keeps a connection open after the import
+        # (a live server session on Postgres), and on failure the caller never sees `eng`.
+        try:
+            counts.update(_import_rows(eng, tables))
+        finally:
+            eng.dispose()
 
     counts.update(_upload_assets(b, storage))
+    return counts
+
+
+def _import_rows(eng, tables: dict) -> dict:
+    """Merge every non-board table, reload the board caches, then resync id sequences."""
+    counts = {}
+    Base.metadata.create_all(eng)
+    with Session(eng) as s:
+        for model in EXPORT_MODELS:  # FK-safe order
+            name = model.__tablename__
+            if name in BOARD_CACHE_TABLES:
+                continue  # handled below by replace_board_caches (natural-key tables)
+            for d in tables.get(name, []):
+                s.merge(model(**_coerce_datetimes(model, d)))  # merge = idempotent by PK
+            counts[name] = len(tables.get(name, []))
+        s.commit()
+    # After the referenced rows (generator, criterion) exist, so the FKs resolve.
+    counts.update(replace_board_caches(eng, tables))
+    # Must run AFTER the merges land: explicit-id inserts leave every sequence behind, and
+    # the next organic insert would collide. Reported so an import that silently fixed a
+    # lagging sequence is visible in the output rather than invisible.
+    with eng.begin() as conn:
+        synced = sync_id_sequences(conn)
+    if synced:
+        counts["sequences_synced"] = len(synced)
     return counts
 
 

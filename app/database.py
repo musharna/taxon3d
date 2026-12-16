@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import logging
+import math
+import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from . import config
@@ -67,6 +71,10 @@ if config.DATABASE_URL.startswith("sqlite"):
 _session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
 
 _schema_ready = False
+# Serialises the first heal across threads: FastAPI's threadpool (or a script's workers) can open
+# their first sessions at the same moment, and every one of them used to run init_db() at once.
+# Re-entrant so a heal that itself opens a session cannot deadlock on it.
+_schema_lock = threading.RLock()
 
 
 def _ensure_schema_once() -> None:
@@ -79,8 +87,11 @@ def _ensure_schema_once() -> None:
     global _schema_ready
     if _schema_ready:
         return
-    init_db()
-    _schema_ready = True
+    with _schema_lock:
+        if _schema_ready:  # another thread healed it while this one waited
+            return
+        init_db()
+        _schema_ready = True
 
 
 def SessionLocal(*args, **kwargs) -> Session:
@@ -104,6 +115,65 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
+@contextmanager
+def _sqlite_schema_txn(bind) -> Iterator[Connection]:  # noqa: ANN001
+    """One SQLite write transaction around a schema check AND the change it decides on.
+
+    pysqlite opens a transaction only before INSERT/UPDATE/DELETE, so without this every DDL
+    statement here autocommitted on its own. Two consequences, both seen: a rebuild whose row copy
+    failed had already committed its RENAME and CREATE, stranding the rows in the stale table
+    behind an empty one the next boot took as current; and two processes healing one file both
+    read "missing" and both altered, the second dying on "duplicate column name" or "table
+    already exists". BEGIN IMMEDIATE takes the write lock before the first read (busy_timeout
+    makes a second healer wait for it, then see the healed schema), and any failure rolls the
+    whole heal back.
+
+    Foreign-key enforcement is suspended for the transaction, as SQLite's documented table-rebuild
+    procedure requires: the rows being moved were written before enforcement existed, and a legacy
+    row whose parent was deleted must be carried across, not abort the rebuild. It is a
+    per-connection setting that cannot change inside a transaction, so it is switched off before
+    BEGIN and back on after, before the connection returns to the pool.
+
+    Given a Connection, the caller already owns the transaction and it is used as-is."""
+    if isinstance(bind, Connection):
+        yield bind
+        return
+    with bind.connect() as conn:
+        fk_on = bool(conn.exec_driver_sql("PRAGMA foreign_keys").scalar())
+        if fk_on:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        conn.commit()  # end SQLAlchemy's autobegun (driver-level empty) transaction
+        try:
+            with conn.begin():
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                yield conn
+        finally:
+            if fk_on:
+                conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+                conn.commit()
+
+
+def _default_sql(value) -> str | None:  # noqa: ANN001
+    """The SQL literal for a scalar Python column default, or None when it has none.
+
+    Not repr(): Python's string syntax is not SQL's. repr() doubled every backslash, wrote a
+    newline as the two characters `\\n`, and turned a str-enum default into `<Kind.X: 'x'>`, a
+    syntax error. SQL needs only the single quote doubled. bool is tested before int because it
+    is one; enum members go through their int/float/str base. Non-finite floats and strings
+    holding NUL have no literal that ALTER TABLE ... DEFAULT accepts, so they count as no default."""
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, int):
+        return str(int(value))
+    if isinstance(value, float):
+        return repr(float(value)) if math.isfinite(value) else None
+    if isinstance(value, str):
+        if "\x00" in value:
+            return None
+        return "'" + str.replace(value, "'", "''") + "'"
+    return None
+
+
 def _ensure_columns(engine) -> None:  # noqa: ANN001
     """create_all does not add columns to existing tables; diff EVERY model table against the DB
     and ADD any missing additive column so a pre-existing / restored SQLite DB self-heals on boot.
@@ -112,10 +182,17 @@ def _ensure_columns(engine) -> None:  # noqa: ANN001
     voter_session.user_id (and hidden_at, generator.paradigm before it) break the app on a stale
     DB. Only columns that can be added safely are healed: a NULLABLE column, or one with a scalar
     Python default (embedded as a literal DEFAULT so a NOT NULL column is fillable). A NOT NULL
-    column with only a callable/no default needs a real migration and is logged, not force-added."""
+    column with only a callable/no default needs a real migration and is logged, not force-added.
+
+    A healed column also gets the non-unique indexes the model declares over it: create_all builds
+    a table's indexes only when it builds the table, so without this a healed DB silently lacked
+    them. A UNIQUE index over a healed column is logged, not built: every existing row holds the
+    same default, so it could only fail.
+
+    Takes an engine (own write transaction, see _sqlite_schema_txn) or a Connection already in one."""
     from . import models  # noqa: F401  (registers tables on Base.metadata)
 
-    with engine.begin() as conn:
+    with _sqlite_schema_txn(engine) as conn:
         db_tables = {
             r[0] for r in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'")
         }
@@ -123,17 +200,14 @@ def _ensure_columns(engine) -> None:  # noqa: ANN001
             if table.name not in db_tables:
                 continue  # a wholly-missing table is create_all's job, not ours
             have = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table.name})")}
+            added: set[str] = set()
             for col in table.columns:
                 if col.name in have:
                     continue
-                coltype = col.type.compile(engine.dialect)
-                dflt = getattr(col.default, "arg", None)
-                if isinstance(dflt, bool):
-                    default_sql = f" DEFAULT {1 if dflt else 0}"
-                elif isinstance(dflt, (int, float)):
-                    default_sql = f" DEFAULT {dflt}"
-                elif isinstance(dflt, str):
-                    default_sql = f" DEFAULT {dflt!r}"
+                coltype = col.type.compile(conn.dialect)
+                literal = _default_sql(getattr(col.default, "arg", None))
+                if literal is not None:
+                    default_sql = f" DEFAULT {literal}"
                 elif col.nullable:
                     default_sql = ""
                 else:
@@ -147,7 +221,22 @@ def _ensure_columns(engine) -> None:  # noqa: ANN001
                 conn.exec_driver_sql(
                     f"ALTER TABLE {table.name} ADD COLUMN {col.name} {coltype}{default_sql}"
                 )
+                added.add(col.name)
                 logger.info("self-healed missing column %s.%s", table.name, col.name)
+            for idx in table.indexes:
+                idx_cols = {c.name for c in idx.columns}
+                if not idx_cols & added or not idx_cols <= have | added:
+                    continue
+                if idx.unique:
+                    logger.warning(
+                        "schema drift: unique index %s covers self-healed column(s) %s — needs a "
+                        "migration, not building it",
+                        idx.name,
+                        ", ".join(sorted(idx_cols & added)),
+                    )
+                    continue
+                idx.create(bind=conn, checkfirst=True)
+                logger.info("self-healed missing index %s", idx.name)
 
 
 def _ensure_commission_attempt_identity(engine) -> None:  # noqa: ANN001
@@ -165,13 +254,18 @@ def _ensure_commission_attempt_identity(engine) -> None:  # noqa: ANN001
     legacy rows are the evidence for why the protocol changed, and a migration that dropped them to
     make room would be deleting the finding.
 
+    Atomic: the check and the whole rebuild run in one write transaction with foreign-key
+    enforcement suspended (see _sqlite_schema_txn), so a copy that fails leaves the stale table
+    exactly as it was for the next boot to retry, and a legacy row whose parent row is gone is
+    carried across like any other.
+
     Idempotent: a DB whose unique index already spans protocol is left untouched."""
     from . import models  # noqa: F401  (registers the table on Base.metadata)
 
     name = "commission_attempt"
     table = Base.metadata.tables[name]
     stale_name = f"{name}_stale"
-    with engine.begin() as conn:
+    with _sqlite_schema_txn(engine) as conn:
         tables = {
             r[0] for r in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'")
         }
@@ -226,14 +320,21 @@ def ensure_schema(target_engine=None) -> None:  # noqa: ANN001
 
     Gating inside ensure_schema rather than at the call site is deliberate: every entry point —
     app boot, promotion scripts, tests — reaches the schema through this one function, so the fix
-    holds for all of them and a future caller cannot reintroduce the crash by forgetting."""
+    holds for all of them and a future caller cannot reintroduce the crash by forgetting.
+
+    On SQLite all three steps share one write transaction (_sqlite_schema_txn): each one checks
+    the schema and then changes it, and two processes doing that on one file at once used to
+    collide ("table ... already exists", "duplicate column name")."""
     from . import models  # noqa: F401  (import registers models on Base.metadata)
 
     eng = target_engine if target_engine is not None else engine
-    Base.metadata.create_all(bind=eng)
-    if eng.dialect.name == "sqlite":
-        _ensure_columns(eng)
-        _ensure_commission_attempt_identity(eng)
+    if eng.dialect.name != "sqlite":
+        Base.metadata.create_all(bind=eng)
+        return
+    with _sqlite_schema_txn(eng) as conn:
+        Base.metadata.create_all(bind=conn)
+        _ensure_columns(conn)
+        _ensure_commission_attempt_identity(conn)
 
 
 def init_db() -> None:

@@ -98,8 +98,11 @@ def ingest_xfrog(
                     "render": "mesh",
                     "growth_stage": stage,
                 },
+                # Passed in, not assigned afterwards: register_output classifies a new
+                # generator's paradigm from it, and the variant slug alone classifies as nothing.
+                source="found:xfrog",
             )
-            out.source = "found:xfrog"
+            out.source = "found:xfrog"  # also the existing row returned for identical bytes
             out.license = XFROG_LICENSE
             out.attribution = (
                 f"XfrogPlants Agriculture — {species} ({ag_code}), growth stage {stage} "
@@ -187,6 +190,15 @@ bpy.ops.export_scene.gltf(filepath=a["out"], export_format="GLB", use_selection=
 """
 
 
+def _parse_stages(text: str) -> list[int]:
+    """`--stages` text → stage numbers, first occurrence order, each stage once.
+
+    Blank entries are ignored; a non-integer entry raises ValueError. A repeated stage would be
+    converted (up to Blender's 10-minute timeout) and ingested again for the same variant.
+    """
+    return list(dict.fromkeys(int(s) for s in text.split(",") if s.strip()))
+
+
 def main() -> int:
     import argparse
     import json
@@ -223,7 +235,7 @@ def main() -> int:
 
     crop = CROPS[args.crop]
     ag_code = crop["ag_code"]
-    stages = [int(s) for s in args.stages.split(",") if s.strip()] or crop["stages"]
+    stages = _parse_stages(args.stages) or crop["stages"]
 
     if not args.xfrog_dir or not Path(args.xfrog_dir).exists():
         print(
@@ -238,52 +250,64 @@ def main() -> int:
         print(f"{args.crop} model dir not found: {model_dir}")
         return 1
 
-    work = Path(tempfile.mkdtemp(prefix="xfrog_"))
-    script = work / "fbx2glb.py"
-    script.write_text(_FBX_CONVERT)
-    items = []
-    for stage in stages:
-        fbx = model_dir / f"{ag_code}_{stage}.FBX"
-        if not fbx.exists():
-            print(f"  stage {stage}: {fbx.name} not found")
-            continue
-        glb = work / f"{ag_code}_{stage}.glb"
-        try:
-            subprocess.run(
-                [
-                    args.blender,
-                    "-b",
-                    "-P",
-                    str(script),
-                    "--",
-                    json.dumps({"src": str(fbx), "out": str(glb), "max_faces": args.max_faces}),
-                ],
-                check=True,
-                timeout=600,
-            )
-            if glb.exists():
-                items.append((str(glb), stage))
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-            print(f"  stage {stage} convert failed: {e}")
-    if not items:
-        print(f"no Xfrog {args.crop} stages converted")
-        return 1
+    # The converted GLBs are read into the DB's storage by ingest_xfrog, so the work dir is only
+    # needed for the length of this block, and is removed however the run ends.
+    with tempfile.TemporaryDirectory(prefix="xfrog_") as tmp:
+        work = Path(tmp)
+        script = work / "fbx2glb.py"
+        script.write_text(_FBX_CONVERT)
+        items = []
+        for stage in stages:
+            fbx = model_dir / f"{ag_code}_{stage}.FBX"
+            if not fbx.exists():
+                print(f"  stage {stage}: {fbx.name} not found")
+                continue
+            glb = work / f"{ag_code}_{stage}.glb"
+            try:
+                subprocess.run(
+                    [
+                        args.blender,
+                        "-b",
+                        # Blender exits 0 when a -P script raises unless told otherwise, which
+                        # would make check=True blind to every failed conversion.
+                        "--python-exit-code",
+                        "1",
+                        "-P",
+                        str(script),
+                        "--",
+                        json.dumps({"src": str(fbx), "out": str(glb), "max_faces": args.max_faces}),
+                    ],
+                    check=True,
+                    timeout=600,
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+                # OSError, not only FileNotFoundError: a binary that cannot be executed fails
+                # this stage, and the stages around it still run.
+                print(f"  stage {stage} convert failed: {e}")
+                continue
+            if not glb.exists():
+                print(f"  stage {stage} convert failed: Blender exited 0 but wrote no GLB")
+                continue
+            items.append((str(glb), stage))
+        if not items:
+            print(f"no Xfrog {args.crop} stages converted")
+            return 1
 
-    db = SessionLocal()
-    try:
-        report = ingest_xfrog(
-            db,
-            items,
-            to_glb=lambda p: Path(p).read_bytes(),
-            score_fn=None if args.no_score else recon_service.score_and_store,
-            task_title=crop["task_title"],
-            ag_code=ag_code,
-            species=crop["species"],
-            common=crop["common"],
-        )
-        print(report)
-    finally:
-        db.close()
+        db = SessionLocal()
+        try:
+            report = ingest_xfrog(
+                db,
+                items,
+                to_glb=lambda p: Path(p).read_bytes(),
+                score_fn=None if args.no_score else recon_service.score_and_store,
+                task_title=crop["task_title"],
+                ag_code=ag_code,
+                species=crop["species"],
+                common=crop["common"],
+            )
+            print(report)
+        finally:
+            db.close()
     return 0
 
 

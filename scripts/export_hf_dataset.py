@@ -681,8 +681,11 @@ def _viewer_configs(tables: dict[str, list[dict]]) -> str:
     """
     lines = ["configs:"]
     for name in tables:
-        lines.append(f"  - config_name: {name}")
-        lines.append(f'    data_files: "{name}.jsonl"')
+        # Both values are written as JSON strings, which YAML reads as double-quoted scalars. A
+        # bare `config_name: {name}` let YAML retype the name: a table called `null`, `true` or
+        # `on` became a null or a boolean, and a name with `: ` broke the mapping.
+        lines.append(f"  - config_name: {json.dumps(name)}")
+        lines.append(f"    data_files: {json.dumps(f'{name}.jsonl')}")
         if name == _DEFAULT_CONFIG:
             lines.append("    default: true")
     return "\n".join(lines)
@@ -719,6 +722,35 @@ def write_cards(
     (out / "TRANSFORM.md").write_text(_TRANSFORM, encoding="utf-8")
 
 
+#: How many missing meshes a refusal names before summarising the rest as a count.
+_MISSING_LISTED = 20
+
+
+def require_meshes(db: Session, inc: IncludeSet) -> None:
+    """Raise FileNotFoundError naming EVERY cleared output whose mesh is not a file on disk.
+
+    Run before anything is written, by the dry run as well as the real one. The dry run is the
+    pre-publish preflight; when only `copy_meshes` looked, a missing asset passed the preflight
+    and then failed the real run partway through the copy. Every missing id is named in the one
+    refusal, so the operator fixes them in one pass rather than one per run. A directory at the
+    asset path counts as missing: `exists()` accepted it and `copyfile` then failed on it.
+    """
+    root = _asset_root()
+    missing = []
+    for oid in sorted(inc.output_ids):
+        src = root / db.get(ModelOutput, oid).asset_path
+        if not src.is_file():
+            missing.append(f"output {oid} ({src})")
+    if missing:
+        shown = "; ".join(missing[:_MISSING_LISTED])
+        more = len(missing) - _MISSING_LISTED
+        raise FileNotFoundError(
+            f"{len(missing)} cleared output(s) have no mesh on disk under {root}: {shown}"
+            + (f"; and {more} more" if more > 0 else "")
+            + ". Refusing to export a corpus whose meshes are not all there."
+        )
+
+
 def copy_meshes(db: Session, inc: IncludeSet, out_dir: Path) -> int:
     """Copy each cleared output's ORIGINAL mesh to out_dir/meshes/<output_id>.glb.
 
@@ -726,19 +758,45 @@ def copy_meshes(db: Session, inc: IncludeSet, out_dir: Path) -> int:
     time; the admissibility verdicts describe the original, so the original is what ships.
     Renaming to <output_id>.glb also drops the descriptive asset keys (e.g.
     `commissioned/openrouter-anthropic-claude-opus-4-8_11.glb`) and gives the tables a join key.
+
+    Every source is checked (`require_meshes`) before the first copy, so a missing asset writes
+    nothing.
     """
+    require_meshes(db, inc)
     meshes = Path(out_dir) / "meshes"
     meshes.mkdir(parents=True, exist_ok=True)
     root = _asset_root()
     written = 0
     for oid in sorted(inc.output_ids):
         o = db.get(ModelOutput, oid)
-        src = root / o.asset_path
-        if not src.exists():
-            raise FileNotFoundError(f"output {oid}: asset missing at {src}")
-        shutil.copyfile(src, meshes / f"{oid}.glb")
+        shutil.copyfile(root / o.asset_path, meshes / f"{oid}.glb")
         written += 1
     return written
+
+
+#: Every top-level file `export_hf` writes besides `meshes/` and the `<table>.jsonl` files.
+_TREE_FILES = ("README.md", "TRANSFORM.md", "manifest.json")
+
+
+def _remove_partial_export(out: Path, *, oids, table_names, created_out: bool) -> None:
+    """Undo a failed `export_hf` run: remove exactly the paths that run writes, nothing else.
+
+    `--out` was empty or absent when the run started, so every one of these names is this run's
+    own. Names are enumerated rather than the directory being cleared, so a file someone else put
+    there is never deleted. `meshes/` and `out` itself go only if they end up empty, and `out`
+    only if this run created it.
+    """
+    meshes = out / "meshes"
+    for oid in oids:
+        (meshes / f"{oid}.glb").unlink(missing_ok=True)
+    for name in table_names:
+        (out / f"{name}.jsonl").unlink(missing_ok=True)
+    for name in _TREE_FILES:
+        (out / name).unlink(missing_ok=True)
+    if meshes.is_dir() and not any(meshes.iterdir()):
+        meshes.rmdir()
+    if created_out and out.is_dir() and not any(out.iterdir()):
+        out.rmdir()
 
 
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
@@ -766,6 +824,7 @@ def export_hf(
     )
     if not inc.output_ids:
         raise RuntimeError("include set is empty — refusing to write an empty dataset")
+    require_meshes(db, inc)
     tables = build_tables(db, inc)
     attach_topology(db, tables["outputs"])
     # A per-item licence histogram, because the card's blanket `license: cc-by-4.0` is a claim
@@ -821,14 +880,39 @@ def export_hf(
             " run would ship alongside tables that do not describe it. Remove it or pass a fresh"
             " --out."
         )
+    # A run that fails partway (a full disk, an unreadable mesh) must not leave its half-written
+    # tree behind: the retry would hit the non-empty refusal above, and the operator would have to
+    # delete by hand files that only this run wrote. So on any failure, remove exactly what this
+    # run writes; the target was empty or absent a moment ago, so all of it is ours.
+    created_out = not out.exists()
     out.mkdir(parents=True, exist_ok=True)
-    n_meshes = copy_meshes(db, inc, out)
-    for name, rows in tables.items():
-        _write_jsonl(out / f"{name}.jsonl", rows)
-    write_cards(out, tables, n_meshes=n_meshes, accounting=acct)
-    manifest["counts"]["meshes"] = n_meshes
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    try:
+        n_meshes = copy_meshes(db, inc, out)
+        for name, rows in tables.items():
+            _write_jsonl(out / f"{name}.jsonl", rows)
+        write_cards(out, tables, n_meshes=n_meshes, accounting=acct)
+        manifest["counts"]["meshes"] = n_meshes
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    except BaseException as exc:
+        try:
+            _remove_partial_export(
+                out, oids=inc.output_ids, table_names=tables, created_out=created_out
+            )
+        except OSError as cleanup_exc:
+            # The export's own error is the one to report; the leftover tree is a note on it.
+            exc.add_note(f"partial export left in {out}: cleanup failed: {cleanup_exc}")
+        raise
     return manifest
+
+
+def _split_names(arg: str) -> list[str]:
+    """Split a comma-separated CLI list, trimming each name and dropping empty ones.
+
+    `resolve_include_ids` matches titles and slugs exactly and ignores a name that matches
+    nothing, so an untrimmed `"Fern, Moss"` asked for `" Moss"` and Moss silently fell out of
+    the export.
+    """
+    return [name.strip() for name in arg.split(",") if name.strip()]
 
 
 def main() -> int:
@@ -842,8 +926,8 @@ def main() -> int:
     try:
         manifest = export_hf(
             db,
-            task_titles=a.tasks.split(","),
-            generator_slugs=a.generators.split(","),
+            task_titles=_split_names(a.tasks),
+            generator_slugs=_split_names(a.generators),
             out_dir=a.out,
             dry_run=a.dry_run,
         )

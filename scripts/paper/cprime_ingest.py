@@ -37,15 +37,36 @@ GO_FN = 0.1
 
 
 def read_labels(path: Path) -> dict[str, str]:
+    """One rater's CSV as {anon_id: code}. Raises ValueError naming the file and line for a
+    missing column, an unknown code, a label with no item id, or one item given two labels.
+
+    Read as UTF-8 with an optional BOM: a sheet saved from Excel or Google Sheets starts with one,
+    and csv would otherwise glue it onto the first header name."""
     out: dict[str, str] = {}
-    with open(path, newline="") as f:
-        for i, row in enumerate(csv.DictReader(f), start=2):
+    line_of: dict[str, int] = {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames is None:
+            raise ValueError(f"{path}: no header row")
+        for col in ("anon_id", "label"):
+            if col not in reader.fieldnames:
+                raise ValueError(f"{path}: header {reader.fieldnames} lacks {col!r}")
+        for i, row in enumerate(reader, start=2):
+            anon = (row.get("anon_id") or "").strip()
             label = (row.get("label") or "").strip().lower()
             if label not in CODES:
                 raise ValueError(
                     f"{path}:{i} anon_id={row.get('anon_id')} has label {label!r}; allowed {CODES}"
                 )
-            out[row["anon_id"]] = label
+            if not anon:
+                raise ValueError(f"{path}:{i} has label {label!r} but no anon_id")
+            if anon in out and out[anon] != label:
+                raise ValueError(
+                    f"{path}:{i} anon_id={anon} has label {label!r} but line {line_of[anon]} "
+                    f"gave it {out[anon]!r}; one label per item"
+                )
+            out[anon] = label
+            line_of.setdefault(anon, i)
     return out
 
 
@@ -97,18 +118,21 @@ def estimate(
         )
 
     per: dict[str, dict] = {}
-    pop_by = defaultdict(int)
+    # Horvitz–Thompson population size: Σ 1/π over the sampled items. Rounding 1/π per item
+    # first is wrong whenever a stratum draws k of N with N/k not whole (30 of 91 read as 90).
+    weight_by: dict[str, float] = defaultdict(float)
     samp_by = defaultdict(int)
     for m in main:
         samp_by[m["stratum"]] += 1
         p = float(m["inclusion_prob"])
-        pop_by[m["stratum"]] = max(pop_by[m["stratum"]], round(1 / p) if p > 0 else 0)
+        if p > 0:
+            weight_by[m["stratum"]] += 1 / p
     for s in STRATA:
         lab = [i for i in items if i["stratum"] == s]
         k = sum(i["human_inadmissible"] for i in lab)
         n = len(lab)
         per[s] = {
-            "population_est": pop_by[s] * samp_by[s] if s != "admitted" else None,
+            "population_est": round(weight_by[s]) if s != "admitted" else None,
             "sampled": samp_by[s],
             "labelled": n,
             "inadmissible": k,
@@ -194,6 +218,27 @@ def go_no_go(res: dict) -> tuple[bool, str]:
     )
 
 
+def apply_structural(
+    final: dict[str, dict], structural: dict[str, str], manifest_rows: list[dict]
+) -> list[str]:
+    """Let the 3D-literate rater's label stand for each struct_* item, in place.
+
+    That rater judges only the struct_* main items, from the mesh. A label in the file for any
+    other id is not applied; the ids are returned, sorted, so the caller can report them."""
+    struct_ids = {
+        m["anon_id"]
+        for m in manifest_rows
+        if m["set"] == "main" and m["stratum"].startswith("struct_")
+    }
+    ignored = []
+    for a, lab in structural.items():
+        if a in struct_ids:
+            final[a] = {"label": lab, "source": "structural_rater"}
+        else:
+            ignored.append(a)
+    return sorted(ignored)
+
+
 def render_markdown(res: dict) -> str:
     def f(x, d=3):
         return "—" if x is None else f"{x:.{d}f}"
@@ -237,14 +282,22 @@ def main() -> int:
         help="3D-literate rater's labels for struct_* items; override r1/r2/r3 there",
     )
     args = ap.parse_args()
-    manifest = list(csv.DictReader(open(args.dir / "manifest.csv", newline="")))
+    with open(args.dir / "manifest.csv", newline="") as f:
+        manifest = list(csv.DictReader(f))
     r1, r2 = read_labels(args.r1), read_labels(args.r2)
     r3 = read_labels(args.r3) if args.r3 else None
     final = adjudicate(r1, r2, r3)
+    ignored: list[str] = []
     if args.structural:
-        for a, lab in read_labels(args.structural).items():
-            final[a] = {"label": lab, "source": "structural_rater"}
+        ignored = apply_structural(final, read_labels(args.structural), manifest)
+        if ignored:
+            print(
+                f"warning: --structural labels for {len(ignored)} item(s) that are not struct_* "
+                f"main items were ignored: {', '.join(ignored)}",
+                file=sys.stderr,
+            )
     res = estimate(manifest, final, r1, r2, r3)
+    res["structural_ignored"] = ignored
     (args.dir / "results.json").write_text(json.dumps(res, indent=2))
     (args.dir / "results.md").write_text(render_markdown(res))
     print(res["go_reason"])

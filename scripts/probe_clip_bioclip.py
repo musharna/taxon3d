@@ -2,18 +2,18 @@
 detects each reference-image defect (fruit_only, wrong_species, poor_exemplar) — across
 IN-DOMAIN real photos and OUT-OF-DOMAIN 3D-render sheets.
 
-Reads a hand-labeled manifest (docs/probe_labels.json), runs the applicable
+Reads a hand-labeled manifest (docs/superpowers/probe_labels.json), runs the applicable
 mechanisms per item, aggregates a per-(mechanism, defect) confusion matrix via the pure
 `confusion()` function, writes a markdown + CSV report, and prints a decision table:
 
   - in-domain (photo) defects: which mechanism (clip / bioclip / vlm) wins per defect.
   - render species-separation GO/NO-GO for Component #3 (wrong_species-on-renders revival):
-    read off the "wrong_species" row of the bioclip confusion matrix (see MECHANISM DESIGN
-    below) — a strong precision+recall there is a GO for building the render-based
-    wrong-species detector; weak/near-chance is a NO-GO (component stays dead, per the plan's
-    Global Constraints / Task 5).
+    read off the "wrong_species" row of the bioclip confusion matrix over RENDER items only
+    (see MECHANISM DESIGN below) — a strong precision+recall there is a GO for building the
+    render-based wrong-species detector; weak/near-chance is a NO-GO (component stays dead, per
+    the plan's Global Constraints / Task 5).
 
-MECHANISM DESIGN (documented here since main() is not unit-tested — only confusion() is):
+MECHANISM DESIGN (main() runs only on a GPU with the paid VLM; its tests replace both):
 
   photo-domain items run THREE mechanisms:
     - pred_clip:    generic OpenCLIP 2-way zero-shot, COMPOSITION framing ("whole organism" vs
@@ -34,13 +34,24 @@ MECHANISM DESIGN (documented here since main() is not unit-tested — only confu
 
   render-domain items run ONE mechanism (pred_bioclip only — this domain-shift check is the
   entire point of the render arm):
-    - `claimed` = item["shown_as"] if present else item["taxon"] (a "right_species" item has no
-      shown_as: its claim IS the truth, so the test becomes a specificity/no-false-alarm check).
+    - `claimed` = item["shown_as"] if present and not null else item["taxon"] (a
+      "right_species" item has no shown_as: its claim IS the truth, so the test becomes a
+      specificity/no-false-alarm check).
     - `species_rep_score(bioclip_bundle, png, common=<claimed's common name>, taxon=claimed)`,
       thresholded at SPECIES_REP_MIN -> "right_species" (render visually matches its claim) or
       "wrong_species" (render does NOT match its claim — a mismatch was detected).
     - This reuses the already-shipped, Task-1-tested `species_rep_score` directly rather than
       inventing a new true-vs-foil zero-shot pair.
+
+Each domain's decision rows are computed from that domain's items alone: photo BioCLIP can
+never predict wrong_species, so a combined matrix would count every photo labelled
+wrong_species as a render-arm FN, and render TPs as an in-domain photo result. The written
+report keeps the combined per-mechanism matrix.
+
+One item that cannot be read or scored (missing asset, VLM error, a manifest record missing a
+field) is that item's failure: it is named on stderr, left out of the matrix, listed under
+"Items that failed" in the markdown report, and the run exits 1 once the reports are written.
+`--runid` is checked before any model loads, since it only becomes a file name at the end.
 
 No DB access (read-only over labeled asset files). Any Anthropic client is constructed lazily
 inside main() (never at import time) so importing this module for `confusion()` stays cheap for
@@ -51,6 +62,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -158,7 +170,9 @@ def _photo_preds(clip_bundle, bioclip_bundle, client, png: bytes, item: dict) ->
 def _render_preds(bioclip_bundle, png: bytes, item: dict, all_items: list[dict]) -> dict:
     from app.species_id import species_rep_score
 
-    claimed = item.get("shown_as", item["taxon"])
+    # JSON null means "not shown as anything else", exactly like an absent key.
+    shown_as = item.get("shown_as")
+    claimed = item["taxon"] if shown_as is None else shown_as
     claimed_common = _common_for(claimed, all_items)
     score = species_rep_score(bioclip_bundle, png, common=claimed_common, taxon=claimed)
     pred = "right_species" if score >= SPECIES_REP_MIN else "wrong_species"
@@ -169,10 +183,51 @@ def _load_items() -> list[dict]:
     return json.loads(LABELS_PATH.read_text())
 
 
-def _write_reports(records: list[dict], mat: dict, runid: str) -> tuple[Path, Path]:
+_REPORT_PREFIX = "probe_results_"
+_NAME_MAX = 255  # bytes in one path component on every filesystem the probe runs on
+
+
+def _runid(value: str) -> str:
+    """argparse type for --runid: it becomes part of ONE file name in RESULTS_DIR, and that file
+    is only written after every item has been through the models and the paid VLM call."""
+    if any(sep and sep in value for sep in (os.sep, os.altsep, "\0")):
+        raise argparse.ArgumentTypeError(
+            f"{value!r} must be a plain name: no path separator or NUL byte"
+        )
+    try:
+        # The id is also written into the UTF-8 markdown report's title; bytes that are not
+        # UTF-8 arrive from argv as lone surrogates, which that write cannot encode.
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not valid UTF-8") from None
+    longest = f"{_REPORT_PREFIX}{value}.csv"
+    if len(longest.encode("utf-8")) > _NAME_MAX:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is too long: {longest!r} would exceed {_NAME_MAX} bytes"
+        )
+    return value
+
+
+def _item_label(item, index: int) -> tuple[str, str]:
+    """(name for the report table, name for the stderr line) of a manifest record: its path if
+    it has one, else its position in the manifest."""
+    path = item.get("path") if isinstance(item, dict) else None
+    if isinstance(path, str) and path:
+        return path, repr(path)
+    return f"#{index}", f"#{index}"
+
+
+def _md_cell(text: str) -> str:
+    """One markdown table cell: an exception message may carry a `|` or a newline."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def _write_reports(
+    records: list[dict], mat: dict, runid: str, failures: list[tuple[str, str]] = ()
+) -> tuple[Path, Path]:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    md_path = RESULTS_DIR / f"probe_results_{runid}.md"
-    csv_path = RESULTS_DIR / f"probe_results_{runid}.csv"
+    md_path = RESULTS_DIR / f"{_REPORT_PREFIX}{runid}.md"
+    csv_path = RESULTS_DIR / f"{_REPORT_PREFIX}{runid}.csv"
 
     lines = [
         f"# CLIP/BioCLIP feasibility probe — run `{runid}`",
@@ -193,9 +248,13 @@ def _write_reports(records: list[dict], mat: dict, runid: str) -> tuple[Path, Pa
                 f"| {defect} | {c['tp']} | {c['fp']} | {c['tn']} | {c['fn']} | {prec:.2f} | {rec:.2f} |"
             )
         lines.append("")
-    md_path.write_text("\n".join(lines))
+    if failures:
+        lines += ["## Items that failed", "", "| item | error |", "|---|---|"]
+        lines += [f"| {_md_cell(name)} | {_md_cell(err)} |" for name, err in failures]
+        lines.append("")
+    md_path.write_text("\n".join(lines), encoding="utf-8")
 
-    with csv_path.open("w", newline="") as f:
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["mechanism", "defect", "tp", "fp", "tn", "fn"])
         for mech in sorted(mat):
@@ -206,8 +265,12 @@ def _write_reports(records: list[dict], mat: dict, runid: str) -> tuple[Path, Pa
     return md_path, csv_path
 
 
-def _print_decision_table(mat: dict) -> None:
+def _print_decision_table(photo_mat: dict, render_mat: dict) -> None:
+    """`photo_mat` / `render_mat` are `confusion()` over that domain's records ONLY: a combined
+    matrix scores the render GO/NO-GO with photo items, which photo BioCLIP can never call
+    wrong_species, and the in-domain rows with render TPs."""
     print("\n=== Decision table ===")
+    mat = photo_mat
     photo_defects = {"fruit_only", "wrong_species", "poor_exemplar"} & {
         d for mech in mat for d in mat[mech]
     }
@@ -224,7 +287,7 @@ def _print_decision_table(mat: dict) -> None:
                 best_mech, best_f1 = mech, f1
         print(f"  in-domain defect={defect!r}: chosen mechanism={best_mech!r} (f1={best_f1:.2f})")
 
-    wrong = mat.get("bioclip", {}).get("wrong_species")
+    wrong = render_mat.get("bioclip", {}).get("wrong_species")
     if wrong is None:
         print("  render species-separation (#3): NO DATA (no wrong_species render items labeled)")
     else:
@@ -239,7 +302,9 @@ def _print_decision_table(mat: dict) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--runid", default="latest", help="suffix for output report filenames")
+    ap.add_argument(
+        "--runid", default="latest", type=_runid, help="suffix for output report filenames"
+    )
     args = ap.parse_args()
 
     items = _load_items()
@@ -255,30 +320,44 @@ def main() -> int:
     bioclip_bundle = species_id.load_model("bioclip")
 
     client = None
-    if any(it["domain"] == "photo" for it in items):
+    if any(isinstance(it, dict) and it.get("domain") == "photo" for it in items):
         from app.llm import anthropic_client
 
         client = anthropic_client()
 
     records = []
-    for item in items:
-        png = store.read(item["path"])
-        rec = {"true": item["label"], "path": item["path"], "domain": item["domain"]}
-        if item["domain"] == "photo":
-            rec.update(_photo_preds(clip_bundle, bioclip_bundle, client, png, item))
-        elif item["domain"] == "render":
-            rec.update(_render_preds(bioclip_bundle, png, item, items))
-        else:
-            print(f"WARN: unknown domain {item['domain']!r} for {item['path']} — skipped")
+    failures: list[tuple[str, str]] = []
+    for i, item in enumerate(items):
+        # One item's missing asset, VLM error or malformed record is that item's failure: it is
+        # named and left out, and the run (already paid for up to here) still writes its report.
+        try:
+            png = store.read(item["path"])
+            domain = item.get("domain")
+            rec = {"true": item["label"], "path": item["path"], "domain": domain}
+            if domain == "photo":
+                rec.update(_photo_preds(clip_bundle, bioclip_bundle, client, png, item))
+            elif domain == "render":
+                rec.update(_render_preds(bioclip_bundle, png, item, items))
+            else:
+                print(f"WARN: unknown domain {domain!r} for {item['path']} — skipped")
+                continue
+        except Exception as e:  # scoped to this item: named here, listed in the report, exit 1
+            name, shown = _item_label(item, i)
+            err = f"{type(e).__name__}: {e}"
+            print(f"ERROR: item {shown} failed ({err}) — left out of the matrix", file=sys.stderr)
+            failures.append((name, err))
             continue
         records.append(rec)
 
     mat = confusion(records)
-    md_path, csv_path = _write_reports(records, mat, args.runid)
+    md_path, csv_path = _write_reports(records, mat, args.runid, failures)
     print(f"Wrote {md_path}")
     print(f"Wrote {csv_path}")
-    _print_decision_table(mat)
-    return 0
+    _print_decision_table(
+        confusion([r for r in records if r["domain"] == "photo"]),
+        confusion([r for r in records if r["domain"] == "render"]),
+    )
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
