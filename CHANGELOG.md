@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/render_thumbnails.py` loads every asset path, survives one
+  storage error and refuses a negative `--limit`.** The asset path was spliced
+  unencoded into the injected `<model-viewer>` markup, so a `#` or `?` in it
+  ended the URL early (404, then a blank "captured anyway" thumbnail), a `"`
+  added attributes to the element, and a literal `%25` fetched another file.
+  It is now percent-encoded and set as an attribute value. A storage error
+  while checking one output's existing thumbnail (an S3 403 or 5xx) aborted
+  the whole run before anything rendered; it is now that output's error and
+  the batch goes on. `--limit -1` rendered every output but the last and
+  reported success; a negative limit is now a usage error.
 - **The Python client no longer registers an output whose `meta` holds NaN or
   Infinity.** `Taxon3DClient.register_output` serialized `meta` with Python's
   default `json.dumps`, which writes those floats as bare `NaN`/`Infinity`,
