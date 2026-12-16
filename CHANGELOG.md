@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/reproduce_board.py` rebuilt a different board when the export held
+  same-generator votes.** The site never fits a vote between two outputs of
+  one generator, but the public `preferences.jsonl` keeps them, and the
+  Bradley-Terry fit counted each as a free win (three such votes moved a
+  1090/910 pair to 1028/972) and as two games. The fit now drops a
+  self-match from the scores, the game counts and the bootstrap. A ballot
+  `groups` list that does not have one label per match is now refused with a
+  `ValueError` instead of silently bootstrapping only the matches it covers.
 - **Admin forms refuse bad input instead of answering 500.** On `/admin`,
   creating a category, criterion or generator with a slug that already exists
   is now a 409 naming the slug. A task with an unknown `category_id`, or an
