@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **Sketchfab ingest (`scripts/generate_sketchfab.py`) no longer leaks its work
+  dir or can print the token.** Every run left its temp dir of archives,
+  extracted textures and GLBs behind (about 100 MB per heavy scan); it is now
+  removed when the run ends, including on failure. `SKETCHFAB_TOKEN` was not
+  stripped, unlike the token file, so a trailing newline made every request
+  fail with an error that quoted the token; it is now stripped, and a token
+  that still contains control characters is refused without being printed.
+  A negative `--max-faces` or `--max-tex` decimated every mesh to 2% (or every
+  texture to 1 px) and is now a usage error. An unknown `--only` slug, and an
+  asset Blender converted without writing a GLB, are now named in the output
+  instead of dropped silently. In `ingest_sketchfab`, a malformed record is
+  counted under `errors` instead of aborting the batch, a record missing a
+  field no longer leaves its upload orphaned in storage, and a negative
+  `limit` is a `ValueError` instead of dropping the last item.
+
 - **The VLM judge's batch run no longer repeats a comparison or judges a stale sheet.**
   `scripts/judge_vlm.py --batch` queued every unjudged work row, so the calibration
   ladder's multi4 rows, which the full grid also emits, went into a batch twice: in
