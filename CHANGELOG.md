@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **`promote_generators.py` no longer misfiles or drops rows when ids
+  disagree.** A generator the target already held under another id had its
+  outputs written with the source id, credited to whatever generator the target
+  keeps there; a source id the target uses for another slug passed the dry-run
+  and then died on a raw `IntegrityError`. A target commission attempt with the
+  same id but another generator made the source's attempt be skipped as
+  "already promoted", so a failed attempt could vanish and inflate pass@1, and a
+  failed attempt on a task the target lacks was written as an orphan. Each case
+  now stops the run, dry-run included, with a `PromoteError` naming the
+  generator, row or task. A missing `--source` or `--target` path is an error
+  instead of a new empty database file; the source is opened read-only, and an
+  apply holds the target's write lock from its checks to its commit. An
+  unclassified output-referencing table whose key is not called `output_id`, or
+  any table whose name needs quoting, no longer crashes the run.
 - **The Mode-C calibration CSV round-trip (`scripts/calibration_labels.py`).**
   `ingest` read a labelled sheet saved with a byte-order mark (Excel's "CSV
   UTF-8", many editors) as a sheet with no `output_id` column and died with
