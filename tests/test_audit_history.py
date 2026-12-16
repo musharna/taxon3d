@@ -1201,26 +1201,29 @@ def test_an_unparseable_untextured_flag_is_that_outputs_failure_5e34b72_7befb13(
     assert sourcing.untextured_flag(NS(id=10, meta_json="")) is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="sourcing.untextured_flag lets a non-object meta_json ('null', '[]') raise "
-    "AttributeError, so one such row still 500s every page that scans the outputs",
+@pytest.mark.parametrize(
+    ("raw", "kind"), [("null", "NoneType"), ("[1]", "list"), ('"x"', "str"), ("3", "int")]
 )
-@pytest.mark.parametrize("raw", ["null", "[1]", '"x"', "3"])
-def test_a_non_object_untextured_meta_is_that_outputs_failure(raw, caplog):
-    """Sibling of 294b0fc and 7befb13, still open: app/sourcing.py:194 calls `meta.get(...)` on
-    whatever `json.loads` returned. `untextured_flag` catches only `UnreadableOutputMeta`, so
-    an output whose meta_json is the JSON text "null" (or any non-object) raises a bare
-    AttributeError, naming no output, out of every pass that calls it: the vote pool, the
-    Mode-A exclusion set behind every leaderboard, the completeness work list, the
-    admissibility pool. ingest.register_output already names the same row ("meta_json is a
-    NoneType, not an object", 294b0fc)."""
+def test_a_non_object_untextured_meta_is_that_outputs_failure(raw, kind, caplog):
+    """276581c: app/sourcing.py called `meta.get(...)` on whatever `json.loads` returned, and
+    `untextured_flag` catches only `UnreadableOutputMeta`, so an output whose meta_json was the
+    JSON text "null" (or any non-object) raised a bare AttributeError, naming no output, out of
+    every pass that calls it: the vote pool, the Mode-A exclusion set behind every leaderboard,
+    the completeness work list, the admissibility pool. A non-object is now the same unreadable
+    row as unparseable text: logged at ERROR naming the output, and left out (None)."""
     from app import sourcing
 
     with caplog.at_level("ERROR", logger="app.sourcing"):
         assert sourcing.untextured_flag(NS(id=7, meta_json=raw)) is None
-    assert "output 7" in caplog.text
+    assert [r.getMessage() for r in caplog.records] == [
+        f"output 7: meta_json is a {kind}, not an object; "
+        "left out of this pass until the row is repaired"
+    ]
+    # positive control: an object answers both ways, with nothing logged
+    caplog.clear()
     assert sourcing.untextured_flag(NS(id=8, meta_json='{"untextured": true}')) is True
+    assert sourcing.untextured_flag(NS(id=9, meta_json='{"untextured": false}')) is False
+    assert caplog.records == []
 
 
 def test_a_corrupt_dedup_row_raises_naming_it_3a37ddb_294b0fc(mem_db, monkeypatch, tmp_path):
@@ -1437,6 +1440,33 @@ def test_the_input_subject_flag_reason_fits_its_column_00c1df6(mem_db, monkeypat
     assert all(len(r) <= width for r in reasons)
 
 
+def test_reference_images_survive_a_non_object_meta(mem_db, monkeypatch):
+    """ef4b5d2: app/service.py's reference_images_for_task read
+    `(json.loads(...) or {}).get("input_image")` inside `except (ValueError, TypeError)`, so an
+    output whose meta_json was "[1]" raised AttributeError on every ballot of an
+    input-reference-exempt task, though the comment above it says a malformed meta row "must
+    not crash it". A non-object row is now skipped like an unparseable one."""
+    from app import config, reference_provenance, service
+    from tests._service_db import cat, gen, out, task
+
+    db = mem_db
+    t = task(db, cat(db, "plants"), title="Hordeum vulgare — mri")
+    slug = service._gallery_slug(t.title)
+    monkeypatch.setattr(config, "INPUT_REFERENCE_EXEMPT_SLUGS", frozenset({slug}))
+    monkeypatch.setattr(service, "get_storage", lambda: NS(url_for=lambda p: "/u/" + p))
+    monkeypatch.setattr(reference_provenance, "cleared_reference_images", lambda: {"a.jpg"})
+    monkeypatch.setattr(service, "_gallery_manifest", lambda s: ())
+    g = gen(db, "g")
+    out(db, t, g, meta_json='{"input_image": "reference/a.jpg"}')
+    out(db, t, g, meta_json="{bad")
+    want = [{"url": "/u/reference/a.jpg", "credit": "reconstruction input photo"}]
+    assert service.reference_images_for_task(db, t) == want  # positive control
+    out(db, t, g, meta_json="[1]")
+    out(db, t, g, meta_json="null")
+    out(db, t, g, meta_json="5")
+    assert service.reference_images_for_task(db, t) == want
+
+
 # --------------------------------------------------------------------------- still open (xfail)
 #
 # Each test below reproduces a bug that is in the code today: the same class as a fix recorded
@@ -1456,10 +1486,12 @@ def test_scope_is_plant_must_be_a_json_boolean():
     scripts/scope_judge.py:80 stores the same `bool()`."""
     from app.scope import is_assessable, parse_scope
 
+    # positive control: a real JSON false is a non-plant, and nothing is assessable on it
     ok = _tool("record_scope", {"is_plant": False, "visible_parts": ["fruit"], "rationale": "r"})
     assert parse_scope(ok) == {"is_plant": False, "visible_parts": ["fruit"], "rationale": "r"}
-    bad = _tool("record_scope", {"is_plant": "false", "visible_parts": [], "rationale": "r"})
     assert is_assessable(parse_scope(ok), {"trait_class": "presence"}) is False
+    # the bug: the string "false" must be refused by name, not read as a yes
+    bad = _tool("record_scope", {"is_plant": "false", "visible_parts": [], "rationale": "r"})
     with pytest.raises(ValueError) as e:
         parse_scope(bad)
     assert "is_plant" in str(e.value)
@@ -1519,36 +1551,6 @@ def test_the_ballot_lod_url_survives_a_non_object_meta(raw):
     )
     assert _arena_lod_url(NS(id=7, asset_format="glb", meta_json="{bad")) is None
     assert _arena_lod_url(NS(id=7, asset_format="glb", meta_json=raw)) is None
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.reference_images_for_task raises AttributeError on a non-object meta_json, "
-    "500ing every ballot of an exempt taxon (sibling of febf51d)",
-)
-def test_reference_images_survive_a_non_object_meta(mem_db, monkeypatch):
-    """Sibling of febf51d (LESSONS 2026-12-14, a fail-loud raise inside a pass over every row),
-    still open: app/service.py:2414 is `(json.loads(...) or {}).get("input_image")` inside
-    `except (ValueError, TypeError)`, so an output whose meta_json is "[1]" raises
-    AttributeError on every ballot of an input-reference-exempt task. The comment above it says
-    a malformed meta row "must not crash it"."""
-    from app import config, reference_provenance, service
-    from tests._service_db import cat, gen, out, task
-
-    db = mem_db
-    t = task(db, cat(db, "plants"), title="Hordeum vulgare — mri")
-    slug = service._gallery_slug(t.title)
-    monkeypatch.setattr(config, "INPUT_REFERENCE_EXEMPT_SLUGS", frozenset({slug}))
-    monkeypatch.setattr(service, "get_storage", lambda: NS(url_for=lambda p: "/u/" + p))
-    monkeypatch.setattr(reference_provenance, "cleared_reference_images", lambda: {"a.jpg"})
-    monkeypatch.setattr(service, "_gallery_manifest", lambda s: ())
-    g = gen(db, "g")
-    out(db, t, g, meta_json='{"input_image": "reference/a.jpg"}')
-    out(db, t, g, meta_json="{bad")
-    want = [{"url": "/u/reference/a.jpg", "credit": "reconstruction input photo"}]
-    assert service.reference_images_for_task(db, t) == want  # positive control
-    out(db, t, g, meta_json="[1]")
-    assert service.reference_images_for_task(db, t) == want
 
 
 @pytest.mark.xfail(
