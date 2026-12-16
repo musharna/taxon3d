@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Reference-gallery QA no longer misreads photo identities.** The check
+  that keeps a reconstruction's own input photo out of its reference gallery
+  read a Commons photo's page id as an iNaturalist photo id, so a Commons
+  photo could be hidden as the input it is not. It also read a Commons URL's
+  query string as part of the file name, so an input fetched with `?...` was
+  never matched to its gallery copy, and it read the digits of a Flickr
+  account or a query parameter as an iNaturalist photo. A gallery entry with a
+  non-text `url` stopped QA for its whole gallery; it is now judged by its
+  `photo_id`. A padded `photo_id` now matches, a repeated taxon in the BioCLIP
+  panel no longer zeroes the species margin, and a composition check that
+  returned no verdict now fails the photo as the other checks already did.
 - **A public bundle with 4-up ballot votes could not be imported.** Each
   comparison resolved from a 4-up ballot carries `ballot_id`, a foreign key to
   `kballot`, and `scripts/export_public.py` never shipped that table. An import
