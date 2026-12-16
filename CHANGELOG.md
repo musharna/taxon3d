@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Admin forms refuse bad input instead of answering 500.** On `/admin`,
+  creating a category, criterion or generator with a slug that already exists
+  is now a 409 naming the slug. A task with an unknown `category_id`, or an
+  output upload with an unknown `task_id` or `generator_id`, is now a 400
+  naming the field. An id outside the database's integer range on any admin
+  form or `/admin/outputs/…` / `/admin/submissions/…` URL is now a 422 (SQLite
+  raised OverflowError past 64 bits). An upload the database refuses no longer
+  leaves an orphan file under `uploads/`: the row is inserted before the file
+  is written.
 - **An LOD the export could not vouch for no longer survives, or aborts the
   export.** `mesh_lod.generate_lod` removed `dst` only on its two integrity
   refusals. A draco stage that failed or timed out after writing, or wrote
