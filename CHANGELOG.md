@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Default timestamps are stored as UTC on every database.** The default
+  behind every `created`, `updated`, `computed` and auto-hide `hidden_at`
+  column produced a timezone-aware value, while the columns store naive UTC.
+  On a Postgres server whose `TimeZone` is not UTC, each such timestamp was
+  stored as the server's local wall time and read back hours off. On any
+  database, a row written in the current session could not be ordered against
+  the same rows read back, so the leaderboard trend series raised
+  `TypeError` on a session holding a freshly written vote. The default now
+  produces naive UTC. Rows already written on a non-UTC Postgres keep their
+  shifted values.
 - **A failed `python -m app.seed --force` left an empty database.** The
   wipe was committed before the reseed began, so a reseed that failed
   part-way (for example, an unreachable remote storage bucket on the first
