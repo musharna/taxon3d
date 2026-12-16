@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **The wave report missed a top voter just over the 20% threshold.**
+  `scripts/analyse_wave.py` compared the pre-registered 20% dominance
+  threshold against `top_voter_share` after rounding it to three places, so a
+  voter holding 81 of 404 ballots (20.05%) rounded to 0.200 and the report
+  printed no warning. The threshold is now judged on the unrounded share and
+  carried in a new `top_voter_above_threshold` field of `analyse()`'s result;
+  `top_voter_share` itself is unchanged.
+
 - **The D-Gen cross-judge A/B (`scripts/run_dgen_ab.py`) reports what it judged.**
   `--run-id 0` judged every run, and any `--run-id` with no row wrote an
   empty report over the results doc; both now exit 2 having judged and
