@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Volume ingest no longer hosts a mesh made from something that is not a scan.**
+  `volume_convert` read a single 2-D colour `.tif` (a photo or preview image,
+  shape rows × columns × 3) as a three-slice volume and turned it into a mesh;
+  it is now refused, as colour slices in a directory already were. A NIfTI
+  whose header gives a NaN or infinite voxel size came back as a GLB with NaN
+  or Infinity in its JSON chunk, which no viewer can parse; it is now refused.
+  A volume with NaN voxels is refused for those voxels instead of as
+  "threshold … outside volume range", and a sub-directory named like a slice
+  (`thumbnails.tif`) no longer makes a directory of slices unreadable. Each is
+  a `VolumeConvertError`, so `scripts/source_volumetric.py` skips that volume
+  and hosts the rest of the batch.
 - **One failed write turned the rest of an agentic batch into errors.**
   `scripts/generate_agentic.py` runs every (model, taxon) pair on one
   database session and counts a pair that raises as an error. A pair that
