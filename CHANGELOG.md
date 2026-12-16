@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **A failed demo-asset write no longer destroys the asset it was replacing.**
+  `assets_gen.build_asset` and `build_degenerate` (used by `app.seed` and
+  `scripts/reseed_gold.py`) let trimesh open the destination for writing,
+  which truncates it first, so a write that failed part-way (a full disk, a
+  file-size quota) left a truncated GLB where the previous good asset was, and
+  a server reading `ASSET_DIR` during a reseed could serve a half-written one.
+  The bytes now go to a temporary file in the same directory that replaces the
+  destination only once complete. `build_asset` also wrote a GLB from OS
+  entropy before refusing a `None` seed (and from a seed sequence before
+  refusing a list) with `TypeError`; the seed is now checked before anything is
+  written.
 - **Text→3D generators no longer land on the Image→3D board.** A new
   generator is classified from its slug when the caller sets the output's
   source after `register_output`, which `scripts/generate_api_text.py` does.
