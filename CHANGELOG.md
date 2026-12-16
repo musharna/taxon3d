@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/archive/strip_ground_plane.py` runs again, and a re-run no longer
+  destroys a backup.** Since the script was archived one directory deeper it
+  put `scripts/` on `sys.path` instead of the repo root, so launching it as a
+  file failed with `ModuleNotFoundError: app`. A second `--apply` could strip
+  a part the first pass kept (once the floor is gone the scene is smaller) and
+  copy the already-stripped file over the backup, losing the only original; a
+  file whose backup holds different bytes is now reported as
+  `skip_backup_exists` and left alone. One unreadable GLB, or one file name the
+  console could not print, stopped the whole directory (the latter after that
+  file was rewritten); each is now reported for its file, the rest are still
+  processed, and the run exits 1 if any file failed.
 - **Hugging Face sign-in checks the provider's response before storing it.**
   A username claim that was not a string (a number, list or object) made
   `/auth/callback` a 500; it is now skipped for the next claim. A `null` or
