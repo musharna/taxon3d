@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/purge_orphan_judge_votes.py --apply` failed on large orphan
+  sets.** It deleted by `id IN (<every orphan id>)`, so more orphans than the
+  driver's bind-parameter limit (32,766 on SQLite, 65,535 on Postgres via
+  psycopg) raised `too many SQL variables` and nothing was purged. It now
+  deletes with one statement on the orphan predicate, and `deleted` reports
+  the rows the delete removed rather than the number found beforehand.
 - **One non-finite score took down the whole fidelity board.** The scorer's
   card is read with `resp.json()`, which accepts a bare `NaN` or `Infinity`,
   and Postgres stores a float NaN as NaN. One such F-score, trait accuracy or
