@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The input grader read a 16-bit greyscale photo as a plain white background.**
+  Pillow's RGB conversion clips 16-bit samples at 255, so every level above
+  that read as white, and a busy background in a 16-bit greyscale PNG or TIFF
+  passed the background check and graded `good`. Those photos are now scaled
+  onto the 8-bit range before the corners are measured. The corner spread is
+  also measured in float64: in float32 a flat background on a large photo read
+  above 0 (0.02 at 48 MP, against the 0.12 threshold). Only the four corner
+  regions are converted to float now; the whole frame as float32 was 12 bytes
+  a pixel.
 - **`scripts/reproduce_board.py` rebuilds the board by the site's rules again.**
   It fitted votes between two outputs of the same generator, which the site
   drops and the public `preferences.jsonl` still ships: a generator whose

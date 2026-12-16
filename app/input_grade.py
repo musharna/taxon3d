@@ -149,25 +149,38 @@ def grade_with_vlm(client, image_bytes: bytes, *, growth_form: str, strategy_ent
     return _parse_grade(resp)
 
 
+def _rgb_rows(region):
+    """`region`'s pixels as float64 RGB rows on the 0-255 scale.
+
+    A 16-bit greyscale PNG or TIFF opens as Pillow's I;16 family, and Pillow's RGB conversion
+    clips a 16-bit sample at 255 instead of scaling it, so every level from 255 to 65535 read
+    as white. Those are scaled onto 0-255 here (65535 / 257 = 255) and repeated into the three
+    channels, as an 8-bit greyscale image's conversion repeats them."""
+    import numpy as np
+
+    if region.mode.startswith("I;16"):
+        grey = np.asarray(region, dtype=np.float64).reshape(-1, 1) / 257.0
+        return np.repeat(grey, 3, axis=1)
+    return np.asarray(region.convert("RGB"), dtype=np.float64).reshape(-1, 3)
+
+
 def _heuristics(image_bytes: bytes, *, min_px: int) -> tuple[int, int, bool, float, bool]:
     """Return (width, height, dims_ok, bg_uniformity, bg_ok). Samples the 4 corner regions
-    (~10% each) and measures colour spread — a plain background has low spread."""
+    (~10% each) and measures colour spread — a plain background has low spread.
+
+    Only the corner regions are converted to float: the whole frame as float32 was 12 bytes a
+    pixel (576 MB for a 48 MP photo). The spread is measured in float64: in float32 a flat
+    background's spread came back above 0 once the corners held a few hundred thousand pixels,
+    and grew with the photo (0.02 at 48 MP, against the 0.12 threshold)."""
     import numpy as np
     from PIL import Image
 
-    im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-    w, h = im.size
+    with Image.open(io.BytesIO(image_bytes)) as im:
+        w, h = im.size
+        ch, cw = max(1, h // 10), max(1, w // 10)
+        boxes = ((0, 0, cw, ch), (w - cw, 0, w, ch), (0, h - ch, cw, h), (w - cw, h - ch, w, h))
+        corners = np.concatenate([_rgb_rows(im.crop(box)) for box in boxes])
     dims_ok = min(w, h) >= min_px
-    arr = np.asarray(im, dtype=np.float32)
-    ch, cw = max(1, h // 10), max(1, w // 10)
-    corners = np.concatenate(
-        [
-            arr[:ch, :cw].reshape(-1, 3),
-            arr[:ch, -cw:].reshape(-1, 3),
-            arr[-ch:, :cw].reshape(-1, 3),
-            arr[-ch:, -cw:].reshape(-1, 3),
-        ]
-    )
     bg_uniformity = float(corners.std(axis=0).mean() / 255.0)
     bg_ok = bg_uniformity < _BG_VARIANCE_THRESHOLD
     return w, h, dims_ok, bg_uniformity, bg_ok
