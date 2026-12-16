@@ -71,11 +71,24 @@ def _rubric(traits_json: str):
             db.commit()
 
 
-def test_trait_scorecard_raises_on_a_rubric_that_does_not_parse():
+BAD_TRAITS = pytest.mark.parametrize(
+    ("bad", "says"),
+    [
+        ('[{"key": "a", "expected": "red"', "not valid JSON"),
+        # Valid JSON that is not a list: iterating a dict gave its keys (str has no .get), and
+        # a number raised TypeError, neither naming the rubric.
+        ('{"key": "a"}', "traits_json is a dict, not a list"),
+        ("5", "traits_json is a int, not a list"),
+    ],
+)
+
+
+@BAD_TRAITS
+def test_trait_scorecard_raises_on_a_rubric_that_does_not_parse(bad, says):
     """`except JSONDecodeError: pass` rendered every verdict as "expected —, citation —", as if
     the rubric had no such traits; the corrupt row was never named."""
-    with _rubric('[{"key": "a", "expected": "red"') as (output_id, rubric_id, _):
-        with pytest.raises(ValueError, match=rf"trait rubric {rubric_id} .*not valid JSON"):
+    with _rubric(bad) as (output_id, rubric_id, _):
+        with pytest.raises(ValueError, match=rf"trait rubric {rubric_id} .*{says}"):
             client.get(f"/trait/{output_id}")
 
 
@@ -88,12 +101,13 @@ def test_trait_scorecard_shows_the_rubric_entry_for_each_verdict():
     assert "deep crimson" in r.text and "Flora Europaea" in r.text
 
 
-def test_traits_json_names_a_rubric_that_does_not_parse_and_serves_the_rest(caplog):
+@BAD_TRAITS
+def test_traits_json_names_a_rubric_that_does_not_parse_and_serves_the_rest(caplog, bad, says):
     """`except JSONDecodeError: traits = []` served a corrupt rubric as one with no traits.
     Raising instead failed the whole endpoint over one rubric. That rubric's entry now carries
     no traits and an error naming it, logged at ERROR; the others are served as before."""
     good_traits = '[{"key": "b", "expected": "green"}]'
-    with _rubric(good_traits) as (_, good_id, _), _rubric('[{"key": "a"') as (_, bad_id, _):
+    with _rubric(good_traits) as (_, good_id, _), _rubric(bad) as (_, bad_id, _):
         with caplog.at_level("ERROR", logger="app.routes.research"):
             r = client.get("/api/traits.json")
         assert r.status_code == 200
@@ -102,7 +116,7 @@ def test_traits_json_names_a_rubric_that_does_not_parse_and_serves_the_rest(capl
             good_task = db.get(TraitRubric, good_id).task_id
         by_task = {e["task_id"]: e for e in r.json()["rubrics"]}
         assert by_task[bad_task]["traits"] is None
-        assert re.match(rf"trait rubric {bad_id} .*not valid JSON", by_task[bad_task]["error"])
+        assert re.match(rf"trait rubric {bad_id} .*{says}", by_task[bad_task]["error"])
         assert by_task[good_task]["traits"] == [{"key": "b", "expected": "green"}]
         assert "error" not in by_task[good_task]
     assert any(

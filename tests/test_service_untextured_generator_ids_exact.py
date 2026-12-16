@@ -68,6 +68,10 @@ def test_an_unreadable_output_is_logged_and_counted_neither_way(db, caplog):
     out(db, t, textured_and_bad, meta_json="{}")
     bad2 = out(db, t, textured_and_bad, meta_json="{")
     bad3 = out(db, t, only_bad, meta_json="not json")
+    # Valid JSON that is not an object parsed, then `.get` raised AttributeError.
+    bad4 = out(db, t, flat_and_bad, meta_json="null")
+    bad5 = out(db, t, textured_and_bad, meta_json="[]")
+    bad6 = out(db, t, only_bad, meta_json="5")
     db.commit()
     with caplog.at_level("ERROR", logger="app.sourcing"):
         assert service.untextured_generator_ids(db) == {flat_and_bad.id}
@@ -75,3 +79,5 @@ def test_an_unreadable_output_is_logged_and_counted_neither_way(db, caplog):
     logged = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     for bad in (bad1, bad2, bad3):
         assert any(f"output {bad.id}: meta_json is not valid JSON" in m for m in logged), logged
+    for bad, kind in ((bad4, "NoneType"), (bad5, "list"), (bad6, "int")):
+        assert any(f"output {bad.id}: meta_json is a {kind}, not an object" in m for m in logged)
