@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/generate_infinigen.py` hosts every asset it generates.** `-n` above
+  10 generated that many plants and then silently ingested only the first 10,
+  because `main()` left `ingest_infinigen` at its default cap; it now ingests
+  every OBJ the run produced. One non-path entry in `ingest_infinigen`'s list
+  aborted the whole batch with a TypeError; it is now an `errors` entry for
+  that item. A negative `limit` dropped the last assets instead of capping and
+  is now a ValueError. An `--env-python` that exists but cannot be executed
+  crashed with a traceback; it now exits 1 with the "is the infinigen env
+  installed?" hint. The temporary generation directory is removed after a
+  completed ingest; when generation or ingest fails it is kept and its path
+  is printed.
 - **Moderating a community submission acts once, and approval no longer
   renames an existing generator.** Approve and reject each checked that the
   submission was still `pending` and wrote afterwards, so two moderators (or
