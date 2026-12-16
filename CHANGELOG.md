@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **AgriGen generation kept every plant asked for, and stated its paradigm.**
+  `scripts/generate_agrigen.py -n N` ingested at most 10 of the N plants it
+  generated, without saying so. It set `procedural:agrigen` on the output after
+  registering it, so the generator was created with a blank paradigm and shown
+  as an unclassified method; the source now goes to `register_output`, which
+  also fills in a blank paradigm on an existing `agrigen` row. A venv
+  interpreter that exists but cannot be executed now fails that one seed
+  instead of the run, and a seed that exits 0 without writing a GLB is named.
+  The temporary GLB directory is removed after the run.
 - **`publish_hf_dataset.py` missed the stored write token when `HF_HOME` was
   set.** It read only `~/.cache/huggingface/token`, but `hf auth login` writes
   to `$HF_TOKEN_PATH`, `$HF_HOME/token` or `$XDG_CACHE_HOME/huggingface/token`
