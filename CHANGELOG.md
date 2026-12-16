@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The nightly R2 backup prunes against the whole bucket, and `--dry-run`
+  plans the prune the real run makes.** `scripts/backup_to_r2.py` read one
+  ListObjectsV2 page (at most 1000 keys, oldest stamps first), so past that
+  size the seven-copy floor was counted against the oldest copies and `kept N
+  copies` reported part of the bucket; it now reads every page, and a listing
+  that claims more pages without a usable token fails instead of looping.
+  `--dry-run` planned without the copy it skipped uploading, so at the floor
+  it listed one deletion fewer than the real run made. A negative
+  `--keep-days` put the cutoff in the future and deleted every copy past the
+  floor; it is now a usage error before anything is uploaded or deleted.
 - **`scripts/score_semantic.py`: a stopped run left its renderer running, and
   failures were counted but never named.** Each render runs in its own session
   so a wedge can be killed as a group, which also meant the terminal's Ctrl-C
