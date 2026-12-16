@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **One non-finite score took down the whole fidelity board.** The scorer's
+  card is read with `resp.json()`, which accepts a bare `NaN` or `Infinity`,
+  and Postgres stores a float NaN as NaN. One such F-score, trait accuracy or
+  completeness score made its paradigm's mean NaN, and `/api/fidelity.json`
+  answered 500 for every taxon. The value is now left out of that axis (its
+  coverage `n` does not count it), logged at ERROR naming the output, and the
+  rest of the board renders.
+- **Fidelity-board ties depended on database row order.** A paradigm's best
+  model was the first top-scoring output in the order the completeness table
+  happened to return, and paradigms tied on % complete and mean score kept that
+  order, so a rescore could change either with the same scores. A tie now goes
+  to the lowest output id, and tied paradigms are listed by name.
 - **A failed demo-asset write no longer destroys the asset it was replacing.**
   `assets_gen.build_asset` and `build_degenerate` (used by `app.seed` and
   `scripts/reseed_gold.py`) let trimesh open the destination for writing,
