@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **Asset storage: keys outside the asset root, unescaped URLs and half-written
+  files.** The local backend joined a key onto `ASSET_DIR` without checking it,
+  so an absolute key or one with `..` read or wrote outside the asset
+  directory; such a key is now refused on save and read, and reads as absent
+  to `exists()` and `size()`. `url_for` put the key into the URL unescaped,
+  so a file name with `#`, `?` or `%` gave a URL that loaded a different
+  file or a 404, on local storage and on a public S3/CDN base URL. A local
+  save that failed part way (disk full) left a truncated file at the key that
+  then counted as present, and destroyed the version it was replacing; saves
+  now write a temp file and rename it into place. A key with no extension
+  and no dot anywhere (`json`) was given the content type of its own name.
+
 - **A VLM-judge verdict with a non-string rationale is refused, not stored.**
   `judge.parse_verdict` returned whatever JSON value the `record_verdict` call
   carried as the rationale, so a `true` was stored in `judge_vote.rationale`
