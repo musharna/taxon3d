@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **Reference-photo provenance gate: malformed records and rows.** A sidecar
+  whose `author`, `attribution`, `title` or `subject` was `null` (or a list,
+  object or boolean) cleared its photo, because `str(None)` is not blank; those
+  fields must now be text. A `license` that was not a string raised
+  `AttributeError` out of the whole listing, and a sidecar that could not be
+  read (dangling symlink, directory) raised `OSError`; the input-photo ballot
+  only handles the gate's own error, so either one 500'd every ballot of an
+  exempt task. A non-string license now clears nothing and the other records
+  are still read; an unreadable record raises `ReferenceProvenanceError` naming
+  it. The redistribution gates parsed every output's `meta_json` before asking
+  whether it was a recon, so one third-party mesh with a corrupt meta bag
+  aborted the export with a raw `JSONDecodeError`; non-recon rows are no longer
+  read, and a recon whose meta is not a JSON object is refused with an error
+  naming the output. The prompt/photo life-stage check matched substrings, so
+  "immature" counted as "mature" (an immature tree corroborated a prompt calling
+  it mature); it now matches whole words.
 - **`scripts/commission_arena.py` refuses arguments that billed calls for
   nothing.** `--timeout 0` (or negative) made every sandboxed run time out
   before Blender started, so each cell billed its unaided and repair calls and
