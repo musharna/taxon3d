@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The calibration sampler is deterministic on every engine and no longer dies on a
+  repeat.** `build_calibration_set` shuffled active tasks in whatever order the database
+  returned them, so on Postgres the same seed could draw a different set; tasks are now
+  read in id order. A negative `n_per_criterion` drew every pair but the last few (it
+  sliced from the end) and is now a `ValueError`, raised before anything is deleted. A
+  criterion listed twice, or a `replace=False` run whose draw met a pair already kept,
+  aborted the whole build on the `uq_calibration_pair` constraint. A repeated criterion is
+  now drawn once, and a pair already kept is skipped and not counted as created.
+- **A stray vote winner no longer counts as a "second".** `calibration.canonical_label`
+  read any winner other than `a`, `tie` or `bad` (for example `"A"`, `""` or `None`) as
+  slot `b`, so a corrupt vote quietly shifted the human-vs-judge kappa and the judge's flip
+  rate. It now raises `ValueError`. The kappa and the flip rate skip only the pair or swap
+  group holding such a vote, log it at ERROR, and score the rest.
 - **A commissioned GLB holding a line primitive kept its stray floor.** The
   scenery-floor strip `commission.run_bpy` applies (`app.mesh_subject`) read
   `.bounding_box` off every placed geometry. trimesh loads a glTF LINES
