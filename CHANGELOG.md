@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **`score_completeness.py` could score a stale contact sheet.** When the
+  turntable re-render of an output failed (a capture timeout, say),
+  `render_contact_sheets` logged the failure and the script read whatever sheet
+  was still on disk: the one cached from the mesh before it was rewritten, which
+  is why it was being re-rendered. That output got a completeness verdict for
+  the wrong mesh. A failed render is now that output's recorded error, naming
+  the render's own exception instead of a `FileNotFoundError`, and the rest of
+  the batch is scored as before. A `--tasks` value with a non-integer entry
+  (`1,x`) is now a usage error (exit 2) before the database is opened, rather
+  than a traceback after it. A value naming no ids (`,` or blanks), which
+  scored nothing, is also refused.
 - **`scripts/score_structure_batch.py` commits per output and refuses when scoring is off.**
   The batch committed once at the end, so an interrupted run stored nothing (and
   `--only-missing` had nothing to resume from) and the SQLite write lock was held from
