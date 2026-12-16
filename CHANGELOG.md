@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **One unreadable output no longer takes down a Spotlight page.** An output
+  whose `meta_json` was not valid JSON, was JSON but not an object, or named
+  an `input_image` that is not a path made `/spotlight/<slug>` a 500. That
+  output's card is now listed with a badge naming the record and nothing read
+  from it, the error is logged, and the other cards are served as before. A
+  metric with only one side of the GT band stored also 500'd the page; the
+  band now prints `?` for the missing side.
+- **The Spotlight index badge counts the cards its page shows.** With two
+  tasks sharing a subject's title, the "N models" badge summed both while the
+  page listed one. Both now use the oldest task with that title.
+- **A NaN chamfer is unscored on the Spotlight, not "scored".** It failed
+  every band comparison, so its card was flagged ok.
 - **`scripts/archive/rerun_cube_only_agentic.py` keeps one bad target from
   breaking the run.** It failed to start since its move into `archive/`
   (`No module named 'scripts'`). With SQLite's foreign keys on, deleting a
