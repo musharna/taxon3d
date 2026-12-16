@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A scope reply whose `is_plant` is not a boolean is refused, not guessed.**
+  The scope pass read the classifier's `is_plant` by truthiness, so the string
+  `"false"` stored a junk model as a plant (its traits were scored) and a
+  `null` stored a plant as junk (every trait on it was dropped), and
+  `scripts/scope_judge.py` never asked about that model again. Such a reply is
+  now an error for that one output, which the next run retries; the rest of
+  the batch is written as before.
 - **`scripts/generate_helios.py` ingests every plant it generates.** `-n 12`
   ran the Helios binary twelve times but hosted only the first ten, because
   `ingest_helios` kept its default limit of 10. A relative `--bin tomato_gen`
