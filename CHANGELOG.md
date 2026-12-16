@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The Study C′ ingest reads rater sheets as spreadsheets save them, and reports the
+  frame it sampled.** `scripts/paper/cprime_ingest.py` crashed with `KeyError: 'anon_id'`
+  on a CSV that starts with a UTF-8 BOM, which Excel's and Google Sheets' CSV exports
+  write. If one item had two different labels, the last one was kept without a warning.
+  A label with an empty id was silently dropped, and an id with whitespace around it left
+  its item unresolved. The file is now read as UTF-8 with an optional BOM and ids are
+  stripped. A missing column, a label with no id or a conflicting second label raises
+  `ValueError` naming the file and line. `population_est` rounded each item's weight
+  before summing, so `sem_also_completeness` (30 of 91) read 90 and `sem_only_other`
+  (13 of 18) read 13. It is now the Horvitz–Thompson sum of 1/π. `--structural` applied
+  every label in its file, though its help says it overrides only the struct_* items. It
+  now overrides only those. Any other id it holds is listed on stderr and in
+  `results.json` as `structural_ignored`.
 - **`promote_generators.py` no longer misfiles or drops rows when ids
   disagree.** A generator the target already held under another id had its
   outputs written with the source id, credited to whatever generator the target
