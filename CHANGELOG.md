@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The scope pass no longer classifies an out-of-date contact sheet.**
+  `scripts/scope_judge.py` asked the renderer for a fresh sheet and then
+  read whatever file was on disk. When a mesh had changed since its sheet
+  was drawn and the re-render failed, the old picture was sent to the VLM
+  and its scope row stored, and the resumable pass never revisits a stored
+  row. A failed render is now that output's error, named with the render's
+  own message, and the rest of the batch goes on.
 - **`scripts/add_reference_photo.py` writes a photo and its record whole or not at all.**
   With several destinations it checked each one only as it reached it, so a
   clash in the second refused after the first was already written, and a
