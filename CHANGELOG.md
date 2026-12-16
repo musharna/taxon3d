@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The Objaverse pull loses no objects silently.** `scripts/source_objaverse.py`
+  had several problems. It stored an object's bytes and then failed on an
+  annotation whose `user` was null, which dropped the object and left its
+  upload with no row. One malformed annotation (not an object, or a name or
+  license that is not text) stopped the whole batch. Objects that failed
+  showed up only in the printed log, so the report's counts did not add up to
+  the uids pulled. A uid listed under two LVIS categories was counted, and
+  scored, twice, and used up two places of `--limit`. A negative `--limit`
+  pulled every uid except the last ones. Now the provenance is read before
+  anything is stored, and each bad record counts as `failed` without stopping
+  the others. The report gains a `failed` count, so every distinct uid is
+  counted exactly once. Repeated uids are dropped before the limit is applied,
+  and `--limit` must be at least 1.
 - **The input grader read a 16-bit greyscale photo as a plain white background.**
   Pillow's RGB conversion clips 16-bit samples at 255, so every level above
   that read as white, and a busy background in a 16-bit greyscale PNG or TIFF
