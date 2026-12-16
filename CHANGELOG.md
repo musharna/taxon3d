@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **Objaverse sourcing read some NC/ND licences as public-safe and some
+  tomato fruits as `other`.** `sourcing.public_safe` caught NonCommercial
+  and NoDerivatives only as the bare tokens `nc`/`nd`, so a long-form label
+  ("Attribution-NonCommercial", "NoDerivs") or one with the version glued on
+  ("CC-BY-NC4.0") passed the maize pull's public-safe filter.
+  `sourcing.label_depiction` excluded any name containing the letters "can"
+  from `fruit`, so "Cherry tomato 3D scan" and "American tomato" read
+  `other`; it now excludes only the words can/cans/canned/canning.
 - **The difficulty scorecards dropped outputs, and tier assignment could not
   be repeated before a commit.** `paradigm_tier_scorecard` (the /difficulty
   paradigm grid and `/api/difficulty.json`) listed only registered paradigms
