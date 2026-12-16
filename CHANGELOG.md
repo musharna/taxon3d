@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A line break in an asset's attribution added a line to the release
+  LICENSE.** `dataset.render_license` writes one `license | attribution |
+  source` line per tuple, and wrote the fields verbatim, so an attribution
+  copied from upstream metadata with a newline in it split its tuple, and the
+  tail read as a provenance line of its own (an unlabeled third-party asset
+  could print a line claiming CC0). Each run of line breaks in a field is now
+  folded to one space; a field without one is written exactly as before.
 - **`scripts/generate_partcrafter.py` failed on relative paths and missed a
   failed decimate.** A relative `--image`, `--pc-python` or `--pc-dir` passed
   the script's existence checks, then reached PartCrafter, which runs from
