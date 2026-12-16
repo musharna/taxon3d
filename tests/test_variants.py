@@ -28,7 +28,8 @@ def _row(slug, bt, n_games=10):
 def test_family_map_is_self_consistent():
     """Every member maps to a key that is itself a member — no dangling family."""
     for slug, fam in FAMILY_OF.items():
-        assert fam in FAMILY_OF.values()
+        # The key must map to ITSELF. (`fam in FAMILY_OF.values()` held for any map at all.)
+        assert FAMILY_OF.get(fam) == fam
         assert family_of(slug) == fam
 
 
@@ -144,3 +145,33 @@ def test_non_variant_board_is_unchanged():
     assert [r["slug"] for r in top] == ["fal:hyper3d", "fal:triposr"]
     assert all(not r.get("children") for r in top)
     assert all(r["variant_of"] is None for r in top)
+
+
+def test_rows_without_a_slug_are_never_folded_together():
+    """A row with no slug cannot be looked up in the map, so it has no known siblings. Keying every
+    such row on the same empty family folded unrelated models under one another: three distinct
+    entrants became one ranked row, and the other two lost their rank and pointed `variant_of` at
+    nothing. When in doubt, do not group."""
+    rows = [
+        {**_row(None, 1200), "generator": "A"},
+        {**_row(None, 1100), "generator": "B"},
+        {**_row("", 1000), "generator": "C"},
+    ]
+
+    top = nest_variants(rows)
+
+    assert [r["generator"] for r in top] == ["A", "B", "C"]
+    assert all(not r.get("children") and r["variant_of"] is None for r in top)
+    assert [r["rank"] for r in top] == [1, 2, 3]
+
+
+def test_a_slugless_row_beside_a_real_family_still_lets_that_family_fold():
+    """Positive control: the fix for slugless rows must not stop a real family from folding."""
+    rows = [_row("fal:trellis", 1200), {**_row(None, 1100), "generator": "A"}]
+    rows.append(_row("replicate:trellis", 1000))
+
+    top = nest_variants(rows)
+
+    assert [r.get("slug") for r in top] == ["fal:trellis", None]
+    assert [c["slug"] for c in top[0]["children"]] == ["replicate:trellis"]
+    assert [r["rank"] for r in top] == [1, 2]
