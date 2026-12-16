@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **One NaN point no longer loses a whole point cloud.** A scan or GT cloud
+  with a NaN or infinite point (or a coordinate past float32's range) was
+  written to a GLB whose position bounds read `NaN` or `Infinity`, which is
+  not JSON, so the viewer could not load any of the cloud; with
+  `up_axis="z"` it also turned one coordinate of every point into NaN. Those
+  points are now dropped with their colours and counted in a warning, and the
+  rest of the cloud is written; a cloud with no finite point is refused.
 - **`scripts/generate_infinigen.py` hosts every asset it generates.** `-n` above
   10 generated that many plants and then silently ingested only the first 10,
   because `main()` left `ingest_infinigen` at its default cap; it now ingests
