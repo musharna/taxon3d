@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`publish_hf_dataset.py` missed the stored write token when `HF_HOME` was
+  set.** It read only `~/.cache/huggingface/token`, but `hf auth login` writes
+  to `$HF_TOKEN_PATH`, `$HF_HOME/token` or `$XDG_CACHE_HOME/huggingface/token`
+  when those are set, so on such a machine a read-scoped `$HF_TOKEN` was used
+  instead and the publish was refused as "not 'write'". The stored token is
+  now looked up where `huggingface_hub` puts it. The pre-upload tree check
+  also refuses, with its own error naming `manifest.json`, a manifest that is
+  not UTF-8 JSON, not an object, or whose `counts.meshes` is not a
+  non-negative integer (a string `"2"` failed as "manifest says 2, tree holds
+  2", and `true` passed for one mesh), and no longer accepts a directory in
+  place of a required file or a `meshes/*.glb`.
+
 - **The Objaverse pull loses no objects silently.** `scripts/source_objaverse.py`
   had several problems. It stored an object's bytes and then failed on an
   annotation whose `user` was null, which dropped the object and left its
