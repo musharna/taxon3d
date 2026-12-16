@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Image-to-3D outputs from SAM 3D and Pixal3D reach the arena vote pool.**
+  `scripts/generate_api_recon.py` set each output's `api:` source after
+  registering it, so the generator was classified from its slug alone, and a
+  slug with no model keyword (`fal:sam-3d`, `fal:pixal3d`) got no paradigm:
+  its outputs were hosted but never served for voting. The source is now
+  passed to registration, and an existing blank generator is tagged
+  `image_recon` on its next run. In the same script, `--only ","` (a
+  selection naming no slug) now stops with an error instead of a silent
+  zero-generated run, and a scorer failure that broke the database session
+  is no longer also counted as a provider error.
 - **A failed `--force` re-source could show new photos under old credits.**
   `scripts/source_reference_gallery.py` downloaded new photos over
   `1.jpg`, `2.jpg`, … in place. If a download failed part-way, the old
