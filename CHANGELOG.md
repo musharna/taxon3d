@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **One unreadable Objaverse row stopped the whole license backfill.**
+  `scripts/backfill_licenses.py` read each Objaverse row's `meta_json` with
+  `json.loads(...).get(...)`, so one row whose meta was not valid JSON, was
+  not a JSON object, or held an `objaverse_uid` that was not a string, ended
+  the run with a traceback and no row was relabelled. That row is now logged
+  at ERROR naming it, counted as `objaverse_unreadable_meta` in the
+  disposition, and its license is left as it is, like a uid that does not
+  resolve. Every other row is still relabelled. The same script also
+  reported an installed `objaverse` package that failed to import (for
+  example, one of its own dependencies missing) as "not installed". Only a
+  missing `objaverse` gets that hint now; any other import error is raised
+  unchanged.
 - **`scripts/source_scans.py`: a scan name that is not UTF-8 ended the whole
   import, and some scan files were never found.** A dataset unpacked on Linux
   can keep file names that are not valid UTF-8. The line naming such a file's
