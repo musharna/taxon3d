@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/reproduce_board.py` rebuilds the board by the site's rules again.**
+  It fitted votes between two outputs of the same generator, which the site
+  drops and the public `preferences.jsonl` still ships: a generator whose
+  only votes were against itself topped the rebuilt board at about 41,000
+  and pushed every other score to about -19,000. Those votes are now
+  dropped. The file is read as UTF-8 whatever the locale (a non-ASCII task
+  title crashed the load under `LC_ALL=C`; under cp1252 a non-ASCII slug was
+  mangled). `--hub` writes the download to a temporary file and swaps it in
+  when complete, so a dropped connection no longer leaves an empty
+  `preferences.hub.jsonl`, or truncates the previous one.
 - **Draco compression no longer leaves its partial output in the public bundle, and can no
   longer delete an original mesh.** `mesh_compress.compress_glb` removed its output only when
   the model changed or did not shrink. When `gltf-transform` failed, timed out or wrote a file
