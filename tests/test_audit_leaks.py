@@ -10,11 +10,9 @@ The tests marked `xfail(strict=True)` reproduce leaks present in the code as of 
 
 * `app/image3d.py` — `generate_tripo` / `generate_fal` / `generate_replicate` / `generate_nvs`
   build a provider transport whose `httpx.Client` is never closed, on success or failure.
-* `app/mesh_compress.py` — `compress_glb` leaves a partial or unreadable `dst` behind when the
-  tool fails, times out, or writes something that is not a GLB.
-* `app/mesh_lod.py` — `generate_lod` / `write_best_lod` leave the same kind of `dst` behind.
-* `app/mesh_subject.py` — `_rewrite_without` leaves its `<name>.glb.tmp` beside the asset when
-  the export or the verifying reload raises.
+
+The `compress_glb`, `generate_lod` / `write_best_lod` and `_rewrite_without` leaks this audit
+also reproduced have since been fixed; their tests are ordinary tests now.
 
 When one of those is fixed its xfail turns into an XPASS, which strict mode reports as a
 failure: drop the marker then.
@@ -411,11 +409,6 @@ def test_render_glb_png_removes_its_temp_dir_on_failure_and_success(monkeypatch,
 
 # --------------------------------------------------------------------------- mesh_compress
 
-_COMPRESS_LEAK = (
-    "mesh_compress.compress_glb leaves a partial/unreadable dst on disk when the tool fails, "
-    "times out or writes a non-GLB"
-)
-
 
 def _compress_src(tmp_path):
     src = tmp_path / "in.glb"
@@ -457,7 +450,6 @@ def test_compress_glb_removes_dst_on_the_refusals_it_handles(monkeypatch, tmp_pa
     assert dst.read_bytes() == small
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_COMPRESS_LEAK)
 @pytest.mark.parametrize(
     ("produce", "returncode", "raise_exc", "error"),
     [
@@ -482,11 +474,6 @@ def test_compress_glb_leaves_no_dst_when_it_raises(
 
 
 # --------------------------------------------------------------------------- mesh_lod
-
-_LOD_LEAK = (
-    "mesh_lod.generate_lod leaves the draco dst on disk when that stage fails or writes a "
-    "non-GLB; write_best_lod then raises with the stale companion still in place"
-)
 
 
 def _lod_setup(tmp_path, monkeypatch, **toolchain):
@@ -516,12 +503,13 @@ def test_generate_lod_removes_its_intermediates_dir_when_a_stage_fails(tmp_path,
     assert not Path(tc2.calls[0][0][4]).parent.exists()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_LOD_LEAK)
 @pytest.mark.parametrize(
     ("final", "fail", "error"),
     [
         (b"glTF\x02\x00\x00\x00partial", {"draco": (1, True, "", "boom")}, RuntimeError),
-        (json.dumps({"asset": {"version": "2.0"}}).encode(), {}, mesh_compress.NotAGlb),
+        # An unreadable LOD is refused as LodChangedTheModel (PR #332), with the NotAGlb as its
+        # cause, so write_best_lod and export_public's per-mesh handler treat it as a refusal.
+        (json.dumps({"asset": {"version": "2.0"}}).encode(), {}, mesh_lod.LodChangedTheModel),
     ],
     ids=["draco-nonzero-exit-partial", "draco-wrote-json-gltf"],
 )
@@ -533,16 +521,17 @@ def test_generate_lod_leaves_no_dst_when_it_raises(tmp_path, monkeypatch, final,
     assert not dst.exists(), f"left behind: {dst.read_bytes()[:40]!r}"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_LOD_LEAK)
 def test_write_best_lod_removes_the_companion_when_the_geometry_tier_raises(tmp_path, monkeypatch):
     """write_best_lod promises `dst` is removed when no tier earns its place. A draco stage that
-    writes JSON glTF under the .glb name raises NotAGlb out of it with the file still there —
-    the "valid-but-wrong file" scripts/export_public.py warns about, beside the served mesh."""
+    writes JSON glTF under the .glb name used to raise NotAGlb out of it with the file still
+    there — the "valid-but-wrong file" scripts/export_public.py warns about, beside the served
+    mesh. It is now refused as LodChangedTheModel (caused by the NotAGlb) and the file is gone."""
     src, dst, _tc = _lod_setup(
         tmp_path, monkeypatch, final=json.dumps({"asset": {"version": "2.0"}}).encode()
     )
-    with pytest.raises(mesh_compress.NotAGlb):
+    with pytest.raises(mesh_lod.LodChangedTheModel) as exc:
         mesh_lod.write_best_lod(src, dst, node="n", cli_entry="c")
+    assert isinstance(exc.value.__cause__, mesh_compress.NotAGlb)
     assert not dst.exists()
 
 
@@ -554,11 +543,6 @@ def test_write_best_lod_positive_control_keeps_a_good_geometry_lod(tmp_path, mon
 
 
 # --------------------------------------------------------------------------- mesh_subject
-
-_SUBJECT_LEAK = (
-    "mesh_subject._rewrite_without leaves <name>.glb.tmp beside the asset when export or the "
-    "verifying reload raises"
-)
 
 
 def _two_box_glb(path: Path) -> bytes:
@@ -607,7 +591,6 @@ def test_rewrite_removes_tmp_when_the_verify_sees_the_wrong_geometry(tmp_path, m
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.glb"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_SUBJECT_LEAK)
 @pytest.mark.parametrize("where", ["export", "reload"])
 def test_rewrite_leaves_no_tmp_when_export_or_reload_raises(tmp_path, monkeypatch, where):
     import errno
