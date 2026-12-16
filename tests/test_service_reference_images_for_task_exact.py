@@ -85,7 +85,9 @@ def _seed(db, title):
     c = cat(db, "plants")
     t, other = task(db, c, title), task(db, c, "Other — x")
     g = gen(db, "g")
-    for meta in ("not json", "null", "", "{}", '{"input_image": ""}'):
+    # "[1]" and "5" are valid JSON that is not an object: `.get` raised AttributeError, which
+    # the deliberate skip below did not catch, so the exempt task's every ballot failed.
+    for meta in ("not json", "null", "[1]", "5", "", "{}", '{"input_image": ""}'):
         out(db, t, g, meta_json=meta)
     out(db, t, g, meta_json='{"input_image": "uploads/b.jpg"}')
     out(db, t, g, meta_json='{"input_image": "uploads/a.jpg"}')

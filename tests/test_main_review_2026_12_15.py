@@ -12,8 +12,9 @@ the valid path still works:
 3. The session cookie was used as the session id verbatim. An empty value made every client that
    sent it share one session. A value longer than the `String(64)` session columns was written to
    them, which Postgres refuses (SQLite does not check), so every write for that client failed.
-4. `/trait/{id}` raised a bare TypeError or AttributeError, naming no row, on a rubric whose
-   traits_json parsed but was not a list of objects.
+4. `/trait/{id}` raised a bare AttributeError, naming no row, on a rubric whose traits_json is a
+   list holding an item that is not an object (master's #311 names a traits_json that is not a
+   list at all; both cases are checked here).
 5. `_avatar_initials` gave three or four characters for a name starting with a letter that
    upper-cases to two, such as "ß", but its docstring promises two.
 6. `/dataset` sorted release directories by plain string order, so `2026.10-v10` came after
@@ -197,12 +198,22 @@ def _rubric(traits_json: str):
 
 
 @pytest.mark.parametrize(
-    "traits_json",
-    ["null", "{}", '{"key": "a"}', '["a"]', "[1]", '[{"key": "a"}, null]', "3"],
+    ("traits_json", "says"),
+    [
+        # Not a list at all (the top-level check master's #311 added).
+        ("null", "traits_json is a NoneType, not a list"),
+        ("{}", "traits_json is a dict, not a list"),
+        ('{"key": "a"}', "traits_json is a dict, not a list"),
+        ("3", "traits_json is a int, not a list"),
+        # A list whose items are not all objects: a str or null item has no .get.
+        ('["a"]', "traits_json item 0 is a str, not an object"),
+        ("[1]", "traits_json item 0 is a int, not an object"),
+        ('[{"key": "a"}, null]', "traits_json item 1 is a NoneType, not an object"),
+    ],
 )
-def test_trait_scorecard_names_a_rubric_that_is_not_a_list_of_objects(traits_json):
+def test_trait_scorecard_names_a_rubric_that_is_not_a_list_of_objects(traits_json, says):
     with _rubric(traits_json) as (output_id, rubric_id, _):
-        with pytest.raises(ValueError, match=rf"trait rubric {rubric_id} .*not a list of objects"):
+        with pytest.raises(ValueError, match=rf"trait rubric {rubric_id} .*{says}"):
             client.get(f"/trait/{output_id}")
 
 

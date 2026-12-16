@@ -2331,13 +2331,21 @@ def trait_scorecard_page(output_id: int, request: Request, db: Session = Depends
             raise ValueError(
                 f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is not valid JSON ({e})"
             ) from e
-        # The documented shape (see TraitRubric) is a list of objects. Anything else parsed, then
-        # failed below as a bare TypeError or AttributeError that named no row.
-        if not isinstance(traits, list) or not all(isinstance(t, dict) for t in traits):
+        # A dict iterated as its keys (str has no .get), a number raised TypeError: neither
+        # named the rubric.
+        if not isinstance(traits, list):
             raise ValueError(
-                f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is not a list of "
-                f"objects (got {type(traits).__name__})"
+                f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is a "
+                f"{type(traits).__name__}, not a list"
             )
+        # Each item must be an object too: a string or null item failed below with a bare
+        # AttributeError that named no row.
+        for i, t in enumerate(traits):
+            if not isinstance(t, dict):
+                raise ValueError(
+                    f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json item {i} is a "
+                    f"{type(t).__name__}, not an object"
+                )
         for t in traits:
             rubric_by_key[t.get("key")] = t
 
