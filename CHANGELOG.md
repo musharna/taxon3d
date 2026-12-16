@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`author_morphology_rubrics.py --commit` could leave the study DB half
+  loaded.** The trait gate the database write applies (`validate_trait`) ran
+  only as each taxon was written, after the taxa before it had been
+  committed, so one Wikidata value it refuses (a flower colour of "variable",
+  say) stopped the load with some taxa on the authored rubric and the rest
+  still on the literature one. Every trait is now checked before the first
+  write: a refused Wikidata value is dropped from its taxon and named on
+  stderr, and an authored trait the gate refuses still stops the run, now
+  with nothing written.
+
 - **IndexNow refuses what the API would refuse, one URL at a time.**
   `scripts/submit_indexnow.py` posted a batch whose URL had no scheme or host
   as `host: ""` with `keyLocation: ":///indexnow-key.txt"`, and one sitemap
