@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/run_dgen.py` checks each taxon's rubric before paying for it.**
+  A rubric whose `traits_json` did not parse stopped the whole run; one that
+  parsed but was mis-shaped (not a list, a trait without a string `key`,
+  `trait_class` or `expected`) spent every round on LLM and Blender calls
+  that were then all recorded as `render_error`, and a resume counted the
+  taxon as done; a duplicate trait key, or a rubric whose `task_id` named no
+  task, crashed the run at promotion after the paid rounds. Each is now
+  named on stderr before any call for that taxon, the other taxa still run,
+  and the run exits 1. `--run-id` refuses to resume a run under a different
+  `--model` (its rounds were attributed to the run's model but promoted
+  under the new one), and `--max-rounds` below 1 is a usage error instead of
+  a run that did nothing.
 - **One NaN point no longer loses a whole point cloud.** A scan or GT cloud
   with a NaN or infinite point (or a coordinate past float32's range) was
   written to a GLB whose position bounds read `NaN` or `Infinity`, which is
