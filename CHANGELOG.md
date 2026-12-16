@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **A seen 4-up ballot no longer retires a task that still has fresh ones.**
+  When a session had already been shown a task's least-sampled 4-up ballot,
+  the k-wise picker gave up on that paradigm group even if it held a fifth
+  model, or another output of one of the four, that made a ballot the session
+  had not seen, so the voter was moved to another task or dropped to a
+  pairwise ballot. It now serves the next least-sampled unseen 4-up ballot from
+  the same group first.
 - **A line break in an asset's attribution added a line to the release
   LICENSE.** `dataset.render_license` writes one `license | attribution |
   source` line per tuple, and wrote the fields verbatim, so an attribution
