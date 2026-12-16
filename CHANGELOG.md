@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/generate_lpy.py` cleans up after itself and reports an L-Py
+  python it cannot start.** Every run left its `lpy_*` work directory (the
+  OBJ and MTL) in the system temp dir, whether it succeeded or failed; it is
+  now removed on every path. A `--lpy-python` (or `LPY_ENV_PYTHON`) that
+  exists but cannot be run, such as a directory or a file without the exec
+  bit, ended in a `PermissionError` traceback; it is now reported as
+  `lpy run failed: …` with exit code 1, as a missing one already was.
+  `ingest_lpy(limit=…)` refuses a negative limit with a `ValueError`;
+  before, `limit=-1` silently dropped the last OBJ.
 - **The judge could score a contact sheet that was truncated, stale or missing
   views.** `judge_render.render_contact_sheets` wrote each sheet in place, so a
   write that failed part-way (disk full, a killed render) left a truncated PNG
