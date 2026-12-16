@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Default timestamps are stored as UTC on every database.** The default
+  behind every `created`, `updated`, `computed` and auto-hide `hidden_at`
+  column produced a timezone-aware value, while the columns store naive UTC.
+  On a Postgres server whose `TimeZone` is not UTC, each such timestamp was
+  stored as the server's local wall time and read back hours off. On any
+  database, a row written in the current session could not be ordered against
+  the same rows read back, so the leaderboard trend series raised
+  `TypeError` on a session holding a freshly written vote. The default now
+  produces naive UTC. Rows already written on a non-UTC Postgres keep their
+  shifted values.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
