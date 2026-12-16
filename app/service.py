@@ -1941,20 +1941,31 @@ def load_scopes(db: Session, judge_model: str | None = None) -> dict[int, dict]:
         # took down every caller (the /procedural board, trait recompute) over one row, so the
         # row is logged at ERROR naming the output and left out: that output reads as not
         # scoped yet, which every caller already handles.
-        # A value that parses but is not a list of names is the same fault: a number crashed
-        # is_assessable in every caller, and a string was read one character at a time.
         try:
             parts = json.loads(s.parts_json or "[]")
-            if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
-                raise ValueError(f"parsed as a {type(parts).__name__}")
         except ValueError as e:
             logger.error(
-                "output %s: ModelScope.parts_json %r (judge %r) is not valid JSON, or not a "
-                "list of part names (%s); left unscoped until the row is repaired",
+                "output %s: ModelScope.parts_json %r (judge %r) is not valid JSON (%s); "
+                "left unscoped until the row is repaired",
                 s.output_id,
                 s.parts_json,
                 s.judge_model,
                 e,
+            )
+            continue
+        # Valid JSON that is not a list ("null", "5", an object) reached is_assessable as the
+        # parts set: a dict read as its keys, a number raised TypeError there. Same treatment.
+        # So does a list holding a non-name (`["foliage", 3]`, `[["fruit"]]`): a nested list is
+        # unhashable in is_assessable's set().
+        if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
+            shape = type(parts).__name__ if not isinstance(parts, list) else "list with a non-name"
+            logger.error(
+                "output %s: ModelScope.parts_json %r (judge %r) is a %s, not a list of part "
+                "names; left unscoped until the row is repaired",
+                s.output_id,
+                s.parts_json,
+                s.judge_model,
+                shape,
             )
             continue
         scopes[s.output_id] = {"is_plant": bool(s.is_plant), "visible_parts": parts}
@@ -2018,6 +2029,8 @@ def procedural_scorecard(db: Session, judge_model: str | None = None) -> list[di
             # Skipping an unreadable row took the median over fewer meshes than the board says,
             # and raising 500'd the whole board. The failure is this generator's row: no median,
             # an error naming the attempt, logged at ERROR.
+            # A non-object ("null", "[]", "5") parsed, then `.get` raised an uncaught
+            # AttributeError that 500'd the board; it is the same unreadable row.
             try:
                 stats = json.loads(a.mesh_stats_json or "{}")
                 if not isinstance(stats, dict):
@@ -2435,13 +2448,16 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
             # Deliberate: this runs on every ballot of an exempt task, and a malformed meta row
             # must not crash it (tests/test_reference_image.py pins that). Skipping costs one
             # reference photo, never a wrong one: a photo is shown only if it parses AND is cleared.
-            # A meta that parses to a list, string or number, or an input_image that is not a
-            # string, is malformed the same way and is skipped the same way.
+            # A row that parses to a non-object ("[1]", "5") is malformed the same way; `.get` on
+            # it raised an AttributeError this skip did not catch, failing every such ballot. An
+            # input_image that is not a string (a list or object) raised TypeError on `seen`.
             try:
-                meta = json.loads(o.meta_json or "{}")
+                meta = json.loads(o.meta_json or "{}") or {}
             except (ValueError, TypeError):
                 continue
-            img = meta.get("input_image") if isinstance(meta, dict) else None
+            if not isinstance(meta, dict):
+                continue
+            img = meta.get("input_image")
             if not isinstance(img, str):
                 continue
             if img and img not in seen and _image_name(img) in cleared_images:
