@@ -432,8 +432,9 @@ def test_top_recon_names_each_skipped_unreadable_asset(env, capsys):
 
 def test_top_recon_scopes_any_reader_error_to_its_row(env, capsys, monkeypatch):
     """A reader can fail with more than ValueError/OSError: a GLB whose JSON chunk nests
-    deeper than the interpreter's recursion limit raises RecursionError from `json.loads`.
-    That candidate is skipped and named, and the next one is still picked."""
+    deeper than the interpreter's recursion limit raises RecursionError from `json.loads`
+    (hero_points reports it as MalformedGLB since PR #355). That candidate is skipped and
+    named, and the next one is still picked."""
     deep = b"[" * 200_000 + b"]" * 200_000
     bad = (
         struct.pack("<III", 0x46546C67, 2, 0)
@@ -444,7 +445,9 @@ def test_top_recon_scopes_any_reader_error_to_its_row(env, capsys, monkeypatch):
     add_output(env.db, "fungi", env.put("r/deep.glb", bad), TOP)
     good = add_output(env.db, "fungi", env.put("r/ok.glb", GRID_GLB), TOP - 1)
     assert bake._top_reconstruction_glb(env.db, "fungi") == (good.asset_path, 225)
-    assert capsys.readouterr().err.startswith("skip fungi r/deep.glb: RecursionError: ")
+    assert capsys.readouterr().err == (
+        "skip fungi r/deep.glb: MalformedGLB: malformed GLB: glTF JSON chunk is nested too deeply\n"
+    )
 
 
 def test_top_recon_none_without_categories(env, monkeypatch):
