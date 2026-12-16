@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **Moderating a community submission acts once, and approval no longer
+  renames an existing generator.** Approve and reject each checked that the
+  submission was still `pending` and wrote afterwards, so two moderators (or
+  a double-click) acting at the same moment could both succeed. Two approvals
+  then made two arena outputs from one upload. An approval plus a rejection
+  left the submission marked `rejected` while its output was in the arena.
+  The second action is now refused with "Submission already …". Approving a
+  submission whose generator slug already existed also overwrote that
+  generator's display name with the name the submitter typed. The submitted
+  name is now used only when the approval creates the generator. A
+  submission whose reserved slot had lapsed no longer leaves its upload
+  orphaned in storage: the slot is checked before anything is written.
 - **Volume ingest no longer hosts a mesh made from something that is not a scan.**
   `volume_convert` read a single 2-D colour `.tif` (a photo or preview image,
   shape rows × columns × 3) as a three-slice volume and turned it into a mesh;
