@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/commission_arena.py` refuses arguments that billed calls for
+  nothing.** `--timeout 0` (or negative) made every sandboxed run time out
+  before Blender started, so each cell billed its unaided and repair calls and
+  was recorded as the model timing out; it is now refused at the parser, as
+  are a negative `--max` or `--max-repairs`. A model named twice in `--roster`
+  is now one contestant: the plan counted its cells twice, and a cell whose
+  first call failed to dispatch was billed again in the same run.
+  `--rerun-failed-of P` with `--protocol P` (the default `repair`) skipped
+  every cell it selected and exited 0; it is now an error asking for a fresh
+  `--protocol`.
 - **A scope reply whose `is_plant` is not a boolean is refused, not guessed.**
   The scope pass read the classifier's `is_plant` by truthiness, so the string
   `"false"` stored a junk model as a plant (its traits were scored) and a
