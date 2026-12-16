@@ -267,11 +267,13 @@ def test_redis_url_without_redis_raises_rather_than_falling_back(monkeypatch, fr
     monkeypatch.setattr(integrity.time, "time", lambda: 6000.0)
     assert integrity.check_rate_limit("sid-b") is True
     assert integrity.check_rate_limit("sid-b") is False
+    # check_rate_limit namespaces the session id as `vote:sid:<id>` (PR #335), so a cookie cannot
+    # spend another key's budget.
     assert seen == [
         ("from_url", "redis://cache:6379/0"),
-        ("incr", "bio3d:rl:sid-b:100"),
-        ("expire", "bio3d:rl:sid-b:100", 60),
-        ("incr", "bio3d:rl:sid-b:100"),
+        ("incr", "bio3d:rl:vote:sid:sid-b:100"),
+        ("expire", "bio3d:rl:vote:sid:sid-b:100", 60),
+        ("incr", "bio3d:rl:vote:sid:sid-b:100"),
     ]
 
 
