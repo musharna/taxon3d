@@ -341,7 +341,9 @@ def test_tiff_without_tifffile_is_an_import_error(monkeypatch, tmp_path, as_dir)
         want_shape = (2, 3, 4)
     else:
         src = tmp_path / "v.tif"
-        tifffile.imwrite(str(src), np.ones((2, 3, 4), dtype=np.uint8))
+        # minisblack: a (2, 3, 4) uint8 array is otherwise written as RGBA, which _load_volume
+        # refuses as a colour image (PR #398), not as a greyscale stack.
+        tifffile.imwrite(str(src), np.ones((2, 3, 4), dtype=np.uint8), photometric="minisblack")
         want_shape = (2, 3, 4)
     vol, spacing = volume_convert._load_volume(str(src))  # positive control
     assert (vol.shape, vol.dtype, spacing) == (want_shape, np.float32, (1.0, 1.0, 1.0))
