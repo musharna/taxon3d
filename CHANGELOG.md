@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The completeness validation misread two kinds of human note.**
+  `scripts/validate_completeness.py` derives its human ground truth by finding
+  keywords in the calibration notes. Two cases went wrong. First, a keyword was
+  also found inside a longer "-less" word, so "just leafless sticks" (bare
+  stems) was labelled an isolated organ instead of a partial organism, and
+  "junk / fruitless" was labelled an isolated organ instead of a fragment.
+  Second, a note whose words were separated by a doubled space, a line break or
+  a non-breaking space matched nothing, so that output was dropped from the
+  evaluation set. Now a keyword followed by "less" is not matched, and any run
+  of whitespace is read as a single space.
 - **AgriGen generation kept every plant asked for, and stated its paradigm.**
   `scripts/generate_agrigen.py -n N` ingested at most 10 of the N plants it
   generated, without saying so. It set `procedural:agrigen` on the output after
