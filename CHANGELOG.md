@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A taxon listed twice in a species panel was its own runner-up.**
+  `species_id.classify_species` sent each copy to the softmax, so the
+  duplicated taxon's probability was split between them and its margin was 0:
+  a photo the model read as the claimed taxon by 3:1 came back with prob 0.43
+  and failed `species_matches` for any `min_margin` above 0. A taxon is now
+  classified once, and `zero_shot` scores a repeated label once, so its values
+  sum to 1. Two different taxa that the template renders as the same prompt
+  (a template with no `{}`) used to tie and rank in panel order, which passed
+  the claim whenever it came first; they now raise a `ValueError` naming both,
+  as does an empty panel, before the model runs.
 - **`scripts/run_dgen.py` checks each taxon's rubric before paying for it.**
   A rubric whose `traits_json` did not parse stopped the whole run; one that
   parsed but was mis-shaped (not a list, a trait without a string `key`,
