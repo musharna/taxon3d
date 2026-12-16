@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/ingest_bakeoff.py`: one bad GLB no longer loses the batch.**
+  A GLB that was not a mesh (or a `*.glb` entry that could not be read) raised
+  out of the loop, so every recon ingested before it in the run was rolled back
+  while its blob stayed in storage, a generator row could be created for the
+  bad file, and the session was left open. Each file is now its own
+  transaction: a bad one is printed as `FAIL <name>: <error>`, only its writes
+  are rolled back, the rest are ingested and scored, and the run exits 1. A
+  `--bakeoff-dir` holding glob characters (`bake[1]`) is now read literally
+  instead of as a pattern that matched a different directory; a missing
+  `--bakeoff-dir` is a usage error (exit 2) instead of "ingested 0" plus a
+  full rescore; and `--bakeoff-dir .` records the directory's name, not `.`,
+  as the outputs' `bakeoff` provenance.
 - **The judge capture loaded the wrong mesh, or none, for some GLB paths.**
   `scripts/judge_capture.py` put the GLB's path into the page's URL and HTML
   as it was, so a file name holding `#`, `?`, `%`, a quote or a backslash made
