@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **IndexNow refuses what the API would refuse, one URL at a time.**
+  `scripts/submit_indexnow.py` posted a batch whose URL had no scheme or host
+  as `host: ""` with `keyLocation: ":///indexnow-key.txt"`, and one sitemap
+  entry `urlsplit` cannot parse (an unclosed IPv6 bracket) stopped the run
+  with an error naming no URL. Such a URL is now logged by name and left out,
+  and the rest of its batch is still submitted. A key outside the documented
+  8-128 characters of `[a-zA-Z0-9-]` is refused before the request instead
+  of earning a 403 from the API.
 - **`scripts/archive/strip_ground_plane.py` runs again, and a re-run no longer
   destroys a backup.** Since the script was archived one directory deeper it
   put `scripts/` on `sys.path` instead of the repo root, so launching it as a
