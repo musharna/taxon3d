@@ -10,6 +10,27 @@ design spec (internal).
 
 ### Fixed
 
+- **The agentic renderer's failures were not the `RuntimeError` it
+  promises.** `agentic.render_glb_png` raised `subprocess.TimeoutExpired`
+  for a Blender that hung, `FileNotFoundError` for one that could not be
+  started, and `UnicodeDecodeError` when Blender printed a byte that is not
+  UTF-8, which also threw away a render that had finished. A hang or a
+  missing Blender is now a `RuntimeError` naming it, and Blender's output is
+  decoded with replacement.
+- **The agentic render child was handed the database URL.**
+  `agentic._render_env` dropped names containing KEY, TOKEN, SECRET or
+  PASSWORD but passed `BIO3D_DATABASE_URL`, which carries the database
+  password and which the generation sandbox drops by name. The render imports
+  a GLB a model wrote, so it now uses the sandbox's own list.
+- **One refused write failed every later pair of an agentic batch.** When
+  the database refused `agentic.agentic_generate`'s write (a locked SQLite
+  file, or on Postgres a model id too long for `generator.slug`), the
+  session was left needing a rollback, so `scripts/generate_agentic.py`,
+  which logs the error and goes on, failed every pair after it with
+  `PendingRollbackError`; the GLB it had copied stayed in the asset dir with
+  no row. Any failure now rolls the session back and removes the file that
+  call copied, so the batch goes on. A render or vision failure also no
+  longer leaves its new generator row for the next pair's commit to store.
 - **The hero bake no longer shrinks a twinned point cloud to a few points.**
   `hero_points.largest_component` sized its link distance from the median
   distance to each point's nearest other point. When most points had an exact
