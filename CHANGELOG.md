@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **One unjudgeable literature trait no longer stops a taxon's rubric build.**
+  `scripts/build_trait_rubrics.py` validates every trait and raised on the
+  first one that is not visually judgeable, so a single extraction such as
+  "unknown", "larger in shade" or a key naming Arabidopsis lost the taxon
+  every trait the same call had quoted correctly and stopped the run. The
+  literature tier now drops such a trait (logged at WARNING with its key,
+  citation and reason) before de-duplicating keys. A quote, key or expected
+  value of whitespace only is dropped too: a quote of " " passed the
+  verbatim check against any text with a space in it. A blank source text
+  no longer costs an LLM call, a blank `doi` falls through to the `pmid`,
+  and the citation gate sends a paper whose citation only mentions
+  "wikidata.org" to ghostcite instead of the URL resolver.
 - **The SQLite schema self-heal is atomic and safe to run from two processes.**
   Rebuilding a pre-protocol `commission_attempt` table committed its rename
   before copying the rows, so a copy that failed (for example on a legacy row
