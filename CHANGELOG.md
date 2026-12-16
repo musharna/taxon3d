@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **The Blender procedural tomato is tagged `procedural_expert` at ingest.**
+  `scripts/generate_blender.py` set `procedural:blender` on the output after
+  registering it, so the `blender` generator was created with no paradigm and
+  escaped `APP_HIDDEN_PARADIGMS` until `backfill_paradigms` ran. The source is
+  now passed to `register_output`, and the next run heals an existing untagged
+  row. The same script also ingests every seed it asked Blender for (`-n 12`
+  used to run Blender twelve times and host ten), names a seed whose Blender
+  run exited 0 without writing a GLB, removes its temporary directory, records
+  a `None` path as one error instead of aborting the batch, and refuses a
+  negative `limit` instead of dropping the last paths.
 - **`scripts/render_thumbnails.py` loads every asset path, survives one
   storage error and refuses a negative `--limit`.** The asset path was spliced
   unencoded into the injected `<model-viewer>` markup, so a `#` or `?` in it
