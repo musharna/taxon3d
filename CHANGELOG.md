@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **The dataset release builder refuses bad versions, catches more leaks and
+  never leaves half a tarball.** `scripts/build_dataset_release.py` used
+  `--version` as a path component without checking it, so `../x` wrote the
+  tarball outside the releases directory, `a/b` failed only after the whole
+  export had run, and a newline forged the `sha256:` line in `VERSION`; such a
+  version is now refused before anything is written. The tarball is written
+  under a temporary name and moved into place, so a build that fails while
+  archiving leaves no truncated `<version>.tar.gz` (and keeps the previous
+  one), and its members no longer carry the builder's login name. The leak
+  gate now finds a non-ASCII home directory in JSON that escaped it, scans the
+  reference-gallery `manifest.json` files under `assets/`, treats `.NPY` and
+  `.JSON` like their lower-case forms, and no longer refuses every release when
+  `HOME=/`. `LICENSE`, `DATASHEET.md`, `VERSION` and `preference_records.json`
+  are written as UTF-8 under any locale (an ASCII locale crashed on the em
+  dash). `--tasks "a, b"` now means tasks `a` and `b` (the space used to drop
+  `b` from the release without a word), and an empty `--tasks` or
+  `--generators` is a usage error instead of an empty release.
 - **The archived calibration-study runner runs, counts failed renders and refuses stale
   sheets.** `scripts/archive/run_calibration_study.py` put `scripts/` rather than the repo
   root on `sys.path`, so running it as documented died with `No module named 'app'`. Its
