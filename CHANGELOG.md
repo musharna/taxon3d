@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **An LOD the export could not vouch for no longer survives, or aborts the
+  export.** `mesh_lod.generate_lod` removed `dst` only on its two integrity
+  refusals. A draco stage that failed or timed out after writing, or wrote
+  bytes that were not a GLB, left that file at `x.lod.glb` in the reused
+  export directory. An unreadable LOD also raised a bare `ValueError`,
+  which neither `write_best_lod` nor the export's per-mesh handler treats as
+  a refusal, so one broken toolchain output stopped the whole export. A
+  draco stage that exited 0 without writing was read as success whenever an
+  earlier export's LOD already sat at `dst`. `dst` is now cleared before the
+  pipeline and on every failure, an unreadable LOD is refused as
+  `LodChangedTheModel` (the texture tier is tried, and the export counts it and
+  ships the full mesh), and a destination equal to the source raises before
+  anything is touched.
 - **The Mode-C labeler no longer loses saved labels when a save fails.**
   `scripts/label_server.py` truncated its label store and then rewrote it row by
   row, so an error partway through (a full disk, or a note like "café" under an
