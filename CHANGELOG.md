@@ -10,6 +10,11 @@ design spec (internal).
 
 ### Fixed
 
+- **The D-Gen cross-judge reads a quoted answer.** The A/B prompt asks the
+  judge to reply `"A"` or `"B"`, but a reply in that exact form, or one
+  wrapped in markdown or brackets (`**B**`, `(B)`), was read as no pick, so
+  one such reply made the pair "inconsistent" whatever the judge chose.
+  `scripts/run_dgen_ab.py` now reads the letter inside the wrapping.
 - **`scripts/source_volumetric.py` hosted a CT dataset as MRI and left its
   generator unclassified.** `--dataset rose-x` without `--modality CT` (and
   `ingest_volumetric(dataset="rose-x")` without `modality=`) hosted the scans as
