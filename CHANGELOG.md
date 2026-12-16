@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The Python client no longer registers an output whose `meta` holds NaN or
+  Infinity.** `Taxon3DClient.register_output` serialized `meta` with Python's
+  default `json.dumps`, which writes those floats as bare `NaN`/`Infinity`,
+  text that is not JSON. `POST /api/outputs` stored the output and then
+  answered 500, and every later registration of the same asset (a dedup hit,
+  which echoes the stored `meta`) answered 500 too. The client now raises
+  `ValueError` before it uploads anything, as its JSON calls already did.
 - **`scripts/purge_orphan_judge_votes.py --apply` failed on large orphan
   sets.** It deleted by `id IN (<every orphan id>)`, so more orphans than the
   driver's bind-parameter limit (32,766 on SQLite, 65,535 on Postgres via
