@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 
 from sqlalchemy import select
 
@@ -300,19 +302,27 @@ def test_a_card_with_neither_fidelity_nor_note_is_an_error_not_no_reference():
         db.close()
 
 
-def test_an_unparseable_meta_json_is_recorded_as_this_outputs_error(caplog):
+@pytest.mark.parametrize(
+    ("bad_meta", "says"),
+    [
+        ('{"variant": "maize"', "meta_json is not valid JSON"),
+        ("null", "meta_json is a NoneType, not an object"),
+        ('["maize"]', "meta_json is a list, not an object"),
+    ],
+)
+def test_an_unparseable_meta_json_is_recorded_as_this_outputs_error(caplog, bad_meta, says):
     """With no ReconTask slug the species comes from meta_json's `variant`. A meta_json that did
     not parse used to read as no variant (silently N/A). It is now this output's error: an
     OrganMetric row with status="error" naming the output, and an ERROR log line."""
     db = SessionLocal()
     try:
         out = _mk_output(db, "badmeta", species_slug=None)
-        out.meta_json = '{"variant": "maize"'
+        out.meta_json = bad_meta
         db.flush()
         with caplog.at_level("ERROR", logger="app.structure_service"):
             m = structure_service.score_and_store(db, out, scorer=lambda r: fake_structure_card())
         assert m is not None and m.status == "error" and m.botanical_fidelity is None
-        assert f"output {out.id}: meta_json is not valid JSON" in m.detail
+        assert f"output {out.id}: {says}" in m.detail
         assert f"output {out.id}" in caplog.text
     finally:
         db.rollback()

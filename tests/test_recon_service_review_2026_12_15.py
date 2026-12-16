@@ -20,6 +20,7 @@ so no network, asset directory or scoring service is touched.
 
 from __future__ import annotations
 
+import json
 import math
 
 import pytest
@@ -310,7 +311,8 @@ def test_organ_detail_that_is_not_an_object_is_named_in_the_cell(caplog, attribu
     with caplog.at_level("ERROR", logger="app.recon_service"):
         cell = recon_service._organ_summary([row])
     assert cell["organ_fidelity"] == 0.4 and cell["organ_attributes"] == {}
-    assert cell["organ_note"].startswith("output 7: OrganMetric.attributes is not a JSON object")
+    kind = type(json.loads(attributes)).__name__
+    assert cell["organ_note"] == f"output 7: OrganMetric.attributes is a {kind}, not an object"
     assert any("output 7: OrganMetric.attributes" in r.getMessage() for r in caplog.records)
 
 
@@ -338,6 +340,6 @@ def test_a_list_organ_detail_no_longer_500s_the_benchmark_page(served):
     db.commit()
     r = client.get(f"/benchmark?task_id={t.id}&kingdom=all")
     assert r.status_code == 200
-    assert f"output {oa.id}: OrganMetric.attributes is not a JSON object" in r.text
+    assert f"output {oa.id}: OrganMetric.attributes is a list, not an object" in r.text
     # Positive control: the good row's detail is in its tooltip.
     assert "leaf: ok" in r.text
