@@ -353,10 +353,18 @@ def _organ_summary(oms: list[OrganMetric]) -> dict:
     # attributes is NOT NULL and json.dumps'd by structure_service, so a parse failure is a corrupt
     # row; reading it as {} blanked the board's explain-detail without a word, and raising 500'd
     # the whole board. The cell's note names the output instead, and it is logged at ERROR.
+    # Valid JSON that is not an object reached the board's detail as-is; same treatment.
     try:
         attributes = json.loads(attrs_src.attributes or "{}") if attrs_src else {}
+        problem = (
+            None
+            if isinstance(attributes, dict)
+            else f"is a {type(attributes).__name__}, not an object"
+        )
     except ValueError as e:
-        msg = f"output {attrs_src.output_id}: OrganMetric.attributes is not valid JSON ({e})"
+        problem = f"is not valid JSON ({e})"
+    if problem is not None:
+        msg = f"output {attrs_src.output_id}: OrganMetric.attributes {problem}"
         logger.error("recon board organ cell: %s", msg)
         attributes = {}
         note = msg
