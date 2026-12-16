@@ -70,7 +70,7 @@ def test_assemble_all_without_wikidata_is_exactly_the_authored_traits():
         ]
 
 
-def test_assemble_all_drops_an_unusable_wikidata_value_and_names_it(capsys):
+def test_assemble_all_drops_an_unusable_wikidata_value_and_names_it(caplog):
     """Regression: a Wikidata value that the write-time gate (validate_trait) refuses was
     passed on, so `--commit` raised inside upsert_rubric for that taxon. It is now dropped
     from that taxon's rubric, by name, and the taxon's other traits are kept."""
@@ -87,11 +87,12 @@ def test_assemble_all_drops_an_unusable_wikidata_value_and_names_it(capsys):
     for traits in res.values():
         for t in traits:
             validate_trait(t)
-    err = capsys.readouterr().err
-    assert (
-        "dropped Wikidata trait 'wd_flower_color' for 'Pinus sylvestris': "
-        "trait not visually judgeable (no concrete value): wd_flower_color" in err
-    )
+    # build_morphology_rubric drops the value first (PR #354) and names it through its logger,
+    # which a script run prints on stderr; _validated's own stderr line is the second gate.
+    assert [r.getMessage() for r in caplog.records if r.name == "app.trait_morphology"] == [
+        "dropped Wikidata trait 'wd_flower_color'='variable' for 'Pinus sylvestris': "
+        "not judgeable (no concrete value)"
+    ]
 
 
 def test_assemble_all_keeps_a_usable_wikidata_value(capsys):
@@ -218,7 +219,7 @@ def test_commit_writes_every_taxon_with_its_task(study_db, monkeypatch, capsys):
     assert f"wrote Zea mays (task={zea_task}): 8 traits" in capsys.readouterr().out
 
 
-def test_commit_scopes_an_unusable_wikidata_value_to_its_trait(study_db, monkeypatch, capsys):
+def test_commit_scopes_an_unusable_wikidata_value_to_its_trait(study_db, monkeypatch, caplog):
     """Regression: one taxon's Wikidata flower colour of "variable" raised in upsert_rubric
     after Solanum and Zea had been committed, so the study DB was left with two authored
     rubrics, four literature ones, and no way to tell which from the run's exit. The bad
@@ -238,8 +239,8 @@ def test_commit_scopes_an_unusable_wikidata_value_to_its_trait(study_db, monkeyp
     assert list(rows) == TAXA
     assert rows["Pinus sylvestris"] == assemble_all(sparql_fn=_no_wikidata)["Pinus sylvestris"]
     assert rows["Rosa"][0]["expected"] == "pink"  # the usable value beside it is kept
-    assert "dropped Wikidata trait 'wd_flower_color' for 'Pinus sylvestris'" in (
-        capsys.readouterr().err
+    assert "dropped Wikidata trait 'wd_flower_color'='variable' for 'Pinus sylvestris'" in (
+        caplog.text
     )
 
 
