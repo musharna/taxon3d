@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/generate_partcrafter.py` failed on relative paths and missed a
+  failed decimate.** A relative `--image`, `--pc-python` or `--pc-dir` passed
+  the script's existence checks, then reached PartCrafter, which runs from
+  `--pc-dir`, so the photo, the interpreter or PartCrafter's own `src`
+  package was looked for in the wrong directory and the run failed after
+  setup. Paths are now made absolute first (symlinks are not followed, so a
+  venv's `bin/python` stays in its env). Blender exits 0 when its `-P` script
+  raises, so a decimate whose glTF import or export failed went on to an
+  ingest of a file that was never written, logged an ingest error and exited
+  0. Blender now gets `--python-exit-code 1`, and a missing decimated GLB
+  exits 1 before anything is ingested. The temporary work directory, which
+  holds the full-resolution and decimated GLBs, is now removed on every exit.
+  In `ingest_partcrafter`, an item that is not a `(path, n_parts)` pair is
+  now that item's error instead of aborting the rest of the batch.
 - **Text→3D generators were filed on the image-reconstruction board.**
   `scripts/generate_api_text.py` set an output's `api:text:` source after
   registering it, so the generator's paradigm was chosen from its slug alone,
