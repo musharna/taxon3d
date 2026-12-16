@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **The archived calibration-study runner runs, counts failed renders and refuses stale
+  sheets.** `scripts/archive/run_calibration_study.py` put `scripts/` rather than the repo
+  root on `sys.path`, so running it as documented died with `No module named 'app'`. Its
+  render phase counted a failed capture as rendered (`errors=0`), because
+  `render_contact_sheets` records a failure instead of raising. Both phases treated any
+  existing sheet as cached, so an empty sheet or one older than its rewritten mesh was never
+  re-rendered and was sent to the judge; they now use `judge_render.sheet_is_current`, and
+  the judge phase fails only that pair.
 - **`scripts/ingest_bakeoff.py`: one bad GLB no longer loses the batch.**
   A GLB that was not a mesh (or a `*.glb` entry that could not be read) raised
   out of the loop, so every recon ingested before it in the run was rolled back
