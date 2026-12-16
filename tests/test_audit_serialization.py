@@ -160,11 +160,6 @@ def test_cprime_read_labels_plain_utf8_control(tmp_path):
     assert cprime_ingest.read_labels(p) == {"c001": "ok", "c002": "multiple"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cprime_ingest.read_labels opens rater CSVs without utf-8-sig: a BOM-prefixed "
-    "(Excel 'CSV UTF-8') sheet raises KeyError 'anon_id'",
-)
 def test_cprime_read_labels_accepts_a_utf8_bom(tmp_path):
     plain = _write_text(tmp_path / "plain.csv", "anon_id,label\nc001,ok\n")
     assert cprime_ingest.read_labels(plain) == {"c001": "ok"}  # positive control
@@ -188,11 +183,6 @@ def test_cprime_population_estimate_divisible_control():
     assert res["per_stratum"]["novel_multiple"]["sampled"] == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cprime_ingest.estimate rebuilds a stratum's population as round(1/p)*k from the "
-    "manifest, so any N not divisible by k is misreported (N=7, k=3 -> 6)",
-)
 def test_cprime_population_estimate_survives_the_manifest_for_any_n():
     control = cprime_ingest.estimate(_manifest_main("novel_multiple", 3, 6), {}, {}, {})
     assert control["per_stratum"]["novel_multiple"]["population_est"] == 6
@@ -298,11 +288,6 @@ def test_calibration_ingest_plain_utf8_control(tmp_path, monkeypatch, capsys):
     assert "parsed 1 labels (0 blank rows skipped)" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="calibration_labels.cmd_ingest reads the filled CSV without utf-8-sig: a BOM-prefixed "
-    "sheet raises KeyError 'output_id' in parse_label_rows",
-)
 def test_calibration_ingest_accepts_a_utf8_bom(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(calibration_labels, "SessionLocal", _no_db)
     plain = _write_text(tmp_path / "plain.csv", _labels_csv(""))
@@ -405,11 +390,6 @@ def test_env_file_plain_utf8_round_trip(tmp_path):
     assert environ == {"OPENROUTER_API_KEY": "sk-é", "B": "2 3"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="envfile reads .env with encoding='utf-8', not 'utf-8-sig': a BOM-prefixed .env "
-    "loads its first key as '\\ufeffKEY', so that key is silently missing",
-)
 def test_env_file_with_a_utf8_bom_loads_its_first_key(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -662,11 +642,6 @@ def test_api_outputs_meta_round_trips_unicode_and_nesting(private_api):
     assert stored["sha256"] == hashlib.sha256(glb).hexdigest()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="routes/research._parse_meta accepts NaN/Infinity: /api/outputs commits the output "
-    "with non-standard JSON in meta_json, then answers 500 rendering the echo",
-)
 def test_api_outputs_never_stores_nan_or_answers_500_after_committing(private_api):
     client, make, glb = private_api
     ok = _post_output(client, "audit-ser-ctl", '{"seed": 1}', glb)

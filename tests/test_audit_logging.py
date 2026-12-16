@@ -288,11 +288,6 @@ def test_redact_url_masks_a_password_given_as_a_query_parameter():
     assert SECRET not in shown
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scripts/verify_input_subjects.py prints config.DATABASE_URL unredacted when refusing "
-    "--apply",
-)
 def test_verify_input_subjects_refusal_does_not_print_the_db_password(monkeypatch, capsys):
     from scripts import verify_input_subjects
 

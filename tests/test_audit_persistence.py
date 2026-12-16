@@ -119,12 +119,6 @@ def test_legacy_commission_attempts_survive_the_rebuild_under_the_apps_fk_enforc
     assert "commission_attempt_stale" not in _tables(p)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="database._ensure_commission_attempt_identity: one attempt whose task row is gone makes "
-    "the FK-checked copy fail after the RENAME has committed, so every legacy attempt is left in "
-    "commission_attempt_stale and the next boot serves an empty commission_attempt",
-)
 def test_an_orphan_attempt_does_not_strand_every_legacy_attempt(tmp_path):
     p = tmp_path / "study.db"
     _legacy_attempt_db(p, task_ids=[1, 99])  # attempt 2's task 99 was deleted long ago
@@ -188,11 +182,6 @@ def test_a_crlf_env_file_loads_exactly(tmp_path):
     assert env == {"OPENROUTER_API_KEY": "sk-1", "OTHER": "two"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="envfile.parse_env_file keeps a UTF-8 byte-order mark in the first key, so a .env saved "
-    "with a BOM loads its first variable under a name nothing reads",
-)
 def test_a_utf8_bom_env_file_loads_its_first_key(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -208,11 +197,6 @@ def test_a_utf8_bom_env_file_loads_its_first_key(tmp_path):
     assert env == control == {"OPENROUTER_API_KEY": "sk-1", "OTHER": "2"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="envfile.parse_env_file keeps a UTF-8 byte-order mark in the first key, so a BOM .env "
-    "whose first line sets BIO3D_DATABASE_URL is loaded instead of refused as UnsafeEnvFile",
-)
 def test_a_utf8_bom_env_file_naming_the_database_is_still_refused(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -453,12 +437,6 @@ def test_a_list_gallery_manifest_ships_exactly(tmp_path, monkeypatch):
     assert (shipped / "1.jpg").read_bytes() == b"\xff\xd8JPEG-1"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="export_public.copy_reference_gallery iterates a manifest that parses as a JSON object "
-    "instead of refusing it (the serving path raises on the same file), so it ships an empty [] "
-    "manifest that the uploader then writes over the live gallery",
-)
 def test_a_gallery_manifest_that_is_not_a_list_is_refused(tmp_path, monkeypatch):
     items = [{"file": "1.jpg", "passed_qa": True, "license": "cc-by", "attribution": "a"}]
     _gallery(tmp_path / "assets", "rosa", {"items": items})

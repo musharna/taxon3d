@@ -139,13 +139,6 @@ def _recon_flags_under(seed: str, scores: dict, tmp_path: Path) -> list:
     return json.loads(_run_under_hash_seed(code, seed, tmp_path))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "completeness.recon_reliability_flags iterates a set of taxon strings and sorts only by "
-        "gap, so tied taxa come out in PYTHONHASHSEED order (/api/difficulty.json, /difficulty)"
-    ),
-)
 def test_recon_reliability_flag_order_does_not_depend_on_hash_seed(tmp_path):
     """Completeness scores are coarse checklist fractions, so equal gaps are the common case:
     every taxon where recon and text both score 1.0 has gap 0.0. Those rows must still come out

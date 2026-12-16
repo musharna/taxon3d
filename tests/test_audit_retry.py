@@ -355,11 +355,6 @@ def test_the_sync_runner_judges_each_ordered_comparison_once(judge_db):
     assert _vote_keys(judge_db) == sorted(set(_keys(work)))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_vlm.py:341-346 run_batch_api never adds a queued row to `seen`, so a comparison "
-    "enumerate_work lists twice is submitted (billed) twice and, across chunks, voted twice",
-)
 @pytest.mark.parametrize("chunk_size", [100, 1])
 def test_the_batch_runner_judges_each_ordered_comparison_once(judge_db, chunk_size):
     work = jv.enumerate_work(judge_db, "multi4", ["overall"])

@@ -368,11 +368,6 @@ class _Proc:
         return -9
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="score_semantic's render runs in its own session, so Ctrl+C never reaches it, and "
-    "KeyboardInterrupt in proc.wait() skips the killpg: render + Chromium are orphaned",
-)
 def test_ctrl_c_while_waiting_on_a_render_kills_its_process_group(tmp_path, monkeypatch):
     """`_sheet_provider` starts each render with `start_new_session=True` so a wedge can be
     killed as a group. The same flag takes the render out of the terminal's foreground process
@@ -531,11 +526,6 @@ def test_a_compression_that_saved_nothing_removes_its_output(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("outcome", ["timeout", "killed"])
-@pytest.mark.xfail(
-    strict=True,
-    reason="compress_glb leaves gltf-transform's partial output behind when the child times out "
-    "or is killed; export_public's bundle then holds a truncated *.tmpdraco.glb",
-)
 def test_a_killed_compression_leaves_no_partial_output(tmp_path, monkeypatch, outcome):
     """export_public compresses into `<name>.tmpdraco.glb` beside the served mesh, inside the
     bundle's assets/ tree, and import_public uploads every file under that tree. When gltf-
@@ -566,11 +556,6 @@ def test_an_lod_that_saved_nothing_removes_its_companion(tmp_path, monkeypatch):
     assert not dst.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_lod/write_best_lod leave a truncated *.lod.glb when the draco stage times "
-    "out; write_best_lod's stale-companion cleanup is skipped by the exception",
-)
 def test_a_timed_out_lod_leaves_no_partial_companion(tmp_path, monkeypatch):
     """write_best_lod removes "any stale companion so the export cannot ship a low-detail file"
     when neither tier works, but a TimeoutExpired (or the RuntimeError of a killed stage) from

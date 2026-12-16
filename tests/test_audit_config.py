@@ -422,11 +422,6 @@ def test_public_deploy_refuses_the_dev_base_url(monkeypatch, url):
     assert internal.PUBLIC_BASE_URL == "http://127.0.0.1:8000"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a public deploy with BIO3D_PUBLIC_BASE_URL blank or '/' boots with PUBLIC_BASE_URL '' "
-    "or whitespace, so canonical/og/sitemap URLs are relative",
-)
 def test_public_deploy_refuses_a_blank_base_url(monkeypatch):
     # positive control: the guard exists and fires on the dev default
     assert _boot_error(monkeypatch, {**PUBLIC, "BIO3D_PUBLIC_BASE_URL": _DEV}) == BASE_URL_ERROR
@@ -995,11 +990,6 @@ def test_an_inline_comment_is_not_part_of_the_value():
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a .env line with an empty key ('=value') makes load_env_file write os.environ[''], "
-    "which raises a bare OSError(EINVAL) out of app.config import naming neither file nor line",
-)
 def test_a_line_with_an_empty_key_does_not_crash_the_loader(tmp_path):
     env_file = tmp_path / ".env"
     # positive control: the good line alone loads

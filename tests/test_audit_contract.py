@@ -559,7 +559,6 @@ def test_admin_forms_require_token_and_redirect(http):
         assert db.query(Criterion).filter_by(slug=slug).one().name == "X"
 
 
-@bug("POST /admin/category with an existing slug 500s (unhandled IntegrityError) instead of 4xx")
 def test_admin_category_duplicate_slug_is_client_error(http):
     slug = f"{PREFIX}-form-cat-dup"
     first = http.post(
@@ -576,7 +575,6 @@ def test_admin_category_duplicate_slug_is_client_error(http):
     assert dup.status_code in (400, 409)
 
 
-@bug("POST /admin/criterion with an existing slug 500s (unhandled IntegrityError) instead of 4xx")
 def test_admin_criterion_duplicate_slug_is_client_error(http):
     slug = f"{PREFIX}-form-crit-dup"
     first = http.post(
@@ -593,7 +591,6 @@ def test_admin_criterion_duplicate_slug_is_client_error(http):
     assert dup.status_code in (400, 409)
 
 
-@bug("POST /admin/generator with an existing slug 500s (unhandled IntegrityError) instead of 4xx")
 def test_admin_generator_duplicate_slug_is_client_error(http):
     slug = f"{PREFIX}-form-gen-dup"
     first = http.post(
@@ -610,7 +607,6 @@ def test_admin_generator_duplicate_slug_is_client_error(http):
     assert dup.status_code in (400, 409)
 
 
-@bug("POST /admin/task with an unknown category_id 500s (FK IntegrityError) instead of 4xx")
 def test_admin_task_unknown_category_is_client_error(http):
     with SessionLocal() as db:
         cat_id = db.query(Category).filter_by(slug="plants").one().id
@@ -628,10 +624,6 @@ def test_admin_task_unknown_category_is_client_error(http):
     assert bad.status_code in (400, 404)
 
 
-@bug(
-    "POST /admin/output with an unknown task_id writes the blob to storage, then 500s on the FK "
-    "(no 4xx, orphan file left in uploads/)"
-)
 def test_admin_output_unknown_task_is_client_error_and_stores_nothing(http, glb_bytes):
     tid = _first_task_id(http)
     with SessionLocal() as db:

@@ -504,11 +504,6 @@ def test_render_glb_png_returns_the_rendered_png_and_names_a_failed_render(monke
     assert str(exc.value) == "render failed: rc=1 boom"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="render_glb_png promises RuntimeError on any failure, but a missing Blender binary "
-    "escapes as FileNotFoundError and a hung one as subprocess.TimeoutExpired",
-)
 @pytest.mark.parametrize("failure", ["missing", "timeout"])
 def test_render_glb_png_raises_runtime_error_when_blender_cannot_run(
     monkeypatch, tmp_path, failure
@@ -621,11 +616,6 @@ def test_og_font_loads_dejavu_at_the_requested_size(monkeypatch, no_font_cache):
     assert opened == [("/f/DejaVuSans-Bold.ttf", 30), ("/f/DejaVuSans.ttf", 64)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="with no DejaVu font found, og.font falls back to ImageFont.load_default() with no "
-    "size, so every card heading renders at Pillow's 10px default whatever size was asked",
-)
 def test_og_font_fallback_keeps_the_requested_size(monkeypatch, no_font_cache):
     monkeypatch.setattr(og.glob, "glob", lambda pat, recursive=False: [])
     assert og.font(True, 30).size == 30

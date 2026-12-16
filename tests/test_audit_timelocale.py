@@ -278,12 +278,21 @@ _SIDECAR_EXPECTED = {
 
 
 @posix_only
-@pytest.mark.parametrize("which", sorted(_SIDECAR_EXPECTED))
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="reference sidecars are read with the locale codec; a UTF-8 author name raises under "
-    "a non-UTF-8 locale (provenance reports a valid file as 'not valid JSON')",
+@pytest.mark.parametrize(
+    "which",
+    [
+        "reference_provenance.cleared_reference_images",
+        pytest.param(
+            "reference_qa.recon_input_photo_ids",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="reference sidecars are read with the locale codec; a UTF-8 author name "
+                "raises under a non-UTF-8 locale (recon_input_photo_ids reads a valid file as "
+                "not valid JSON)",
+            ),
+        ),
+    ],
 )
 def test_utf8_reference_sidecar_is_read_under_a_non_utf8_locale(tmp_path, which):
     # The file is the JSON a human curator writes: UTF-8, non-ASCII author kept as-is.
@@ -305,12 +314,6 @@ def _write_env(root: Path, text: str, *, bom: bool) -> None:
     (root / ".env").write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="envfile reads .env as 'utf-8', not 'utf-8-sig': a BOM (Windows Notepad) is glued "
-    "onto the first key, so OPENROUTER_API_KEY loads as '\\ufeffOPENROUTER_API_KEY'",
-)
 def test_env_file_with_a_utf8_bom_loads_its_first_key(tmp_path):
     text = "OPENROUTER_API_KEY=sk-or-test\r\nOTHER=2\r\n"
     plain, bommed = tmp_path / "plain", tmp_path / "bom"
@@ -333,12 +336,6 @@ def test_env_file_with_a_utf8_bom_loads_its_first_key(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a UTF-8 BOM before BIO3D_DATABASE_URL hides it from the DB_DESTINATION_VARS guard: "
-    "load_env_file sets '\\ufeffBIO3D_DATABASE_URL' instead of raising UnsafeEnvFile",
-)
 def test_env_file_guard_sees_a_database_var_behind_a_bom(tmp_path):
     plain, bommed = tmp_path / "plain", tmp_path / "bom"
     plain.mkdir()
@@ -369,12 +366,6 @@ def _worktree_pair(tmp_path: Path) -> tuple[Path, Path]:
     return main, wt
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="find_env_file resolves a RELATIVE 'gitdir:' (git worktree --relative-paths) against "
-    "the process cwd, not the worktree, so the main checkout's .env is missed or misresolved",
-)
 def test_relative_gitdir_pointer_is_resolved_against_the_worktree(tmp_path, monkeypatch):
     main, wt = _worktree_pair(tmp_path)
     elsewhere = tmp_path / "elsewhere"

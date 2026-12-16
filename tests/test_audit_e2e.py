@@ -570,11 +570,6 @@ def _admin_case_output_unknown_task(c, tag):
     return post(tid, 2.0), lambda: post(10**9, 3.0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="admin form routes commit unvalidated input, so a duplicate slug or a dangling id is "
-    "an IntegrityError 500 instead of a 4xx",
-)
 @pytest.mark.parametrize(
     "case",
     [

@@ -412,11 +412,6 @@ def _run_verify(monkeypatch, argv: list[str]) -> int:
         return int(e.code)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="verify_input_subjects --apply prints config.DATABASE_URL unredacted, "
-    "password included, when it refuses a non-test DB",
-)
 def test_verify_input_subjects_refusal_redacts_the_db_password(monkeypatch, capsys):
     rc = _run_verify(monkeypatch, ["--apply"])
     err = capsys.readouterr().err
@@ -426,11 +421,6 @@ def test_verify_input_subjects_refusal_redacts_the_db_password(monkeypatch, caps
     assert SECRET not in err
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="verify_input_subjects tells the operator to re-run with --i-mean-it, but argparse "
-    "does not declare it, so the documented override always exits 2",
-)
 def test_verify_input_subjects_documented_override_is_accepted(monkeypatch, capsys):
     assert _run_verify(monkeypatch, ["--apply"]) == 2  # positive control: refused without it
     assert "--i-mean-it" in capsys.readouterr().err

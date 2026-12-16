@@ -77,11 +77,6 @@ def test_each_limiter_namespace_has_its_own_budget(limiter):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.check_rate_limit keys the shared limiter on the raw session cookie, so a "
-    "cookie of 'submit:ip:<ip>' spends another IP's submission budget",
-)
 def test_a_session_cookie_cannot_spend_another_ips_submit_budget(limiter):
     victim_ip = "203.0.113.7"
     # Positive control: an IP nobody touched can submit.
@@ -93,11 +88,6 @@ def test_a_session_cookie_cannot_spend_another_ips_submit_budget(limiter):
     assert integrity.check_submit_rate_limit("victim-sid", victim_ip) is True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="POST /api/vote with cookie bio3d_session=submit:ip:<ip> makes that IP's next "
-    "POST /api/submit answer 429 although it never submitted",
-)
 def test_vote_route_cookie_blocks_another_ips_submission(limiter, monkeypatch):
     from app.main import app
 

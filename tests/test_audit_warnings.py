@@ -252,11 +252,6 @@ def test_tag_cohorts_closes_both_databases_on_success(ledger, tmp_path):
 # --- scripts that open sqlite: the leaks -------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="harvest_live_votes.plan never disposes the engine it opens on the public DB, so "
-    "its pooled sqlite connection stays open (ResourceWarning when collected)",
-)
 def test_harvest_plan_closes_the_public_database(ledger, tmp_path):
     """plan() opens the study DB with sqlite3 and closes it, then opens the PUBLIC database with
     `create_engine` (scripts/harvest_live_votes.py:103) and never calls `dispose()`. The engine's

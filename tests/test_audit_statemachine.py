@@ -636,11 +636,6 @@ def test_metric_ok_then_error_rescore_does_not_keep_stale_scores(mem, tmp_path, 
 # ----------------------------------------------------------------- D-Gen promotion lifecycle
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dgen.ingest_best writes every promotion of a (model, task) to the same "
-    "dgen/<slug>_<task>.glb, so a second D-Gen run overwrites the mesh the first entrant was voted on",
-)
 def test_a_second_dgen_promotion_does_not_rewrite_the_first_entrants_mesh(mem, tmp_path):
     from app.dgen import ingest_best
 
