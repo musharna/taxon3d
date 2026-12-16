@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **The dataset's surface-topology columns misread several kinds of mesh.**
+  `outputs.jsonl` (`watertight`, `open_edge_fraction`, `boundary_loop_count`,
+  `topology_note`) is now measured on each GLB as its nodes place it. Before,
+  each mesh was read in its own local frame, so two leaves modelled at the
+  origin and placed apart were glued into one closed solid, and a mesh used by
+  several nodes counted once. A face whose corners merge to one point (a
+  zero-area sliver) no longer reads as a hole, or hides a real one. A tiny hole
+  in a mesh of millions of edges no longer rounds to `open_edge_fraction`
+  0.0. A hole that touches two other holes at single vertices is one hole,
+  not two. A face index past its vertex buffer is recorded as
+  `unreadable: face index N out of range for M vertices` instead of aborting
+  the whole export. A GLB of only polylines is noted `lines`, not
+  `point_cloud`.
+
 - **A few `.env` lines stopped every script from starting, or loaded under the
   wrong name.** `app.config` loads the repo's `.env` at import. A line with no
   name (`=value`) or a NUL byte raised from `os.environ` after the lines above
