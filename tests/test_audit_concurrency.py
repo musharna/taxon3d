@@ -5,8 +5,13 @@ The arena's sync routes run in FastAPI's threadpool, so two requests run at once
 each with its own database session. Every race here is driven deterministically: a second
 thread is let in at the exact point where the interpreter or the database can switch to it (a
 cursor event, or a forced switch between two bytecodes of the code under test), never by
-sleeping and hoping. Each test checks the one-at-a-time path first, as a control, so a failure
-in the racing half is the race and not a broken fixture.
+sleeping and hoping.
+
+Each race has two tests. A plain one runs the one-at-a-time path, so a broken fixture or model
+change fails it outright. The racing one is `xfail(strict=True, raises=AssertionError)` and holds
+exactly one `assert`, the bug's; everything else that can go wrong in it (setup, a thread that
+never arrives, a deadlock) raises `HarnessError` or the error itself, which is not an
+AssertionError, so the run fails instead of reading as "race confirmed".
 
 Databases are private SQLite files in `tmp_path`, built with the app's own engine arguments,
 pragmas and session settings, so two sessions are two real connections (an in-memory database
@@ -44,10 +49,19 @@ JOIN_S = 10
 PAUSE_S = 3
 
 
+class HarnessError(Exception):
+    """The test's own machinery failed. Never a finding, and never absorbed by a race's xfail."""
+
+
+def race(reason: str):
+    """Strict xfail that only an AssertionError (the bug assertion) satisfies."""
+    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
+
+
 @pytest.fixture(autouse=True)
 def no_real_network(monkeypatch):
     def refuse(self, request):
-        raise AssertionError(f"real network call to {request.url}")
+        raise HarnessError(f"real network call to {request.url}")
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
 
@@ -126,18 +140,29 @@ class SecondRequest:
             self.touched.set()
             db.close()
 
+    def _finish(self) -> None:
+        """Join the thread and take the cursor hooks off the engine, whatever happened."""
+        self.thread.join(JOIN_S)
+        for name, fn in (
+            ("after_cursor_execute", self._after),
+            ("before_cursor_execute", self._before),
+        ):
+            if event.contains(self.engine, name, fn):
+                event.remove(self.engine, name, fn)
+        if self.thread.is_alive():
+            raise HarnessError("second request deadlocked")
+
     def __enter__(self):
         event.listen(self.engine, "after_cursor_execute", self._after)
         event.listen(self.engine, "before_cursor_execute", self._before)
         self.thread.start()
-        assert self.touched.wait(JOIN_S), "second request never reached the database"
+        if not self.touched.wait(JOIN_S):
+            self._finish()
+            raise HarnessError("second request never reached the database")
         return self
 
     def __exit__(self, *exc):
-        self.thread.join(JOIN_S)
-        event.remove(self.engine, "after_cursor_execute", self._after)
-        event.remove(self.engine, "before_cursor_execute", self._before)
-        assert not self.thread.is_alive(), "second request deadlocked"
+        self._finish()
         return False
 
 
@@ -182,17 +207,11 @@ def _moderation_state(factory, sub_id):
         return sub.status, sub.review_note, sub.model_output_id, list(outs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submissions.approve checks status=='pending' then writes, unlocked: two concurrent "
-    "approvals of one submission both pass and mint two arena outputs for one upload",
-)
-def test_two_concurrent_approvals_of_one_submission_mint_one_output(file_db):
-    engine, factory = file_db
+def test_a_second_approval_after_the_first_committed_is_refused(file_db):
+    """Control for the race below: one approval after the other mints one output."""
+    _engine, factory = file_db
     with factory() as db:
-        control, raced = _pending_submission(db, 1), _pending_submission(db, 2)
-
-    # Control: one approval after the other. The second is refused, one output exists.
+        control = _pending_submission(db, 1)
     with factory() as a:
         out = submissions.approve(a, control, "first")
         a.commit()
@@ -203,7 +222,16 @@ def test_two_concurrent_approvals_of_one_submission_mint_one_output(file_db):
     assert str(e.value) == "Submission already approved."
     assert _moderation_state(factory, control) == ("approved", "first", out_id, [out_id])
 
-    # Race: admin B's request reads the row after A's approval flushed but before A committed.
+
+@race(
+    "submissions.approve checks status=='pending' then writes, unlocked: two concurrent "
+    "approvals of one submission both pass and mint two arena outputs for one upload"
+)
+def test_two_concurrent_approvals_of_one_submission_mint_one_output(file_db):
+    engine, factory = file_db
+    with factory() as db:
+        raced = _pending_submission(db, 2)
+    # Admin B's request reads the row after A's approval flushed but before A committed.
     a = factory()
     out = submissions.approve(a, raced, "first")
     with SecondRequest(
@@ -217,17 +245,11 @@ def test_two_concurrent_approvals_of_one_submission_mint_one_output(file_db):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submissions.reject races submissions.approve: a reject read before the approval "
-    "committed overwrites it, leaving a 'rejected' submission whose output is live in the arena",
-)
-def test_reject_racing_an_approval_cannot_leave_a_rejected_submission_in_the_arena(file_db):
-    engine, factory = file_db
+def test_a_reject_after_the_approval_committed_is_refused(file_db):
+    """Control for the race below: a late reject is refused and changes nothing."""
+    _engine, factory = file_db
     with factory() as db:
-        control, raced = _pending_submission(db, 1), _pending_submission(db, 2)
-
-    # Control: reject after the approval committed is refused and changes nothing.
+        control = _pending_submission(db, 1)
     with factory() as a:
         out = submissions.approve(a, control, "ok")
         a.commit()
@@ -238,7 +260,16 @@ def test_reject_racing_an_approval_cannot_leave_a_rejected_submission_in_the_are
     assert str(e.value) == "Submission already approved."
     assert _moderation_state(factory, control) == ("approved", "ok", out_id, [out_id])
 
-    # Race: moderator B rejects while moderator A's approval is in flight.
+
+@race(
+    "submissions.reject races submissions.approve: a reject read before the approval "
+    "committed overwrites it, leaving a 'rejected' submission whose output is live in the arena"
+)
+def test_reject_racing_an_approval_cannot_leave_a_rejected_submission_in_the_arena(file_db):
+    engine, factory = file_db
+    with factory() as db:
+        raced = _pending_submission(db, 2)
+    # Moderator B rejects while moderator A's approval is in flight.
     a = factory()
     out = submissions.approve(a, raced, "ok")
     with SecondRequest(
@@ -359,25 +390,27 @@ def _apply(db, vote_id):
     service.apply_vote(db, db.get(Vote, vote_id))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.apply_vote increments n_comparisons/n_games and moves Elo by read-modify-"
-    "write in Python: two concurrent votes sharing an output keep only one of the two updates",
+def test_two_votes_one_request_after_the_other_both_count(file_db):
+    """Control for the race below: sequential votes give both counts and both Elo steps."""
+    _engine, factory = file_db
+    with factory() as db:
+        outs, gens, votes = _vote_fixture(db, "control")
+    for vid in votes:
+        with factory() as db:
+            _apply(db, vid)
+            db.commit()
+    assert _bookkeeping(factory, outs, gens) == _expected_after_two_wins()
+
+
+@race(
+    "service.apply_vote increments n_comparisons/n_games and moves Elo by read-modify-"
+    "write in Python: two concurrent votes sharing an output keep only one of the two updates"
 )
 def test_two_concurrent_votes_on_one_output_both_count(file_db):
     engine, factory = file_db
     with factory() as db:
-        c_outs, c_gens, c_votes = _vote_fixture(db, "control")
         r_outs, r_gens, r_votes = _vote_fixture(db, "raced")
-
-    # Control: the two votes applied one request after the other.
-    for vid in c_votes:
-        with factory() as db:
-            _apply(db, vid)
-            db.commit()
-    assert _bookkeeping(factory, c_outs, c_gens) == _expected_after_two_wins()
-
-    # Race: voter 2's request reads W's counters after voter 1's read, before voter 1 commits.
+    # Voter 2's request reads W's counters after voter 1's read, before voter 1 commits.
     a = factory()
     _apply(a, r_votes[0])
     a_committed = threading.Event()
@@ -388,7 +421,8 @@ def test_two_concurrent_votes_on_one_output_both_count(file_db):
         a.commit()
         a.close()
         a_committed.set()
-    assert second.error is None
+    if second.error is not None:  # not the finding: both votes must be stored either way
+        raise RuntimeError(f"second vote failed: {second.error}")
     assert _bookkeeping(factory, r_outs, r_gens) == _expected_after_two_wins()
 
 
@@ -420,7 +454,9 @@ def _run_threads(n, target):
     def run(i):
         try:
             out[i] = target(i)
-        except Exception as e:  # noqa: BLE001
+        except HarnessError as e:
+            out[i] = e
+        except Exception as e:  # noqa: BLE001 — the code under test's error, as a value
             out[i] = f"{type(e).__name__}: {e}"
 
     threads = [threading.Thread(target=run, args=(i,), name=f"voter-{i}") for i in range(n)]
@@ -428,22 +464,28 @@ def _run_threads(n, target):
         t.start()
     for t in threads:
         t.join(JOIN_S)
-    assert not any(t.is_alive() for t in threads)
+    if any(t.is_alive() for t in threads):
+        raise HarnessError("a voter thread is still running")
+    for v in out.values():
+        if isinstance(v, HarnessError):
+            raise v
     return [out[i] for i in range(n)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.InMemoryRateLimiter.allow checks len(bucket) then appends with no lock; "
-    "two threadpool requests that both read the count before either appends both pass the cap",
+def test_rate_limit_cap_holds_one_request_at_a_time(monkeypatch):
+    """Control for the race below: a limit of 1 lets exactly one of two serial calls through."""
+    monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 60.0)
+    lim = integrity.InMemoryRateLimiter()
+    lim._buckets = defaultdict(_SwitchingDeque)  # inert without a barrier: same bucket type
+    assert [lim.allow("sid", limit=1), lim.allow("sid", limit=1)] == [True, False]
+
+
+@race(
+    "integrity.InMemoryRateLimiter.allow checks len(bucket) then appends with no lock; "
+    "two threadpool requests that both read the count before either appends both pass the cap"
 )
 def test_rate_limit_cap_holds_for_two_concurrent_requests(monkeypatch):
     monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 60.0)
-
-    # Control: one at a time, a limit of 1 lets exactly one call through.
-    lim = integrity.InMemoryRateLimiter()
-    assert [lim.allow("sid", limit=1), lim.allow("sid", limit=1)] == [True, False]
-
     lim = integrity.InMemoryRateLimiter()
     _SwitchingDeque.barrier = threading.Barrier(2, timeout=PAUSE_S)
     lim._buckets = defaultdict(_SwitchingDeque)
@@ -467,21 +509,23 @@ class _SweepPausingDeque(deque):
         return super().__len__()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.InMemoryRateLimiter._sweep iterates the bucket dict unlocked; a request "
-    "from a new key arriving mid-sweep raises 'dictionary changed size during iteration' (a 500)",
-)
-def test_rate_limit_sweep_survives_a_new_voter_arriving_mid_sweep(monkeypatch):
+def test_rate_limit_sweep_drops_an_emptied_bucket(monkeypatch):
+    """Control for the race below: alone, the 256th call sweeps the idle bucket and is allowed."""
     monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 60.0)
     monkeypatch.setattr(integrity.time, "monotonic", lambda: 1000.0)
-
-    # Control: alone, the 256th call sweeps the emptied bucket and is itself allowed.
     lim = integrity.InMemoryRateLimiter()
     lim._buckets["idle"] = deque()
     lim._calls = lim.SWEEP_EVERY - 1
     assert (lim.allow("sid", limit=5), sorted(lim._buckets)) == (True, ["sid"])
 
+
+@race(
+    "integrity.InMemoryRateLimiter._sweep iterates the bucket dict unlocked; a request "
+    "from a new key arriving mid-sweep raises 'dictionary changed size during iteration' (a 500)"
+)
+def test_rate_limit_sweep_survives_a_new_voter_arriving_mid_sweep(monkeypatch):
+    monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 60.0)
+    monkeypatch.setattr(integrity.time, "monotonic", lambda: 1000.0)
     lim = integrity.InMemoryRateLimiter()
     _SweepPausingDeque.in_sweep = threading.Event()
     _SweepPausingDeque.other_done = threading.Event()
@@ -491,7 +535,9 @@ def test_rate_limit_sweep_survives_a_new_voter_arriving_mid_sweep(monkeypatch):
     def call(i):
         if i == 0:
             return lim.allow("sid", limit=5)  # the 256th call: sweeps
-        assert _SweepPausingDeque.in_sweep.wait(JOIN_S)
+        if not _SweepPausingDeque.in_sweep.wait(JOIN_S):
+            _SweepPausingDeque.other_done.set()
+            raise HarnessError("the sweeping call never reached the idle bucket")
         try:
             return lim.allow("newcomer", limit=5)
         finally:
@@ -525,22 +571,23 @@ class _Wire:
 HANDLE = {"request_id": "r1", "status_url": "https://q/s", "response_url": "https://q/r"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="image3d._send_with_retry re-sends a fal submit POST after a ReadTimeout, when the "
-    "request already reached the queue: the provider runs (and bills) the job twice",
-)
-def test_fal_submit_is_not_resent_after_the_request_was_delivered(monkeypatch):
+def test_fal_submit_is_retried_after_a_connect_failure(monkeypatch):
+    """Control for the race below: nothing was delivered, so one retry is safe and expected."""
     slept: list[float] = []
     monkeypatch.setattr(image3d.time, "sleep", slept.append)
-
-    # Control: a connect failure means nothing was delivered, so the submit is retried once.
     wire = _Wire(httpx.ConnectError, (200, HANDLE))
     assert wire.fal().submit(b"img", "fal-ai/trellis", "fk") == HANDLE
     assert ([r.method for r in wire.sent], slept) == (["POST", "POST"], [2.0])
 
+
+@race(
+    "image3d._send_with_retry re-sends a fal submit POST after a ReadTimeout, when the "
+    "request already reached the queue: the provider runs (and bills) the job twice"
+)
+def test_fal_submit_is_not_resent_after_the_request_was_delivered(monkeypatch):
+    slept: list[float] = []
+    monkeypatch.setattr(image3d.time, "sleep", slept.append)
     # The body was sent and the response lost: the queue may already hold this job.
-    slept.clear()
     wire = _Wire(httpx.ReadTimeout, (200, {**HANDLE, "request_id": "r2"}))
     try:
         result = wire.fal().submit(b"img", "fal-ai/trellis", "fk")
