@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/ingest_synthetic_plants.py`: one bad GLB no longer loses the run.**
+  The first GLB that could not be parsed (or had no geometry, or was blocked
+  by a corrupt row) stopped the script with a traceback. The GLBs it had
+  already printed as "ingested" were never committed, their blobs stayed in
+  storage with no row, and the rest of the directory was never read. Each GLB
+  is now committed on its own; one that fails is printed as `FAIL` with its
+  reason, the rest are still registered, and the run exits 1 with a
+  `FAILED n GLB(s): …` line. A `--dir` holding `[`, `]`, `*` or `?` is now
+  read as a path rather than a glob pattern (`run[1]` used to ingest nothing,
+  or the files of `run1`). When a generator already carries a different
+  paradigm, which it keeps, the run now names it instead of implying that
+  `--paradigm` was applied.
 - **One bad recon output stopped the input-photo species backfill.**
   `input_verify.scan_and_flag` (run by `scripts/verify_input_subjects.py`)
   raised on the first output whose `meta_json` did not parse or was not a JSON
