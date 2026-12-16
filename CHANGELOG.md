@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The live-vote harvest reads the study it is pointed at, at any size.**
+  `scripts/harvest_live_votes.py` put the study path straight into a SQLite
+  URI. A path containing `#`, `?` or `%` therefore opened a different file,
+  and created it empty if it did not exist. The harvest then failed with
+  "no such table: vote" and left that stray file behind. A backlog of more
+  than 32,766 votes or sessions failed with "too many SQL variables", because
+  every id went into one `IN (...)`. Two `--apply` runs in the same second
+  gave both snapshots the same name, so the second overwrote the first. A
+  backup that failed part-way left a partial file under a `PRE-HARVEST` name.
+  A vote that landed in the study between the plan and the write raised a
+  bare `IntegrityError` rather than the documented `HarvestConflict`. The
+  dry-run's "gold among them" also counted comparisons the study already
+  held. Each run also left its connection to the public database open.
 - **A seen 4-up ballot no longer retires a task that still has fresh ones.**
   When a session had already been shown a task's least-sampled 4-up ballot,
   the k-wise picker gave up on that paradigm group even if it held a fifth
