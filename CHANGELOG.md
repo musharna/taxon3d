@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **A GLB colour channel that is not a finite number no longer crashes or
+  flips the untextured flag.** `texture_audit.is_geometry_only_glb`, which
+  `scripts/flag_untextured.py` uses to keep flat grey blobs out of the Mode-A
+  vote pool, raised `OverflowError` on a `baseColorFactor` channel written as
+  an integer too large for a float, and answered a `NaN` channel by its
+  position (`[NaN, .5, .5]` coloured, `[.5, NaN, .5]` not) and an `Infinity`
+  channel as coloured. Such a channel is now read like any other unreadable
+  channel: it tints nothing.
 - **The dataset's surface-topology columns misread several kinds of mesh.**
   `outputs.jsonl` (`watertight`, `open_edge_fraction`, `boundary_loop_count`,
   `topology_note`) is now measured on each GLB as its nodes place it. Before,
