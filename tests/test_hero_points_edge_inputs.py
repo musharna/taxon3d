@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import struct
+import types
 
 import numpy as np
 import pytest
@@ -156,7 +157,15 @@ def test_a_narrow_non_position_attribute_is_still_ignored():
 
 
 @pytest.mark.parametrize("reader", [hp.points_arrays, hp.mesh_arrays])
-def test_a_json_chunk_nested_past_the_parser_s_depth_is_a_malformed_glb(reader):
+def test_a_json_chunk_nested_past_the_parser_s_depth_is_a_malformed_glb(reader, monkeypatch):
+    # How deep json.loads goes before it raises RecursionError is the interpreter's call, not a
+    # fixed number: on CPython 3.14 the limit is the C stack, and the guardrails job's 3.14 parsed
+    # this 100k-deep chunk whole (so the reader saw a list and said "not an object"). Make the
+    # parser give up here the way it does past its depth, whatever that depth is on this machine.
+    def past_the_parser_s_depth(s, *args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    monkeypatch.setattr(hp, "json", types.SimpleNamespace(loads=past_the_parser_s_depth))
     depth = 100_000
     body = b"[" * depth + b"]" * depth
     with pytest.raises(hp.MalformedGLB, match="nested"):
