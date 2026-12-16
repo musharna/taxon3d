@@ -658,10 +658,15 @@ def test_vote_pool_predicate_costs_nothing_per_output(db_session):
     strict=True,
     reason="calibration ballot re-reads the session's voted pairs and 4 rows once per pair",
 )
-def test_calibration_ballot_does_not_query_per_pair(db_session):
+def test_calibration_ballot_does_not_query_per_pair(db_session, monkeypatch):
     from app.routes import vote as vote_routes
 
     db = db_session
+    # The builder commits the Comparison it serves. Route that commit to a flush so this test
+    # never commits through the rollback-only fixture: the row reaches the DB (same INSERT,
+    # same statement count) and is rolled back with everything else the test wrote.
+    commits: list[None] = []
+    monkeypatch.setattr(db, "commit", lambda: (commits.append(None), db.flush())[1])
     crit = _criterion(db)
     sid = f"wc-cal-{_tag()}"
 
@@ -684,8 +689,10 @@ def test_calibration_ballot_does_not_query_per_pair(db_session):
     base_total = base["progress"]["total"] if base else 0
 
     add_pairs(SMALL)
+    n_commits = len(commits)
     p_small, small = _count(db, lambda: vote_routes._build_calibration_comparison(db, sid))
     assert p_small["set"] == "calibration"  # positive control
+    assert len(commits) == n_commits + 1  # the served pair's commit went to the flush stand-in
     assert p_small["progress"] == {"voted": 0, "total": base_total + SMALL}
 
     add_pairs(BIG)
