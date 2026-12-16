@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **Default timestamps are stored as UTC on every database.** The default
+  behind every `created`, `updated`, `computed` and auto-hide `hidden_at`
+  column produced a timezone-aware value, while the columns store naive UTC.
+  On a Postgres server whose `TimeZone` is not UTC, each such timestamp was
+  stored as the server's local wall time and read back hours off. On any
+  database, a row written in the current session could not be ordered against
+  the same rows read back, so the leaderboard trend series raised
+  `TypeError` on a session holding a freshly written vote. The default now
+  produces naive UTC. Rows already written on a non-UTC Postgres keep their
+  shifted values.
 - **A 4-up ballot submitted twice at once was counted twice.** `/api/kvote`
   checked that a ballot was unresolved and wrote its best-beats-loser votes
   later, so two concurrent requests for one ballot (a double tap, a client
@@ -138,7 +148,11 @@ design spec (internal).
   median). An unreadable scope is logged at ERROR naming the output, which
   then reads as not scoped yet; an unreadable attempt makes that model's
   `/procedural` median an error naming the attempt, logged, while the other
-  rows are unaffected.
+  rows are unaffected. A value that parses but has the wrong shape (`null`,
+  a number, an object where a list belongs) is treated as unreadable in the
+  same way; before, it raised a bare `AttributeError`/`TypeError` or passed
+  through as data. That includes the exempt-task ballot's `meta_json` skip,
+  which caught a row that did not parse but not one that parsed to a list.
 - **A storage error on a structure sidecar scored the output against the
   wrong record.** `structure_records.load_sidecar` read the sidecar under
   `except Exception: return None`, so a 403 or 5xx on a sidecar that exists
@@ -153,7 +167,8 @@ design spec (internal).
   stored as `error`, naming the keys it did carry. An output whose
   `meta_json` did not parse was likewise read as having no species and left
   N/A on the organ axis; it is now recorded as that output's `error`, naming
-  it, and logged at ERROR, while `rescore_all` goes on with the rest.
+  it, and logged at ERROR, while `rescore_all` goes on with the rest. A
+  `meta_json` that parses to a non-object gets the same named error.
 - **A recon-scorer card with no measurement was stored as scored.**
   `recon_service.score_and_store` read a card's `metrics` block as `{}` when
   it was missing or null, so an error body was stored as `ok` with every
@@ -162,7 +177,8 @@ design spec (internal).
   card is now stored as `error`, naming the keys it carried. The method
   board's organ detail likewise read unparseable `OrganMetric.attributes`
   as empty; that method's organ note now names the output, logged at ERROR,
-  and the rest of the board renders.
+  and the rest of the board renders. Detail that parses to something other
+  than an object is named the same way instead of reaching the board as-is.
 - **A broken open_clip install was reported as not installed.**
   `species_id.available` caught any exception from `import open_clip`, so an
   install that failed to load (torch unable to open a CUDA library raises
@@ -173,8 +189,10 @@ design spec (internal).
 - **An unreadable untextured flag kept a grey blob in the vote pool.**
   `sourcing.is_untextured_output` read a `meta_json` that did not parse as
   "not flagged", so a flagged geometry-only output stayed in matchmaking and
-  in the judges' work lists. A single-output read now raises, naming the
-  output. Passes over every output (the Mode-A leaderboards, the vote pool,
+  in the judges' work lists, and one that parsed to something other than an
+  object (`null`, `[]`, a number) raised a bare `AttributeError`. A
+  single-output read now raises, naming the output, for either shape.
+  Passes over every output (the Mode-A leaderboards, the vote pool,
   the completeness and semantic work lists, the judge scripts) log the row at
   ERROR naming it and leave it out, so one bad row cannot 500 every
   leaderboard or serve the blob to a voter.
