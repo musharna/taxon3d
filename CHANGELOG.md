@@ -10,6 +10,24 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/source_volumetric.py` hosted a CT dataset as MRI and left its
+  generator unclassified.** `--dataset rose-x` without `--modality CT` (and
+  `ingest_volumetric(dataset="rose-x")` without `modality=`) hosted the scans as
+  `mri:rose-x`, a source no reference-scan or z-up rule names, so they entered
+  the perceptual vote pool unrotated. The modality now defaults to the
+  dataset's own (`CT` for rose-x, `MRI` for ipk-barley-mri, as before); a
+  modality given explicitly is used as given. The source was also assigned to
+  the output after `register_output` returned, so the generator was created
+  with no paradigm (off-roster, and shown where `capture_scan` references are
+  hidden) until a backfill ran; it is now passed in and the generator is
+  `capture_scan` from the start. Three smaller faults in the same script: a
+  directory whose volumes end in `.NII.GZ` or `.TIF` was reported as holding no
+  volumes, though the converter reads them; a gzipped NIfTI was titled
+  `... — root_07.nii`; and `--limit -1` hosted every volume but the last
+  instead of being refused (it is now a usage error, and `ingest_volumetric`
+  raises `ValueError` for a negative limit). One item of the batch that is not
+  a path no longer aborts the batch; it is counted as an error.
+
 - **The Blender procedural tomato is tagged `procedural_expert` at ingest.**
   `scripts/generate_blender.py` set `procedural:blender` on the output after
   registering it, so the `blender` generator was created with no paradigm and
