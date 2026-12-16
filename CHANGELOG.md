@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/source_scans.py`: a scan name that is not UTF-8 ended the whole
+  import, and some scan files were never found.** A dataset unpacked on Linux
+  can keep file names that are not valid UTF-8. The line naming such a file's
+  error or skip was printed from inside the handler meant to keep one bad
+  file from stopping the run, so on a UTF-8 console it raised there and ended
+  the import; with `--render points` the file was also refused by the
+  database. Such names are now stored and printed with a visible `\udcXX`
+  escape. File discovery was case-sensitive: `scan.PLY` or
+  `plant.OBJ` was left out without a word, and a directory named `plant.obj`
+  was handed to the converter as a file; extensions now match in any case and
+  only files are taken. A file name longer than 200 characters is cut to fit
+  `model_output.title` (Postgres refused the row; the full name stays in the
+  output's `scan_id`). `--limit` and `--max-faces` now refuse a negative
+  value: `--limit -1` silently left out the last file, and `--max-faces -5`
+  made every mesh fail its decimation.
 - **Reference-photo provenance gate: malformed records and rows.** A sidecar
   whose `author`, `attribution`, `title` or `subject` was `null` (or a list,
   object or boolean) cleared its photo, because `str(None)` is not blank; those
