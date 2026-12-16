@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **The export's texture downscale no longer whitens 16-bit greyscale
+  textures or rewrites truncated GLBs.** `texture_downscale.downscale_glb`
+  converted a 16-bit greyscale PNG by clipping each sample at 255, so a
+  mid-grey map shipped as near-solid white; it is now scaled to 8 bits. A GLB
+  whose buffer views ran past the end of its binary chunk was rewritten with
+  the short lengths recorded as the views' own, turning a visibly truncated
+  file into a tidy one with broken geometry; such a file is now handed back
+  unchanged. A `max_dim` below 1 (which shrank every texture to 1x1) and a
+  `quality` outside 0..100 (which reported every texture as skipped) now
+  raise ValueError, and a JSON chunk nested too deeply to parse raises
+  `MalformedGLB` instead of RecursionError.
 - **The D-Gen cross-judge reads a quoted answer.** The A/B prompt asks the
   judge to reply `"A"` or `"B"`, but a reply in that exact form, or one
   wrapped in markdown or brackets (`**B**`, `(B)`), was read as no pick, so
