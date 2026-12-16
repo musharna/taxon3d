@@ -232,7 +232,8 @@ def test_calibration_export_then_parse_round_trip(tmp_path, monkeypatch, capsys)
             "vlm_verdict": "absent",
         },
     ]
-    monkeypatch.setattr(calibration_labels, "_verdict_rows", lambda db: verdict_rows)
+    # _verdict_rows returns (rows, problems, n_unreadable) since PR #338: every row readable here.
+    monkeypatch.setattr(calibration_labels, "_verdict_rows", lambda db: (verdict_rows, [], 0))
     monkeypatch.setattr(calibration_labels, "SessionLocal", _FakeSession)
     out = tmp_path / "labels.csv"
     calibration_labels.cmd_export(
