@@ -214,7 +214,9 @@ def test_a_benchmark_entry_the_database_refuses_does_not_abort_the_seed(
     try:
         assert result["status"] == "seeded"
         assert result["benchmarks"]["outputs"] == 1
-        assert result["benchmarks"]["failed"][0].startswith(f"entry 1 ({good_glb.name!r}): IntegrityError")
+        assert result["benchmarks"]["failed"][0].startswith(
+            f"entry 1 ({good_glb.name!r}): IntegrityError"
+        )
         # the steps after the benchmark load ran and were committed
         assert db.execute(select(func.count()).select_from(ReconTask)).scalar_one() == 4
         assert db.execute(select(Task).where(Task.title == "Bench good")).first() is not None
