@@ -10,6 +10,23 @@ design spec (internal).
 
 ### Fixed
 
+- **The /benchmark Spearman is Spearman.** The vote↔metric agreement ranked
+  methods by chamfer across every scored method but correlated only those with
+  votes, so a vote-less method between voted ones left a gap in the ranks and
+  bent the coefficient (0.982 for two orders that agree exactly); tied BT
+  scores were broken by row order, so an all-tied vote board read +1.0 or
+  -1.0 depending on storage order. It now ranks the correlated methods among
+  themselves with ties at their average rank (no signal when every vote ties),
+  which matches `scipy.stats.spearmanr`.
+- **A scorer card value no column can hold is that output's error.** An
+  infinite chamfer was stored as scored and then made `/api/benchmark` a 500;
+  a NaN one was stored as scored with no chamfer; an object, a list, a
+  non-integral count, a count past Postgres' 4-byte `INTEGER` or a string
+  wider than its column raised from the write and stopped `/admin/rescore` at
+  that output, and an object given as the metric name was pinned as the
+  scorer version by its repr. Each now stores the output as
+  `error` naming the field, leaves the row's last good values in place, and the
+  batch goes on.
 - **Whole-value regexes end in `\Z`, not `$`.** Without MULTILINE, `$` also
   matches before a trailing newline. The study cohort label pattern
   (`app/study.py`) and the Batch API `custom_id` grammar in
