@@ -1164,26 +1164,44 @@ def test_fal_poll_names_a_missing_status_url():
     assert str(ei.value) == "fal: no status_url in submit response"
 
 
-@pytest.mark.xfail(
+# A completed fal job with no response_url is fixed (an Image3DError); the other three still
+# escape as KeyError/AttributeError and stay strict xfails until they are.
+_MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
     strict=True,
-    reason="image3d transports let malformed provider JSON (no response_url, status null, "
-    "Tripo envelope without data) escape as KeyError/AttributeError, not Image3DError",
+    reason="image3d transports let malformed provider JSON (status null, Tripo envelope "
+    "without data) escape as KeyError/AttributeError, not Image3DError",
 )
+
+
 @pytest.mark.parametrize(
     "call",
     [
-        lambda m: m.FalTransport(_mock_client({"status": "COMPLETED"})).poll(
-            {"status_url": "https://f/s"}, "k"
+        pytest.param(
+            lambda m: m.FalTransport(_mock_client({"status": "COMPLETED"})).poll(
+                {"status_url": "https://f/s"}, "k"
+            ),
+            id="fal-no-response-url",
         ),
-        lambda m: m.FalTransport(_mock_client({"status": None})).poll(
-            {"status_url": "https://f/s", "response_url": "https://f/r"}, "k"
+        pytest.param(
+            lambda m: m.FalTransport(_mock_client({"status": None})).poll(
+                {"status_url": "https://f/s", "response_url": "https://f/r"}, "k"
+            ),
+            id="fal-null-status",
+            marks=_MALFORMED_JSON_ESCAPES,
         ),
-        lambda m: m.ReplicateTransport(_mock_client({"status": None})).poll(
-            {"get_url": "https://r/p/1"}, "k"
+        pytest.param(
+            lambda m: m.ReplicateTransport(_mock_client({"status": None})).poll(
+                {"get_url": "https://r/p/1"}, "k"
+            ),
+            id="replicate-null-status",
+            marks=_MALFORMED_JSON_ESCAPES,
         ),
-        lambda m: m.TripoTransport(_mock_client({"code": 0})).upload(b"x", "k"),
+        pytest.param(
+            lambda m: m.TripoTransport(_mock_client({"code": 0})).upload(b"x", "k"),
+            id="tripo-no-data",
+            marks=_MALFORMED_JSON_ESCAPES,
+        ),
     ],
-    ids=["fal-no-response-url", "fal-null-status", "replicate-null-status", "tripo-no-data"],
 )
 def test_transport_raises_image3d_error_for_malformed_provider_json(call):
     from app import image3d
