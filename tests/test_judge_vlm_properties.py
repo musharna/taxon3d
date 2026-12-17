@@ -353,7 +353,7 @@ def test_run_paths_default_to_the_enumerated_grid(monkeypatch):
 
 # ---- build_judge_request ----------------------------------------------------------------------
 
-_CUSTOM_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")  # the Batch API's custom_id grammar
+_CUSTOM_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}\Z")  # the Batch API's custom_id grammar
 _ids = st.integers(0, 2**63 - 1)
 _hex16 = st.text("0123456789abcdef", min_size=16, max_size=16)
 

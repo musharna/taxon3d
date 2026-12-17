@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **Whole-value regexes end in `\Z`, not `$`.** Without MULTILINE, `$` also
+  matches before a trailing newline. The study cohort label pattern
+  (`app/study.py`) and the Batch API `custom_id` grammar in
+  `tests/test_judge_vlm_properties.py` now end in `\Z`. No input changes
+  outcome: `campaign_label` strips the label before matching, so a trailing
+  newline never reached the pattern.
+
 - **`author_morphology_rubrics.py --commit` could leave the study DB half
   loaded.** The trait gate the database write applies (`validate_trait`) ran
   only as each taxon was written, after the taxa before it had been
