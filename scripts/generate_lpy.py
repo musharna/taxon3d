@@ -45,6 +45,9 @@ CROPS = {
 def ingest_lpy(
     db, obj_paths, *, to_glb, score_fn=None, variant="tomato", task_title=TOMATO_TITLE, limit=10
 ) -> dict:
+    # A negative slice bound counts from the end: limit=-1 would silently drop the last path.
+    if limit < 0:
+        raise ValueError(f"limit must be >= 0, got {limit}")
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
@@ -134,31 +137,34 @@ def main() -> int:
         print(f"L-Py model not found: {args.model}")
         return 1
 
-    out_dir = tempfile.mkdtemp(prefix="lpy_")
-    # name the OBJ per crop so the ingested output's title is the crop, not a stray "tomato"
-    obj = str(Path(out_dir) / f"{args.crop}.obj")
-    try:
-        subprocess.run([str(lpy_py), str(runner), args.model, obj], check=True, timeout=300)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-        print(f"  lpy run failed: {e}")
-        return 1
-    if not Path(obj).exists():
-        print(f"no .obj produced at {obj}")
-        return 1
+    # The OBJ+MTL are scratch: the ingest stores the GLB, so the work dir goes on every path.
+    with tempfile.TemporaryDirectory(prefix="lpy_") as out_dir:
+        # name the OBJ per crop so the ingested output's title is the crop, not a stray "tomato"
+        obj = str(Path(out_dir) / f"{args.crop}.obj")
+        try:
+            subprocess.run([str(lpy_py), str(runner), args.model, obj], check=True, timeout=300)
+        # OSError: the interpreter could not be started at all (missing, a directory, no exec
+        # bit, not a program); FileNotFoundError is only one of those.
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+            print(f"  lpy run failed: {e}")
+            return 1
+        if not Path(obj).exists():
+            print(f"no .obj produced at {obj}")
+            return 1
 
-    db = SessionLocal()
-    try:
-        report = ingest_lpy(
-            db,
-            [obj],
-            to_glb=obj_to_glb,
-            score_fn=None if args.no_score else recon_service.score_and_store,
-            variant=crop["variant"],
-            task_title=crop["task_title"],
-        )
-        print(report)
-    finally:
-        db.close()
+        db = SessionLocal()
+        try:
+            report = ingest_lpy(
+                db,
+                [obj],
+                to_glb=obj_to_glb,
+                score_fn=None if args.no_score else recon_service.score_and_store,
+                variant=crop["variant"],
+                task_title=crop["task_title"],
+            )
+            print(report)
+        finally:
+            db.close()
     return 0
 
 

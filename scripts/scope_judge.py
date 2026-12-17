@@ -98,9 +98,16 @@ def _real_sheet_b64_factory(db, capture_multi):
     def sheet_b64(output_id: int) -> str:
         from app import config
 
-        judge_render.render_contact_sheets(
+        res = judge_render.render_contact_sheets(
             db, [output_id], GRID_CONDITION, capture_multi=capture_multi
         )
+        # A failed (re-)render leaves any older sheet on disk, and that sheet is a picture of a
+        # mesh that has since changed (render only re-draws a sheet that is not current). Read
+        # the render's own report, not just the file: classifying the old picture would store a
+        # scope row the resumable pass never revisits.
+        failure = next((f["error"] for f in res["failures"] if f["oid"] == output_id), None)
+        if failure is not None:
+            raise RuntimeError(f"render failed for output {output_id}: {failure}")
         path = Path(config.ASSET_DIR) / judge_render.contact_sheet_path(output_id, GRID_CONDITION)
         if not (path.exists() and path.stat().st_size > 0):
             raise RuntimeError(f"no contact sheet for output {output_id}")

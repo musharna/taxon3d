@@ -6,7 +6,7 @@ by metadata. This script fits the same Bradley-Terry model the site fits (`app/r
 that file and nothing else, so anyone can check the published board without our database.
 
 Same rules as the site (`app/service.py::_matches_for_scope`): a `tie` is one win each way, a
-`bad` vote is dropped, and the bootstrap resamples whole voters (`--cluster voter`, the site's
+`bad` vote is dropped, a vote between two outputs of the SAME generator is dropped, and the bootstrap resamples whole voters (`--cluster voter`, the site's
 default) or single ballots. Boards are per paradigm on the site; this fit is over every
 generator at once, which is the same fit — paradigms never meet, so their components are only
 coupled through the geometric-mean normalisation, and the within-paradigm order is identical.
@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -39,7 +41,9 @@ UA = {"User-Agent": "taxon3d-reproduce-board/1.0 (+https://github.com/musharna/t
 
 def load_preferences(path: Path) -> list[dict]:
     rows = []
-    with open(path) as f:
+    # UTF-8, not the locale's codec: the exporter writes `ensure_ascii=False`, so a task title
+    # carries raw non-ASCII bytes that LC_ALL=C cannot decode and cp1252 turns into mojibake.
+    with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if line:
@@ -48,9 +52,19 @@ def load_preferences(path: Path) -> list[dict]:
 
 
 def fetch_hub(dest: Path) -> Path:
+    """Download the Hub's preferences.jsonl to `dest`. The body goes to a temporary file beside
+    `dest` and replaces it only once complete, so a dropped connection leaves neither an empty
+    or truncated file nor a clobbered previous download for the next run to read as a board."""
     req = urllib.request.Request(HUB_URL, headers=UA)
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:  # nosec B310 - HUB_URL constant
-        f.write(r.read())
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            with urllib.request.urlopen(req, timeout=120) as r:  # nosec B310 - HUB_URL constant
+                f.write(r.read())
+        os.replace(tmp, dest)
+    except BaseException:
+        os.unlink(tmp)
+        raise
     return dest
 
 
@@ -67,6 +81,11 @@ def rebuild(
         if r["criterion"] != criterion:
             continue
         a, b = idx[r["a_generator_slug"]], idx[r["b_generator_slug"]]
+        if a == b:
+            # Both outputs from one generator: a model beating itself is no preference, and the
+            # site drops it before the fit (`_scope_rows`). The export ships these historic votes,
+            # and in the MM fit a self-pair only ever raises that player's strength.
+            continue
         key = r["voter"] if cluster == "voter" else str(n)
         g = gkeys.setdefault(key, len(gkeys))
         if r["winner"] == "a":
@@ -97,9 +116,9 @@ def rebuild(
 
 
 def compare(rows: list[dict], api_url: str) -> dict:
-    """Per-slug score deltas against a live `/api/leaderboard` response, and the count of slugs
-    whose live rank neighbours agree with ours. Boards differ only by bootstrap noise and by
-    votes cast since the dataset was published; both show up here as small deltas."""
+    """Per-slug score deltas against a live `/api/leaderboard` response, the slugs on only one
+    of the two boards, and the largest absolute delta. Boards differ only by bootstrap noise and
+    by votes cast since the dataset was published; both show up here as small deltas."""
     with urllib.request.urlopen(urllib.request.Request(api_url, headers=UA), timeout=60) as r:  # nosec B310 - operator's --compare API URL
         live = json.load(r)
     live_by = {row["slug"]: row for row in live.get("rows", [])}

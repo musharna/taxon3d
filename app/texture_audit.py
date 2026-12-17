@@ -32,6 +32,7 @@ confound, and this gate is about the RENDER, not the author's intent.
 from __future__ import annotations
 
 import json
+import math
 import struct
 
 from . import gltf_shape
@@ -58,8 +59,12 @@ def _is_achromatic(material: dict) -> bool:
         factor = _DEFAULT_BASE_COLOR  # absent or malformed -> glTF default white
     try:
         rgb = [float(c) for c in factor[:3]]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return True  # unreadable channels tint nothing
+    # Python's json reads NaN, Infinity and 1e400 as floats. None is a colour: NaN would make
+    # max/min answer by channel order and inf - inf is NaN, so read them as unreadable too.
+    if not all(math.isfinite(c) for c in rgb):
+        return True
     return (max(rgb) - min(rgb)) < _ACHROMATIC_TOLERANCE
 
 

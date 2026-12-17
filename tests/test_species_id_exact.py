@@ -297,7 +297,7 @@ def test_zero_shot_is_a_softmax_that_survives_large_logits(monkeypatch):
     }
     assert all(type(v) is float for v in out.values())
     assert len(calls) == 1
-    assert calls[0][0] is bundle and calls[0][1] is png and calls[0][2] is labels
+    assert calls[0][0] is bundle and calls[0][1] is png and calls[0][2] == ["x", "y", "z"]
 
 
 # --- embed_image --------------------------------------------------------------------------

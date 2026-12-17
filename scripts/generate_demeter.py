@@ -48,7 +48,11 @@ def ingest_demeter(
     limit=10,
 ) -> dict:
     """paths: iterable of source mesh paths. `to_glb(path)` returns GLB bytes. Hosts each as
-    source='procedural:demeter' on the subject task. Defaults target the maize subject."""
+    source='procedural:demeter' on the subject task. Defaults target the maize subject.
+
+    At most `limit` paths are read (None reads them all); a negative limit raises ValueError."""
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be >= 0 or None, got {limit!r}")
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
@@ -74,8 +78,10 @@ def ingest_demeter(
                 ext="glb",
                 title=asset_id,
                 meta=meta,
+                # Passed in, not assigned afterwards: register_output classifies the generator's
+                # paradigm from it (procedural: -> procedural_expert) when it creates the row.
+                source="procedural:demeter",
             )
-            out.source = "procedural:demeter"
             out.license = DEMETER_LICENSE
             out.attribution = f"{attribution} [{variant}]"
             out.external_url = None  # internal generator: hosted locally, no external link
@@ -120,6 +126,10 @@ def obj_to_glb_yup(obj_path: str) -> bytes:
         raise MeshConvertError(f"trimesh load failed: {e}") from e
     if m is None or getattr(m, "is_empty", True) or len(m.vertices) == 0:
         raise MeshConvertError("empty mesh")
+    if len(m.faces) == 0:
+        # Vertices but no triangle (e.g. trimesh dropped a non-finite vertex and the faces that
+        # used it): extents are None, so the yaw below cannot be decided.
+        raise MeshConvertError("mesh has no faces")
     m.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
     ex = m.extents  # (X, Y_up, Z_depth)
     if ex[2] > ex[0]:  # broad spread is along depth → yaw so it faces the camera
@@ -165,6 +175,13 @@ def main() -> int:
     args = ap.parse_args()
 
     caveat = DEMETER_CAVEAT if args.caveat is None else args.caveat
+    # Refused before any GPU run: there is no subject task to attach another species to.
+    if args.species not in SPECIES_TASKS:
+        print(
+            f"no subject task for Demeter species {args.species!r}; "
+            f"supported: {', '.join(sorted(SPECIES_TASKS))}"
+        )
+        return 1
     runner = Path(__file__).resolve().parent / "demeter_runner.py"
     env_py = Path(args.env_python)
     if not env_py.exists():
@@ -174,38 +191,45 @@ def main() -> int:
         print(f"Demeter checkout not found at: {args.demeter_dir}")
         return 1
 
-    out_dir = tempfile.mkdtemp(prefix="demeter_")
-    objs = []
-    for sample in [s.strip() for s in args.samples.split(",") if s.strip()]:
-        obj = str(Path(out_dir) / f"demeter_{args.species}_{sample}.obj")
-        try:
-            subprocess.run(
-                [str(env_py), str(runner), args.demeter_dir, args.species, sample, obj],
-                check=True,
-                timeout=600,
-            )
-            if Path(obj).exists():
-                objs.append(obj)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-            print(f"  demeter sample {sample} failed: {e}")
-    if not objs:
-        print(f"no Demeter mesh produced under {out_dir}")
-        return 1
+    # A sample named twice is generated (and ingested) once.
+    samples = list(dict.fromkeys(s.strip() for s in args.samples.split(",") if s.strip()))
+    # The OBJs are only an intermediate (ingest stores the GLB), so the directory is removed on
+    # every exit path, including an ingest that raises.
+    with tempfile.TemporaryDirectory(prefix="demeter_") as out_dir:
+        objs = []
+        for sample in samples:
+            obj = str(Path(out_dir) / f"demeter_{args.species}_{sample}.obj")
+            try:
+                subprocess.run(
+                    [str(env_py), str(runner), args.demeter_dir, args.species, sample, obj],
+                    check=True,
+                    timeout=600,
+                )
+                if Path(obj).exists():
+                    objs.append(obj)
+            except (subprocess.SubprocessError, OSError) as e:
+                # OSError: the interpreter could not be launched at all (missing, not
+                # executable, wrong format). It fails this sample, as a non-zero exit does.
+                print(f"  demeter sample {sample} failed: {e}")
+        if not objs:
+            print("no Demeter mesh produced")
+            return 1
 
-    db = SessionLocal()
-    try:
-        report = ingest_demeter(
-            db,
-            objs,
-            to_glb=obj_to_glb_yup,
-            score_fn=None if args.no_score else recon_service.score_and_store,
-            variant=args.species,
-            task_title=SPECIES_TASKS.get(args.species, MAIZE_TITLE),
-            caveat=caveat or None,
-        )
-        print(report)
-    finally:
-        db.close()
+        db = SessionLocal()
+        try:
+            report = ingest_demeter(
+                db,
+                objs,
+                to_glb=obj_to_glb_yup,
+                score_fn=None if args.no_score else recon_service.score_and_store,
+                variant=args.species,
+                task_title=SPECIES_TASKS[args.species],
+                caveat=caveat or None,
+                limit=None,  # every sample asked for was generated; ingest them all
+            )
+            print(report)
+        finally:
+            db.close()
     return 0
 
 

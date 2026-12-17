@@ -7,9 +7,14 @@ claim or citation comes from model recall."""
 
 from __future__ import annotations
 
+import logging
+from urllib.parse import urlsplit
+
 from .judge import JUDGE_MODEL
 from .tool_payload import list_field, tool_input
-from .traits import SCORED_CLASSES
+from .traits import SCORED_CLASSES, judgeable_reason
+
+log = logging.getLogger(__name__)
 
 # Verified Wikidata morphology properties (probed live 2026-06-29) → (trait_class, key).
 # Wikidata is a thin, high-confidence backbone; most visual traits come from the llm tier.
@@ -19,6 +24,13 @@ WIKIDATA_PROPERTY_MAP: dict[str, tuple[str, str]] = {
     "P3739": ("inflorescence", "wd_inflorescence"),  # inflorescence
     "P2827": ("color", "wd_flower_color"),  # flower color
 }
+
+
+def _stated(value) -> bool:
+    """A string with something in it besides whitespace: what a trait's key, expected value
+    and quote must each be. " " is not a stated value, and as a quote it is "verbatim" in any
+    text that has a space."""
+    return isinstance(value, str) and bool(value.strip())
 
 
 def wikidata_traits(taxon: str, *, sparql_fn) -> list[dict]:
@@ -120,11 +132,11 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
                 expected = r.get("expected")
                 if not isinstance(tc, str) or tc not in SCORED_CLASSES:
                     continue
-                if not isinstance(quote, str) or not quote or quote not in source_text:
+                if not _stated(quote) or quote not in source_text:
                     continue  # anti-hallucination: must be verbatim
-                if not isinstance(key, str) or not key:
+                if not _stated(key):
                     continue
-                if not isinstance(expected, str) or not expected:
+                if not _stated(expected):
                     continue  # no stated value: nothing to check a model against
                 out.append(
                     {
@@ -142,14 +154,30 @@ def parse_extracted(resp, source_text: str, *, citation: str, source_detail: str
     return []
 
 
+def _pub_citation(pub: dict) -> str | None:
+    """The first of the publication's doi, pmid and title that is stated, as stripped text.
+    A blank doi is no citation, so the pmid after it is used (it used to win and cite " ")."""
+    for field in ("doi", "pmid", "title"):
+        value = pub.get(field)
+        if not value:
+            continue
+        text = str(value).strip()
+        if text:
+            return text
+    return None
+
+
 def literature_grounded_traits(
     taxon: str, *, search_fn, resolve_fn, llm_client, max_pubs: int = 5
 ) -> list[dict]:
     """llm-tier traits: read up to max_pubs of the publications search_fn finds, in its order.
     To read one is to resolve its source text and have the LLM extract only traits it can
-    quote from that text. A publication with no text or nothing to cite costs no LLM call and
-    does not count toward max_pubs; once max_pubs have been read, no later one is resolved.
-    Citation = the publication."""
+    quote from that text. A publication with no text (or only whitespace) or nothing to cite
+    costs no LLM call and does not count toward max_pubs; once max_pubs have been read, no
+    later one is resolved. Citation = the publication. A trait that is not visually judgeable
+    is dropped (logged at WARNING with its reason) before the key de-duplication, so it neither
+    stops the rubric build (which refuses one) nor takes its key from a later publication's
+    usable trait."""
     traits: list[dict] = []
     seen_keys: set[str] = set()
     # max_pubs caps the publications read (one LLM call each), not the search results looked
@@ -159,10 +187,10 @@ def literature_grounded_traits(
         if read >= max_pubs:
             break
         text = resolve_fn(pub)
-        if not text:
+        if not _stated(text):
             continue
-        citation = pub.get("doi") or pub.get("pmid") or pub.get("title")
-        if not citation:
+        citation = _pub_citation(pub)
+        if citation is None:
             continue
         read += 1
         resp = llm_client.messages.create(
@@ -172,7 +200,16 @@ def literature_grounded_traits(
             tool_choice={"type": "tool", "name": "record_extracted_traits"},
             messages=build_extract_messages(taxon, text),
         )
-        for t in parse_extracted(resp, text, citation=str(citation), source_detail=str(citation)):
+        for t in parse_extracted(resp, text, citation=citation, source_detail=citation):
+            reason = judgeable_reason(t)
+            if reason is not None:
+                log.warning(
+                    "dropped extracted trait %r from %s: not visually judgeable (%s)",
+                    t["key"],
+                    citation,
+                    reason,
+                )
+                continue
             if t["key"] in seen_keys:
                 continue
             seen_keys.add(t["key"])
@@ -185,8 +222,16 @@ def literature_grounded_traits(
 # ---------------------------------------------------------------------------
 
 
-def _is_wikidata(citation: str) -> bool:
-    return "wikidata.org" in (citation or "")
+def _is_wikidata(citation) -> bool:
+    """True when the citation is a URL on wikidata.org or one of its subdomains. A paper whose
+    citation merely mentions "wikidata.org" is a paper, and goes to ghostcite."""
+    if not isinstance(citation, str):
+        return False
+    try:
+        host = urlsplit(citation.strip()).hostname or ""
+    except ValueError:  # e.g. "http://[bad": not a URL, so not a Wikidata URL
+        return False
+    return host == "wikidata.org" or host.endswith(".wikidata.org")
 
 
 def verify_citations(traits, *, ghostcite_fn, resolve_fn) -> list[dict]:

@@ -202,3 +202,36 @@ def test_inventory_for_returns_the_registered_inventory_itself():
     assert inventory_for("Canis lupus familiaris") is ORGAN_INVENTORY["Canis lupus familiaris"]
     assert inventory_for("zea mays") is None  # exact key: the lookup does not fold case
     assert inventory_for("") is None
+
+
+def test_body_inv_doc_names_the_category_derive_gives_a_body_without_its_features():
+    """`_body_inv`'s docstring said a missing optional feature "makes an output 'partial', not
+    incomplete". `completeness.derive` (and docs/paper/results.md) score a fungus whose body is
+    present and every feature absent as 'complete': the body is the only required organ. The
+    docstring must name the category the scorer gives, not one it never gives."""
+    from app.completeness import derive
+
+    inv = _body_inv("Fungus three", "fruiting_body", "a cap", ("stipe", "a stalk"))
+    body_only = [
+        {"key": "fruiting_body", "status": "present"},
+        {"key": "stipe", "status": "absent"},
+    ]
+
+    assert derive(inv, body_only) == ("complete", 1.0)
+    doc = " ".join(_body_inv.__doc__.split())
+    assert "'partial'" not in doc
+    assert "still 'complete'" in doc
+
+
+def test_body_inv_a_lone_feature_without_the_body_is_not_complete():
+    # Positive control for the other half of the model: the body is required, so a render that
+    # shows only a feature is an isolated organ, scored 0.
+    from app.completeness import derive
+
+    inv = _body_inv("Fungus four", "fruiting_body", "a cap", ("stipe", "a stalk"))
+    stipe_only = [
+        {"key": "fruiting_body", "status": "absent"},
+        {"key": "stipe", "status": "present"},
+    ]
+
+    assert derive(inv, stipe_only) == ("isolated-organ", 0.0)

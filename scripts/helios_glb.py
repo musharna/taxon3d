@@ -13,11 +13,14 @@ tooling, gated on a Blender binary being present (mirrors the Helios build-gate'
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
 import subprocess
 import tempfile
 from pathlib import Path
+
+from app import gltf_shape
 
 DEFAULT_BLENDER = os.environ.get("BLENDER_BIN", str(Path.home() / "blender/blender"))
 DEFAULT_LEAF_TEX = os.environ.get(
@@ -66,30 +69,63 @@ bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=False
 """
 
 
+_GLB_MAGIC = 0x46546C67  # 'glTF'
+_CHUNK_JSON = 0x4E4F534A  # 'JSON'
+
+
+def _check_cutoff(cutoff) -> None:
+    """glTF `alphaCutoff` is a JSON number >= 0. NaN/inf would serialize as the non-JSON tokens
+    NaN/Infinity and a bool as `true`, so the GLB would be written but not parse."""
+    ok = isinstance(cutoff, (int, float)) and not isinstance(cutoff, bool)
+    if not (ok and math.isfinite(cutoff) and cutoff >= 0):
+        raise ValueError(f"alpha cutoff must be a finite number >= 0, got {cutoff!r}")
+
+
 def force_mask_alpha(glb_bytes: bytes, cutoff: float = 0.4) -> bytes:
     """Rewrite a binary GLB so every textured material uses alphaMode=MASK (+ doubleSided).
 
     Blender's glTF exporter writes BLEND for a clip material on some versions; MASK is the robust
     choice for billboard foliage. Materials without a base-color texture are left untouched.
+
+    Raises ValueError (never emits a file) when `cutoff` is not a finite number >= 0, or when the
+    input is not a whole glTF 2.0 GLB: short or truncated bytes, a declared length that does not
+    match, a first chunk that is not JSON, or glTF JSON whose materials are not the schema's shape
+    (`gltf_shape.MalformedGLB`).
     """
-    magic, ver, _length = struct.unpack("<III", glb_bytes[:12])
-    if magic != 0x46546C67:  # 'glTF' — fail loud on a non-GLB rather than emitting garbage
+    _check_cutoff(cutoff)
+    if len(glb_bytes) < 20:
+        raise ValueError(f"not a binary GLB ({len(glb_bytes)} bytes, shorter than a GLB header)")
+    magic, ver, length = struct.unpack("<III", glb_bytes[:12])
+    if magic != _GLB_MAGIC:  # fail loud on a non-GLB rather than emitting garbage
         raise ValueError(f"not a binary GLB (magic={magic:#x})")
+    if ver != 2:  # glTF 1.0 binaries have a different layout; re-chunking one would corrupt it
+        raise ValueError(f"unsupported GLB version {ver} (only glTF 2.0)")
+    if length != len(glb_bytes):  # truncated or trailing bytes: the chunks after JSON are copied
+        raise ValueError(f"GLB declared length {length} != actual {len(glb_bytes)} bytes")
     off = 12
-    clen, _ctype = struct.unpack("<II", glb_bytes[off : off + 8])
+    clen, ctype = struct.unpack("<II", glb_bytes[off : off + 8])
     off += 8
-    js = json.loads(glb_bytes[off : off + clen])
+    if ctype != _CHUNK_JSON:
+        raise ValueError(f"first GLB chunk is not JSON (type={ctype:#x})")
+    if off + clen > len(glb_bytes):
+        raise ValueError(f"GLB JSON chunk length {clen} runs past the end of the file")
+    try:
+        js = json.loads(glb_bytes[off : off + clen])
+    except RecursionError as e:  # ValueError/UnicodeDecodeError already are ValueErrors
+        raise ValueError("GLB JSON chunk is nested too deeply to parse") from e
     off += clen
     bin_chunk = glb_bytes[off:]  # remaining chunks (incl. their own headers) copied verbatim
-    for m in js.get("materials", []):
-        if m.get("pbrMetallicRoughness", {}).get("baseColorTexture") is not None:
+    js = gltf_shape.document(js)
+    for i, m in enumerate(gltf_shape.items(js, "materials", dict, "glTF")):
+        pbr = gltf_shape.obj(m, "pbrMetallicRoughness", f"materials[{i}]")
+        if pbr.get("baseColorTexture") is not None:
             m["alphaMode"] = "MASK"
             m["alphaCutoff"] = cutoff
             m["doubleSided"] = True
-    new_js = json.dumps(js, separators=(",", ":")).encode()
+    new_js = json.dumps(js, separators=(",", ":"), allow_nan=False).encode()
     new_js += b" " * ((4 - len(new_js) % 4) % 4)  # 4-byte align JSON chunk
     header = struct.pack("<III", magic, ver, 12 + 8 + len(new_js) + len(bin_chunk))
-    json_header = struct.pack("<II", len(new_js), 0x4E4F534A)  # 'JSON'
+    json_header = struct.pack("<II", len(new_js), _CHUNK_JSON)
     return header + json_header + new_js + bin_chunk
 
 
@@ -105,7 +141,14 @@ def to_textured_glb(
     alpha_cutoff: float = 0.4,
     timeout_s: int = 300,
 ) -> bytes:
-    """Run Blender headless to restore the alpha-cutout leaf texture, return MASK-patched GLB bytes."""
+    """Run Blender headless to restore the alpha-cutout leaf texture, return MASK-patched GLB bytes.
+
+    Raises BlenderUnavailable when the binary or texture is missing or the binary cannot be
+    executed, ValueError for an invalid `alpha_cutoff` (before Blender runs) or a malformed GLB,
+    RuntimeError (with the tail of Blender's stderr) when Blender writes no GLB, and lets
+    subprocess.TimeoutExpired through after `timeout_s`.
+    """
+    _check_cutoff(alpha_cutoff)  # before a Blender run that can take minutes
     if not Path(blender_bin).exists():
         raise BlenderUnavailable(f"Blender binary not found: {blender_bin} (set BLENDER_BIN)")
     if not Path(leaf_tex).exists():
@@ -114,13 +157,15 @@ def to_textured_glb(
         script = Path(td) / "obj_to_glb.py"
         script.write_text(_BLENDER_SCRIPT)
         out_glb = Path(td) / "out.glb"
-        proc = subprocess.run(
-            [blender_bin, "-b", "-P", str(script), "--", obj_path, str(out_glb), leaf_tex],
-            capture_output=True,
-            timeout=timeout_s,
-        )
-        if not out_glb.exists():
-            raise RuntimeError(
-                f"Blender produced no GLB (exit {proc.returncode}): {proc.stderr.decode()[-500:]}"
+        try:
+            proc = subprocess.run(
+                [blender_bin, "-b", "-P", str(script), "--", obj_path, str(out_glb), leaf_tex],
+                capture_output=True,
+                timeout=timeout_s,
             )
+        except OSError as e:  # a directory, no +x, not an executable, or gone since exists()
+            raise BlenderUnavailable(f"cannot run Blender {blender_bin}: {e}") from e
+        if not out_glb.exists():
+            err = proc.stderr.decode("utf-8", errors="replace")[-500:]
+            raise RuntimeError(f"Blender produced no GLB (exit {proc.returncode}): {err}")
         return force_mask_alpha(out_glb.read_bytes(), cutoff=alpha_cutoff)

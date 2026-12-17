@@ -74,6 +74,28 @@ def _strength_to_elo(strength: dict[int, float]) -> dict[int, float]:
     }
 
 
+def _decisive_matches(
+    matches: list[tuple[int, int]], groups: list[int] | None = None
+) -> tuple[list[tuple[int, int]], list[int] | None]:
+    """Drop self-matches, and the ballot label of each, from a match list.
+
+    A (G, G) match is a model beating itself. Its Bradley-Terry likelihood is s/(s+s) = 1/2 for
+    every s, so it carries no information about anyone's strength, and it is not a game. Counted
+    as one (winner, loser) record, the MM update credited G with a win (plus 2*reg pseudo-wins)
+    but put only one of its two sides in G's denominator, so G rose. It never reaches the fit,
+    the game count or the bootstrap.
+
+    `groups`, when given, labels each match with its ballot and must be one label per match:
+    `zip` would otherwise stop at the shorter list and silently resample a subset of the matches.
+    """
+    if groups is not None and len(groups) != len(matches):
+        raise ValueError(f"groups has {len(groups)} labels for {len(matches)} matches")
+    if groups is None:
+        return [m for m in matches if m[0] != m[1]], None
+    kept = [(m, g) for m, g in zip(matches, groups) if m[0] != m[1]]
+    return [m for m, _ in kept], [g for _, g in kept]
+
+
 def _fit_strengths(
     players: list[int],
     matches: list[tuple[int, int]],
@@ -85,7 +107,8 @@ def _fit_strengths(
 ) -> dict[int, float]:
     """Bradley-Terry MLE via the MM (minorization-maximization) algorithm.
 
-    matches: list of (winner_id, loser_id). Ties should be excluded by the caller.
+    matches: list of (winner_id, loser_id). Ties should be excluded by the caller. A
+         self-match (G, G) is dropped: see `_decisive_matches`.
     reg: symmetric pseudo-count added to each ordered player pair that played, to
          keep co-played strengths finite when a player has only wins or only losses.
     prior_frac / prior_floor: an optional EVIDENCE-SCALED neutral-center prior
@@ -112,6 +135,7 @@ def _fit_strengths(
     unknown = sorted({pid for m in matches for pid in m if pid not in listed}, key=repr)
     if unknown:
         raise ValueError(f"matches reference ids not in players: {unknown}")
+    matches, _ = _decisive_matches(matches)
 
     wins: dict[int, float] = defaultdict(float)  # total wins per player
     games: dict[int, float] = defaultdict(float)  # decisive games per player (for the prior)
@@ -232,12 +256,15 @@ def bradley_terry(
     """Fit Bradley-Terry and bootstrap a 95% CI on the Elo-scaled scores.
 
     players: all generator ids that should appear (even with 0 games).
-    matches: decisive (winner, loser) pairs; ties/bad excluded by caller.
+    matches: decisive (winner, loser) pairs; ties/bad excluded by caller. Self-matches
+        (G, G) are dropped from the fit, the game counts and the bootstrap.
+    groups: one ballot label per match, or None (each match its own group).
     prior_frac / prior_floor: evidence-scaled neutral-center prior — see
         `_fit_strengths`. Both default to 0.0 (OFF → exact MLE) so the human
         pairwise board is unchanged; the VLM-judge path opts in to keep its
         disconnected-by-construction, near-deterministic fit finite.
     """
+    matches, groups = _decisive_matches(matches, groups)
     point = _strength_to_elo(
         _fit_strengths(players, matches, reg=reg, prior_frac=prior_frac, prior_floor=prior_floor)
     )
@@ -307,7 +334,9 @@ def significance_matrix(
 
     `groups` mirrors `bradley_terry`: when given, whole ballot groups are resampled
     together so correlated K-wise-derived pairs don't fake-tighten the probabilities.
+    Self-matches are dropped, as in `bradley_terry`.
     """
+    matches, groups = _decisive_matches(matches, groups)
     point = _strength_to_elo(_fit_strengths(players, matches, reg=reg))
     order = sorted(players, key=lambda p: point.get(p, BT_BASE), reverse=True)
     samples = _bootstrap_scores(players, matches, bootstrap, reg=reg, seed=seed, groups=groups)

@@ -7,9 +7,14 @@ The scorecard aggregates the EXISTING objective metrics (Metric, OrganMetric) by
 
 from __future__ import annotations
 
+import logging
+import statistics
+
 from sqlalchemy import select
 
 from .models import Task, TaskDifficulty
+
+logger = logging.getLogger(__name__)
 
 TIERS: tuple[str, str, str] = ("easy", "moderate", "hard")
 TIER_ORDER: dict[str, int] = {t: i for i, t in enumerate(TIERS)}
@@ -23,6 +28,10 @@ def set_task_difficulty(
         raise ValueError(f"tier must be one of {TIERS}, got {tier!r}")
     if db.get(Task, task_id) is None:
         raise ValueError(f"no task with id {task_id}")
+    # SessionLocal is autoflush=False, so the lookup below cannot see a row an earlier
+    # commit=False call left pending; flush first so a second uncommitted assignment to the
+    # same task updates that row instead of adding a duplicate (task_id is UNIQUE).
+    db.flush()
     row = (
         db.execute(select(TaskDifficulty).where(TaskDifficulty.task_id == task_id))
         .scalars()
@@ -55,14 +64,21 @@ def materialize_task_difficulty(db, commit: bool = True) -> dict:
     """Project TaxonDifficulty onto per-task TaskDifficulty rows via species_slug_for_task.
     Idempotent (set_task_difficulty upserts by task_id). A task whose resolved species has no
     TaxonDifficulty row is collected into `skipped` (NOT raised) — the seeding script enforces
-    fail-loud on a non-empty skipped. commit=False lets tests run under transaction rollback."""
+    fail-loud on a non-empty skipped. So is a task whose title yields no species slug, as
+    (task_id, ""), logged at ERROR: one bad title must not stop every other task.
+    commit=False lets tests run under transaction rollback."""
     from .models import Task, TaxonDifficulty
 
     taxon = {t.species_slug: t for t in db.execute(select(TaxonDifficulty)).scalars()}
     materialized = 0
     skipped: list[tuple[int, str]] = []
     for task in db.execute(select(Task)).scalars():
-        slug = species_slug_for_task(task)
+        try:
+            slug = species_slug_for_task(task)
+        except ValueError as exc:
+            logger.error("%s", exc)
+            skipped.append((task.id, ""))
+            continue
         td = taxon.get(slug)
         if td is None:
             skipped.append((task.id, slug))
@@ -86,7 +102,18 @@ def materialize_task_difficulty(db, commit: bool = True) -> dict:
 
 
 def _mean(xs: list[float]) -> float | None:
-    return sum(xs) / len(xs) if xs else None
+    # statistics.mean sums exactly and rounds once, so the result always lies between the
+    # smallest and largest value; sum(xs)/len(xs) overflows to inf near the float max and can
+    # land above every value (three 0.1s averaged to 0.10000000000000002).
+    return float(statistics.mean(xs)) if xs else None
+
+
+def _tier_order(acc: dict) -> list[str]:
+    """Canonical tiers, then 'untiered', then any other stored tier (sorted). TaskDifficulty
+    has no CHECK constraint, so a row written past set_task_difficulty can hold any string;
+    its outputs get their own block rather than vanishing from the scorecard."""
+    known = list(TIERS) + ["untiered"]
+    return known + sorted({t for t, _ in acc} - set(known))
 
 
 def _scorecard_lookups(db) -> dict:
@@ -190,9 +217,10 @@ def _row_stats(a: dict) -> dict:
 def tier_scorecard(db, category_ids: set[int] | None = None) -> list[dict]:
     """Per-(tier × generator) aggregate of the objective metrics + reference-free completeness.
 
-    Tiers in canonical order, then an 'untiered' bucket for tasks with no TaskDifficulty row.
-    Means skip missing rows (None), never zero-fill. `category_ids` (optional) scopes to a
-    kingdom's mapped categories, same semantics as elsewhere (None == all).
+    Tiers in canonical order, then an 'untiered' bucket for tasks with no TaskDifficulty row,
+    then a block per non-canonical stored tier (only on a database written past
+    set_task_difficulty). Means skip missing rows (None), never zero-fill. `category_ids`
+    (optional) scopes to a kingdom's mapped categories, same semantics as elsewhere (None == all).
     """
     from .service import generator_display_names
 
@@ -203,7 +231,7 @@ def tier_scorecard(db, category_ids: set[int] | None = None) -> list[dict]:
         db, _scorecard_lookups(db), lambda out: out.generator_id, category_ids=category_ids
     )
     card = []
-    for tier in list(TIERS) + ["untiered"]:
+    for tier in _tier_order(acc):
         rows = [
             {"generator": gen_name.get(gid, f"#{gid}"), **_row_stats(a)}
             for (t, gid), a in acc.items()
@@ -218,9 +246,12 @@ def paradigm_tier_scorecard(db, category_ids: set[int] | None = None) -> list[di
     """Per-(tier × paradigm) aggregate of the existing objective metrics — the headline
     cross-paradigm × difficulty grid. Same objective-metric plumbing as tier_scorecard,
     grouped by Generator.paradigm instead of generator. Means skip None (never zero-fill);
-    canonical tier order + 'untiered' bucket; empty-paradigm generators bucket under
-    'unspecified'. Never recomputes Bradley-Terry; the human path is untouched. `category_ids`
-    (optional) scopes to a kingdom's mapped categories, same semantics as elsewhere."""
+    canonical tier order + 'untiered' bucket (+ any non-canonical stored tier, as in
+    tier_scorecard); empty-paradigm generators bucket under 'unspecified'. A paradigm the
+    registry does not know (ingest never checks it) gets its own row after the registered ones,
+    labelled by its raw value. Never recomputes Bradley-Terry; the human path is untouched.
+    `category_ids` (optional) scopes to a kingdom's mapped categories, same semantics as
+    elsewhere."""
     from . import paradigms
     from .models import Generator
 
@@ -231,9 +262,11 @@ def paradigm_tier_scorecard(db, category_ids: set[int] | None = None) -> list[di
         lambda out: paradigm_by_gen.get(out.generator_id, "") or "unspecified",
         category_ids=category_ids,
     )
-    pgm_order = list(paradigms.PARADIGMS) + ["unspecified"]
+    registered = list(paradigms.PARADIGMS)
+    unregistered = sorted({p for _, p in acc} - set(registered) - {"unspecified"})
+    pgm_order = registered + unregistered + ["unspecified"]
     card = []
-    for tier in list(TIERS) + ["untiered"]:
+    for tier in _tier_order(acc):
         rows = []
         for pgm in pgm_order:
             a = acc.get((tier, pgm))

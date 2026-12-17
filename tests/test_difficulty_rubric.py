@@ -79,3 +79,18 @@ def test_taxon_lookups_fail_loud():
         dr.taxon_tier("unknown_species")
     with pytest.raises(ValueError):
         dr.taxon_axes("unknown_species")
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_tier_for_scores_rejects_bool_score(flag):
+    # bool is an int subclass, so `isinstance(True, int)` let True/False through as 1/0:
+    # {all axes: True} tiered as "moderate", and the seed wrote axis_scores as JSON `true`.
+    scores = {**{a: 1 for a in dr.AXES}, "topology": flag}
+    with pytest.raises(ValueError, match="topology"):
+        dr.tier_for_scores(scores)
+
+
+def test_tier_for_scores_int_scores_still_accepted_next_to_bool_check():
+    # Positive control for the bool rejection: the same shape with real ints 0 and 1 tiers.
+    assert dr.tier_for_scores({**{a: 1 for a in dr.AXES}, "topology": 0}) == "moderate"  # sum 4
+    assert dr.tier_for_scores({**{a: 0 for a in dr.AXES}, "topology": 1}) == "easy"  # sum 1

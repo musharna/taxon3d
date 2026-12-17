@@ -94,7 +94,7 @@ def test_ingest_best_creates_output_verdicts_completeness_and_marks_best():
                 checklist = _json.loads(checklist)
             assert checklist["organs_present"] == best_score["completeness_organs_present"]
             assert it.output_id == oid and it.is_best is True
-            assert (asset_dir / "dgen" / f"{gen.slug}_{task_id}.glb").exists()
+            assert (asset_dir / "dgen" / f"{gen.slug}_{task_id}_run{it.run_id}.glb").exists()
 
 
 def test_ingest_best_raises_without_trait_rubric():
