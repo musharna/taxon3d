@@ -9,12 +9,9 @@ Usage: python scripts/mobile_audit.py <out_dir_tag>   (e.g. "before" / "after")
 
 import sys
 import pathlib
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 BASE = "http://127.0.0.1:8099"
-TAG = sys.argv[1] if len(sys.argv) > 1 else "before"
-OUT = pathlib.Path("/tmp/mobile-audit") / TAG  # nosec B108 - dev-only screenshot scratch dir
-OUT.mkdir(parents=True, exist_ok=True)
+OUT_ROOT = pathlib.Path("/tmp/mobile-audit")  # nosec B108 - dev-only screenshot scratch dir
 
 VIEWPORTS = [("390x844", 390, 844), ("430x932", 430, 932)]
 
@@ -36,11 +33,33 @@ PROBE = """() => {
     return {w: Math.round(b.width), h: Math.round(b.height), top: Math.round(b.top),
             bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right),
             visible: b.top < vh && b.bottom > 0 && b.width > 0}; };
-  // Any element whose right edge exceeds the viewport => horizontal overflow culprit.
+  // An element past the right edge widens the page only if nothing on its containing-block
+  // chain clips it. A box inside an overflow-x:auto/hidden ancestor (the reference gallery's
+  // thumbnail row scrolls inside its own container on phones) or inside a position:fixed
+  // subtree (the confetti layer, the lightbox) cannot add to the document's scroll width.
+  // An absolutely positioned box escapes static ancestors, and a fixed one escapes every
+  // ancestor, unless a transform/filter/perspective/contain makes it the containing block.
+  // An escaped-over ancestor's overflow does not clip the box. body/html are not walked: their
+  // overflow is the viewport's, which hOverflow reports.
+  const holdsFixed = (cs) => cs.transform !== 'none' || cs.filter !== 'none' ||
+    cs.perspective !== 'none' || /paint|layout|strict|content/.test(cs.contain);
+  const canWidenPage = (el) => {
+    let pos = getComputedStyle(el).position;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (pos === 'fixed' && !holdsFixed(cs)) continue;
+      if (pos === 'absolute' && cs.position === 'static' && !holdsFixed(cs)) continue;
+      if (cs.overflowX !== 'visible') return false;
+      pos = cs.position;
+    }
+    // Still fixed at the top: its containing block is the viewport, which it never widens.
+    return pos !== 'fixed';
+  };
+  // Any such element whose right edge exceeds the viewport => horizontal overflow culprit.
   const wide = [];
   document.querySelectorAll('body *').forEach((el) => {
     const b = el.getBoundingClientRect();
-    if (b.right > vw + 1 && b.width > 0 && getComputedStyle(el).position !== 'fixed') {
+    if (b.right > vw + 1 && b.width > 0 && canWidenPage(el)) {
       wide.push({sel: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
                       (el.className && typeof el.className === 'string'
                         ? '.' + el.className.trim().split(/\\s+/).join('.') : ''),
@@ -146,51 +165,89 @@ def show(label, d):
     print(f"  next-pair btn: pos={d['nextPairPosition']} {d['nextPairBtn']}")
 
 
-with sync_playwright() as p:
-    browser = p.chromium.launch()
-    for name, w, h in VIEWPORTS:
-        # Both shapes must be pinned explicitly: bare /arena serves whichever ballot the corpus
-        # can fill, so it would audit k-wise on most tasks and silently skip the pairwise layout.
-        for mode, url in [
-            ("pairwise", f"{BASE}/arena?set=pair"),
-            ("kwise", f"{BASE}/arena?set=kwise"),
-        ]:
-            # Fresh context per page: no cookie/localStorage bleed between runs.
-            ctx = browser.new_context(
-                viewport={"width": w, "height": h},
-                device_scale_factor=2,
-                is_mobile=True,
-                has_touch=True,
-            )
-            page = ctx.new_page()
-            page.goto(url, wait_until="networkidle")
-            try:
-                page.wait_for_function(SETTLED, timeout=30000)
-            except PlaywrightTimeout:
-                print("    !! viewers still loading after 30s — geometry below is not settled")
-            # Measurements below are a first-time voter's landing state, before any scrolling.
-            # Onboarding is an in-flow <details> that arena.js opens on a first visit (fresh
-            # context here), not an overlay, so it is part of that state and is not dismissed.
-            if not page.evaluate("document.getElementById('onboard-banner')?.open === true"):
-                print("    !! onboarding not open — this is not a first visit's layout")
-            d = page.evaluate(PROBE)
-            show(f"{mode} @ {name}", d)
-            page.screenshot(path=str(OUT / f"{mode}-{name}.png"), full_page=False)
-            page.screenshot(path=str(OUT / f"{mode}-{name}-full.png"), full_page=True)
+def ballot_mismatch(mode, d):
+    """A warning when the ballot on screen is not the shape `mode` pinned, else None.
 
-            # Post-vote reveal: vote, then check the Next-pair button reachability.
-            if mode == "pairwise":
+    `?set=` picks the builder, not the shape that comes back: an attention check is always a
+    pair, and `_build_ballot` serves one before it routes on the mode, while the k-wise builder
+    falls back to a pair when no task can fill a quad. Without this the report labels a pair's
+    geometry "kwise" and the 4-up grid goes unaudited. K-wise is told by its cells, as `show` does.
+    """
+    served = "kwise" if d["cells"] else "pairwise"
+    if served == mode:
+        return None
+    return (
+        f"    !! asked for a {mode} ballot but the server served {served}"
+        " (an attention check, or no quad to fill) — the geometry below is not the layout asked for"
+    )
+
+
+def main(argv=None):
+    """Run the audit; `argv` is the command line after the script name."""
+    # Imported here, not at module level, so the probe and report helpers above can be imported
+    # (and tested) on a machine without Playwright, and importing this module runs nothing.
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+
+    argv = sys.argv[1:] if argv is None else argv
+    tag = argv[0] if argv else "before"
+    out = OUT_ROOT / tag
+    out.mkdir(parents=True, exist_ok=True)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for name, w, h in VIEWPORTS:
+            # Both shapes must be pinned explicitly: bare /arena serves the pairwise default, so it
+            # would never audit the k-wise grid. Pinning asks for a shape; ballot_mismatch says
+            # when the server answered with the other one.
+            for mode, url in [
+                ("pairwise", f"{BASE}/arena?set=pair"),
+                ("kwise", f"{BASE}/arena?set=kwise"),
+            ]:
+                # Fresh context per page: no cookie/localStorage bleed between runs.
+                ctx = browser.new_context(
+                    viewport={"width": w, "height": h},
+                    device_scale_factor=2,
+                    is_mobile=True,
+                    has_touch=True,
+                )
+                page = ctx.new_page()
+                page.goto(url, wait_until="networkidle")
                 try:
-                    page.click('.vote-btn[data-winner="a"]', timeout=4000)
-                    # The reveal un-hides Next-pair once the vote response lands.
-                    page.wait_for_selector("#next-pair-btn", state="visible", timeout=10000)
-                    d2 = page.evaluate(PROBE)
-                    print("  --- after vote ---")
-                    print(f"    next-pair btn: pos={d2['nextPairPosition']} {d2['nextPairBtn']}")
-                    print(f"    docHeight={d2['docHeight']} viewportH={d2['viewport']['vh']}")
-                    page.screenshot(path=str(OUT / f"postvote-{name}.png"), full_page=False)
-                except Exception as e:
-                    print(f"    (vote click failed: {e})")
-            ctx.close()
-    browser.close()
-print(f"\nscreenshots -> {OUT}")
+                    page.wait_for_function(SETTLED, timeout=30000)
+                except PlaywrightTimeout:
+                    print("    !! viewers still loading after 30s — geometry below is not settled")
+                # Measurements below are a first-time voter's landing state, before any scrolling.
+                # Onboarding is an in-flow <details> that arena.js opens on a first visit (fresh
+                # context here), not an overlay, so it is part of that state and is not dismissed.
+                if not page.evaluate("document.getElementById('onboard-banner')?.open === true"):
+                    print("    !! onboarding not open — this is not a first visit's layout")
+                d = page.evaluate(PROBE)
+                mismatch = ballot_mismatch(mode, d)
+                if mismatch:
+                    print(mismatch)
+                show(f"{mode} @ {name}", d)
+                page.screenshot(path=str(out / f"{mode}-{name}.png"), full_page=False)
+                page.screenshot(path=str(out / f"{mode}-{name}-full.png"), full_page=True)
+
+                # Post-vote reveal: vote, then check the Next-pair button reachability.
+                if mode == "pairwise":
+                    try:
+                        page.click('.vote-btn[data-winner="a"]', timeout=4000)
+                        # The reveal un-hides Next-pair once the vote response lands.
+                        page.wait_for_selector("#next-pair-btn", state="visible", timeout=10000)
+                        d2 = page.evaluate(PROBE)
+                        print("  --- after vote ---")
+                        print(
+                            f"    next-pair btn: pos={d2['nextPairPosition']} {d2['nextPairBtn']}"
+                        )
+                        print(f"    docHeight={d2['docHeight']} viewportH={d2['viewport']['vh']}")
+                        page.screenshot(path=str(out / f"postvote-{name}.png"), full_page=False)
+                    except Exception as e:
+                        print(f"    (vote click failed: {e})")
+                ctx.close()
+        browser.close()
+    print(f"\nscreenshots -> {out}")
+
+
+if __name__ == "__main__":
+    main()

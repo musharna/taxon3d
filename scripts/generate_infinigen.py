@@ -33,13 +33,22 @@ def ingest_infinigen(
     caveat=None,
     limit=10,
 ) -> dict:
+    """Convert and host up to `limit` of `obj_paths` (in order; None = all of them).
+
+    Each path is its own unit: a conversion failure is `skipped`, any other failure is an
+    `errors` entry and rolled back, and neither stops the rest of the batch.
+    """
+    # A negative slice bound is "all but the last |limit|", not a cap: refuse it.
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be None or >= 0, got {limit!r}")
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_factory": {}}
     for path in list(obj_paths)[:limit]:
-        asset_id = Path(path).stem
+        asset_id = repr(path)  # until the path is known to be one
         try:
+            asset_id = Path(path).stem
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
@@ -92,6 +101,7 @@ def ingest_infinigen(
 def main() -> int:
     import argparse
     import os
+    import shutil
     import subprocess
     import tempfile
 
@@ -137,10 +147,13 @@ def main() -> int:
     print("running:", " ".join(cmd))
     try:
         subprocess.run(cmd, check=True, timeout=1800)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
+    # OSError, not only FileNotFoundError: an env python that exists but cannot be executed
+    # (no x bit, a directory, a non-binary) is the same "env not installed" failure.
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
         print(
             f"infinigen generation failed: {e} — is the infinigen env installed? "
-            f"(set --env-python or INFINIGEN_PYTHON to its conda-env python)"
+            f"(set --env-python or INFINIGEN_PYTHON to its conda-env python); "
+            f"any partial output is kept in {out_dir}"
         )
         return 1
     objs = sorted(str(p) for p in Path(out_dir).rglob("*.obj"))
@@ -161,10 +174,21 @@ def main() -> int:
             to_glb=to_glb,
             score_fn=None if args.no_score else recon_service.score_and_store,
             factory=args.factory,
+            # Every OBJ this run generated: the default cap of 10 dropped `-n 11` and up.
+            limit=len(objs),
         )
-        print(report)
+    except Exception:
+        print(f"ingest failed; the generated OBJs are kept in {out_dir}")
+        raise
     finally:
         db.close()
+    print(report)
+    # The hosted GLBs are in asset storage; the raw OBJs (up to ~1.3M faces each) are not
+    # needed once ingest has run, and nothing else ever removes a mkdtemp dir.
+    try:
+        shutil.rmtree(out_dir)
+    except OSError as e:  # the run itself succeeded; say what was left behind
+        print(f"could not remove {out_dir}: {e}")
     return 0
 
 

@@ -10,6 +10,8 @@ objects; nothing is stored.
 
 from __future__ import annotations
 
+import pytest
+
 
 from app import recon_service
 from app.models import OrganMetric
@@ -73,16 +75,23 @@ def test_no_scored_or_no_reference_row_is_not_applicable():
     }
 
 
-def test_detail_that_is_not_json_is_named_in_the_cell_and_logged(caplog):
+@pytest.mark.parametrize(
+    ("bad", "says"),
+    [
+        ("{not json", "is not valid JSON"),
+        # Valid JSON that is not an object reached the board's detail as-is.
+        ("[1, 2]", "is a list, not an object"),
+        ("5", "is a int, not an object"),
+    ],
+)
+def test_detail_that_is_not_json_is_named_in_the_cell_and_logged(caplog, bad, says):
     """It used to read as no attributes, so the board's explain-detail went blank silently.
     Raising instead 500'd the whole recon board over one row. The cell now names the output
     in its note and the failure is logged at ERROR; the fidelity is unaffected."""
     with caplog.at_level("ERROR", logger="app.recon_service"):
-        cell = recon_service._organ_summary(
-            [om("scored", 0.4, attributes="{not json", output_id=7)]
-        )
+        cell = recon_service._organ_summary([om("scored", 0.4, attributes=bad, output_id=7)])
     assert cell["organ_fidelity"] == 0.4 and cell["organ_attributes"] == {}
-    assert cell["organ_note"].startswith("output 7: OrganMetric.attributes is not valid JSON")
+    assert cell["organ_note"].startswith(f"output 7: OrganMetric.attributes {says}")
     assert any(
         r.levelname == "ERROR" and "output 7: OrganMetric.attributes" in r.getMessage()
         for r in caplog.records

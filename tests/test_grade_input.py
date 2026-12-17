@@ -259,3 +259,28 @@ def test_a_grader_refusal_is_named_and_the_photo_still_graded(grader):
     grader(_grade("marginal"))
     got = grade_input(_PLAIN, growth_form="rosette", strategy_entry=_FITS, client=object())
     assert got == _result(vlm=_grade("marginal"), match=True, verdict="marginal", reasons=[])
+
+
+def _sixteen_bit_png(arr8: np.ndarray) -> bytes:
+    """8-bit grey levels as a 16-bit greyscale PNG with the same tones (v becomes v * 257)."""
+    wide = (arr8.astype(np.uint16) * 257).astype("<u2")
+    b = io.BytesIO()
+    Image.frombytes("I;16", (arr8.shape[1], arr8.shape[0]), wide.tobytes()).save(b, "PNG")
+    return b.getvalue()
+
+
+def test_a_sixteen_bit_greyscale_photo_with_busy_corners_is_not_graded_good():
+    """Pillow clipped every 16-bit level from 255 up to white, so this photo (corners half grey
+    64, half grey 192 on the 8-bit scale) read as a plain white background and graded good."""
+    arr8 = np.full((12, 20), 64, np.uint8)
+    for y, x in ((0, 1), (0, 18), (11, 1), (11, 18)):
+        arr8[y, x] = 192
+    got = grade_input(
+        _sixteen_bit_png(arr8), growth_form="rosette", strategy_entry=_FITS, heuristics_only=True
+    )
+    assert got == _result(spread=64 / 255, bg_ok=False, verdict="marginal", reasons=[_BUSY_REASON])
+    # positive control: one flat grey in every corner still grades good
+    plain = _sixteen_bit_png(np.full((12, 20), 64, np.uint8))
+    assert grade_input(
+        plain, growth_form="rosette", strategy_entry=_FITS, heuristics_only=True
+    ) == _result(verdict="good", reasons=[])

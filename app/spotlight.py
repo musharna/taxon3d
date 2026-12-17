@@ -8,6 +8,8 @@ inspection tool.
 from __future__ import annotations
 
 import json
+import logging
+import math
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,11 +22,20 @@ from .storage import get_storage
 COVERAGE_MIN = 0.5
 FSCORE_MIN = 0.5
 
+logger = logging.getLogger(__name__)
+
 
 def derive_flags(metric: Metric | None) -> list[tuple[str, str]]:
     """Deterministic failure/ok flags from a Metric. Each flag is (kind, label);
     kind drives a CSS severity class. Never raises."""
-    if metric is None or metric.status != "ok" or metric.chamfer is None:
+    # A NaN chamfer (storable on Postgres) fails every comparison below, so it read as
+    # ("ok", "scored"): it is no objective score.
+    if (
+        metric is None
+        or metric.status != "ok"
+        or metric.chamfer is None
+        or math.isnan(metric.chamfer)
+    ):
         return [("unscored", "no objective score")]
     flags: list[tuple[str, str]] = []
     lo, hi, ch = metric.gt_band_lo, metric.gt_band_hi, metric.chamfer
@@ -142,24 +153,39 @@ def find_spotlight(slug: str) -> dict | None:
     return next((s for s in SPOTLIGHTS if s["slug"] == slug), None)
 
 
+def _subject_task_ids(db: Session, titles: list[str]) -> dict[str, int]:
+    """title -> id of the task a spotlight with that title shows. Task titles are not unique
+    (the seed keys tasks by title AND category), so with two tasks of one title both the page
+    and its index badge use the oldest one."""
+    rows = db.execute(
+        select(Task.title, Task.id).where(Task.title.in_(titles)).order_by(Task.id)
+    ).all()
+    chosen: dict[str, int] = {}
+    for title, task_id in rows:
+        chosen.setdefault(title, task_id)
+    return chosen
+
+
 def model_counts(db: Session) -> dict[str, int]:
     """slug -> count of non-gold outputs on that subject's task, i.e. the same population
     `build_spotlight` lists as `models` — so the index's "N models" badge always matches
-    what you actually see after clicking through. One grouped query, not one per card."""
+    what you actually see after clicking through. Two queries, not one per card.
+
+    Counting by title summed every task with the subject's title, while the page lists one,
+    so the badge disagreed with the page whenever two tasks shared a title."""
     from sqlalchemy import func
 
-    titles = [s["task_title"] for s in SPOTLIGHTS]
+    task_ids = _subject_task_ids(db, [s["task_title"] for s in SPOTLIGHTS])
     rows = db.execute(
-        select(Task.title, func.count(ModelOutput.id))
-        .join(ModelOutput, ModelOutput.task_id == Task.id)
-        .where(Task.title.in_(titles), ModelOutput.is_gold.is_(False))
-        .group_by(Task.title)
+        select(ModelOutput.task_id, func.count(ModelOutput.id))
+        .where(ModelOutput.task_id.in_(list(task_ids.values())), ModelOutput.is_gold.is_(False))
+        .group_by(ModelOutput.task_id)
     ).all()
-    count_by_title = dict(rows)
+    count_by_task = dict(rows)
     return {
-        s["slug"]: count_by_title[s["task_title"]]
+        s["slug"]: count_by_task[task_ids[s["task_title"]]]
         for s in SPOTLIGHTS
-        if s["task_title"] in count_by_title
+        if task_ids.get(s["task_title"]) in count_by_task
     }
 
 
@@ -175,18 +201,33 @@ def _metrics_dict(m: Metric | None) -> dict:
     }
 
 
+def _read_meta(o: ModelOutput) -> tuple[dict, str | None]:
+    """(provenance record, None), or ({}, why) when `o.meta_json` cannot be read as one: not
+    JSON, JSON that is not an object, or an `input_image` that is not a storage path."""
+    try:
+        meta = json.loads(o.meta_json or "{}")
+    except ValueError as e:
+        return {}, f"output {o.id}: meta_json {o.meta_json!r} is not valid JSON ({e})"
+    if not isinstance(meta, dict):
+        return {}, f"output {o.id}: meta_json {o.meta_json!r} is not a JSON object"
+    image = meta.get("input_image")
+    if image is not None and not isinstance(image, str):
+        return {}, f"output {o.id}: meta_json {o.meta_json!r} has an input_image that is not a path"
+    return meta, None
+
+
 def build_spotlight(db: Session, slug: str) -> dict | None:
     spot = find_spotlight(slug)
     if spot is None:
         return None
-    task = db.execute(select(Task).where(Task.title == spot["task_title"])).scalars().first()
-    if task is None:
+    task_id = _subject_task_ids(db, [spot["task_title"]]).get(spot["task_title"])
+    if task_id is None:
         return None
     storage = get_storage()
     outs = (
         db.execute(
             select(ModelOutput).where(
-                ModelOutput.task_id == task.id, ModelOutput.is_gold.is_(False)
+                ModelOutput.task_id == task_id, ModelOutput.is_gold.is_(False)
             )
         )
         .scalars()
@@ -198,7 +239,11 @@ def build_spotlight(db: Session, slug: str) -> dict | None:
         crit = db.execute(select(Critique).where(Critique.output_id == o.id)).scalars().first()
         gen = db.get(Generator, o.generator_id)
         found = o.source != "bio3d-arena"
-        meta = json.loads(o.meta_json or "{}")
+        # One unreadable record raised out of here and 500'd the whole page. It is that card's
+        # failure: nothing is read from the record, the card names it, and it is logged.
+        meta, meta_error = _read_meta(o)
+        if meta_error is not None:
+            logger.error("spotlight %s: %s", slug, meta_error)
         depiction = meta.get("depiction")
         input_image = meta.get("input_image")  # the photo this recon was generated from (if any)
         cls = source_class(o.source)
@@ -234,6 +279,8 @@ def build_spotlight(db: Session, slug: str) -> dict | None:
                 },
             }
         )
+        if meta_error is not None:
+            models[-1]["meta_error"] = meta_error
     return {
         "slug": spot["slug"],
         "title": spot["task_title"],

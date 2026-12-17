@@ -112,20 +112,40 @@ SEED: dict[str, str] = {
 
 def seed_morphology(db) -> int:
     """Idempotent upsert of SEED into PlantMorphology. Returns the number of rows created or
-    changed. Never overwrites a `notes` field; only sets growth_form to the seed value."""
+    changed. Never overwrites a `notes` field; only sets growth_form to the seed value.
+
+    Safe against a concurrent seeder: each insert runs in its own SAVEPOINT, and when another
+    session committed the same subject between our read and our insert, that row is re-read
+    and reconciled like any existing row instead of failing the UNIQUE constraint. (On SQLite
+    through pysqlite a released outermost SAVEPOINT commits, so each created row is durable as
+    soon as it is inserted; they are seed rows, which a rerun would write anyway.)"""
     from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
 
     from app.models import PlantMorphology
 
-    touched = 0
-    for slug, form in SEED.items():
-        row = db.execute(
+    def _row(slug: str):
+        return db.execute(
             select(PlantMorphology).where(PlantMorphology.subject_slug == slug)
         ).scalar_one_or_none()
+
+    touched = 0
+    for slug, form in SEED.items():
+        row = _row(slug)
         if row is None:
-            db.add(PlantMorphology(subject_slug=slug, growth_form=form))
-            touched += 1
-        elif row.growth_form != form:
+            try:
+                with db.begin_nested():
+                    db.add(PlantMorphology(subject_slug=slug, growth_form=form))
+            except IntegrityError:
+                # Another seeder committed this subject after our read; only this insert is
+                # rolled back, and its row is reconciled below like one that was already there.
+                row = _row(slug)
+                if row is None:
+                    raise
+            else:
+                touched += 1
+                continue
+        if row.growth_form != form:
             row.growth_form = form
             touched += 1
     db.commit()

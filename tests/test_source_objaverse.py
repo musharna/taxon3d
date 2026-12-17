@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from app.assets_gen import build_asset
 from app.database import SessionLocal, init_db
@@ -13,12 +14,15 @@ def setup_module(_m):
 
 
 def _tomato_task(db):
+    """A fresh task per test (a unique title, passed as task_title): the DB is shared by the whole
+    suite, so a query over every `objaverse` row, or a lookup by the shared tomato title, would read
+    another test's rows."""
     cat = db.query(Category).filter_by(slug="plants").first() or Category(
         slug="plants", name="Plants"
     )
     db.add(cat)
     db.flush()
-    t = Task(category_id=cat.id, title=TOMATO, prompt="p")
+    t = Task(category_id=cat.id, title=f"{TOMATO} [{uuid.uuid4().hex}]", prompt="p")
     db.add(t)
     db.commit()
     return t
@@ -27,7 +31,7 @@ def _tomato_task(db):
 def test_ingest_found_hosts_cc_excludes_arr(tmp_path):
     db = SessionLocal()
     try:
-        _tomato_task(db)
+        task = _tomato_task(db)
         glb = tmp_path / "obj.glb"
         build_asset("flower", 1, glb)  # a real, trimesh-valid GLB
         annotations = {
@@ -49,11 +53,16 @@ def test_ingest_found_hosts_cc_excludes_arr(tmp_path):
             fetch_annotations=lambda uids: {u: annotations[u] for u in uids},
             fetch_objects=lambda uids: {u: str(glb) for u in uids},
             score_fn=None,
+            task_title=task.title,
         )
         assert report["hosted"] == 1
         assert report["excluded"] == 1
         assert report["by_depiction"]["whole_plant"] == 1
-        out = db.query(ModelOutput).filter(ModelOutput.source == "objaverse").one()
+        out = (
+            db.query(ModelOutput)
+            .filter(ModelOutput.source == "objaverse", ModelOutput.task_id == task.id)
+            .one()
+        )
         assert out.license == "CC-BY 4.0"
         # FIX 3: must use the public viewerUrl, not the API uri
         assert out.external_url == "https://sketchfab.com/3d-models/tomato-plant-u_cc"
@@ -67,7 +76,7 @@ def test_ingest_found_skips_off_subject(tmp_path):
     """Non-tomato items in a LVIS 'tomato' category must be counted in off_subject, not hosted."""
     db = SessionLocal()
     try:
-        _tomato_task(db)
+        task = _tomato_task(db)
         glb = tmp_path / "obj.glb"
         build_asset("flower", 1, glb)
         annotations = {
@@ -89,12 +98,17 @@ def test_ingest_found_skips_off_subject(tmp_path):
             fetch_annotations=lambda uids: {u: annotations[u] for u in uids},
             fetch_objects=lambda uids: {u: str(glb) for u in uids},
             score_fn=None,
+            task_title=task.title,
         )
         assert report["hosted"] == 1, report
         assert report["off_subject"] == 1, report
         assert report["excluded"] == 0, report
         # The hosted model should be the tomato, using viewerUrl
-        out = db.query(ModelOutput).filter(ModelOutput.source == "objaverse").one()
+        out = (
+            db.query(ModelOutput)
+            .filter(ModelOutput.source == "objaverse", ModelOutput.task_id == task.id)
+            .one()
+        )
         assert out.external_url == "https://sketchfab.com/3d-models/cherry-tomato-u_tomato"
     finally:
         db.close()

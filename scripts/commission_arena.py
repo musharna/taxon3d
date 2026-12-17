@@ -19,6 +19,28 @@ from app.database import SessionLocal  # noqa: E402
 from app.rosters import PROCEDURAL_ROSTER  # noqa: E402
 
 
+def parse_roster(text: str | None) -> list[str]:
+    """The --roster value as distinct model ids, in first-named order; None or "" is the default
+    roster. A model named twice is ONE contestant: run_batch walks the roster as given, so a repeat
+    re-billed any cell whose first call failed to dispatch (no row is written, so the pair is
+    still open) and the plan counted every cell once per mention."""
+    names = [m.strip() for m in text.split(",")] if text else list(PROCEDURAL_ROSTER)
+    return list(dict.fromkeys(m for m in names if m))
+
+
+def _count(minimum: int, what: str):
+    """An argparse type for an int of at least `minimum`, refused at the parser (exit 2)."""
+
+    def parse(value: str) -> int:
+        n = int(value)
+        if n < minimum:
+            raise argparse.ArgumentTypeError(f"must be {what}, got {n}")
+        return n
+
+    parse.__name__ = "int"  # argparse names the type in its "invalid int value" message
+    return parse
+
+
 def taxon_tasks_for(db, crop: str | None) -> list[tuple[str, int]]:
     """The roster's (taxon, task_id) pairs, optionally narrowed to one species by substring.
     Each pair costs an LLM call plus a sandboxed Blender run, so a validation slice scopes to the
@@ -37,6 +59,7 @@ def plan(
     """What the run will cost. Scoped to the SAME protocol run_batch will write under — a plan
     counted against a different protocol would report a call count the run does not make. When
     `pairs` restricts the run (a targeted re-measurement), the count reflects only those cells."""
+    roster = list(dict.fromkeys(roster))  # a repeated model is one contestant; see parse_roster
     tt = taxon_tasks_for(db, crop)
     seen = commission.existing_pairs(db, protocol)
 
@@ -55,7 +78,9 @@ def main(argv=None) -> int:
         help="comma-separated OpenRouter model ids (default: app.rosters.PROCEDURAL_ROSTER)",
     )
     ap.add_argument("--blender-bin", default="blender")
-    ap.add_argument("--timeout", type=int, default=120)
+    # subprocess.run(timeout=0) raises TimeoutExpired before Blender starts, so a non-positive
+    # timeout would bill every call and file every cell as the MODEL timing out.
+    ap.add_argument("--timeout", type=_count(1, "a positive number of seconds"), default=120)
     ap.add_argument(
         "--sandbox-prefix",
         default="heavy-run",
@@ -64,11 +89,11 @@ def main(argv=None) -> int:
             "Use '' to disable, or e.g. 'heavy-run unshare -rn' to add network isolation."
         ),
     )
-    ap.add_argument("--max", type=int, default=None)
+    ap.add_argument("--max", type=_count(0, "0 or more"), default=None)
     ap.add_argument("--crop", default=None, help="substring of a species, to run just one taxon")
     ap.add_argument(
         "--max-repairs",
-        type=int,
+        type=_count(0, "0 or more"),
         default=2,
         help=(
             "repair rounds allowed after a failing script, each handed the Blender traceback "
@@ -101,11 +126,15 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
-    roster = (
-        [m.strip() for m in args.roster.split(",") if m.strip()]
-        if args.roster
-        else list(PROCEDURAL_ROSTER)
-    )
+    if args.rerun_failed_of and args.rerun_failed_of == args.protocol:
+        # Every failed cell of a protocol already has its row under that protocol, so re-running
+        # them under it again skips every one: a run that announces a re-measurement and makes
+        # none.
+        ap.error(
+            f"--rerun-failed-of {args.rerun_failed_of!r} needs a --protocol other than "
+            f"{args.protocol!r}: its failed cells already have rows under it, so none would run"
+        )
+    roster = parse_roster(args.roster)
 
     pairs = None
     if args.rerun_failed_of:
