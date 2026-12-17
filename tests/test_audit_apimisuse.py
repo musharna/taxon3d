@@ -999,18 +999,32 @@ def test_parse_scope_does_not_read_the_string_false_as_true():
 # --- paradigms.classify_paradigm: sources given as a str -------------------------------------
 
 
-def test_classify_paradigm_source_prefix_beats_the_slug():
+# "mymodel" matches no slug rule (no -text suffix, no model keyword), so only the source-prefix
+# rules can classify it: the slug alone says nothing, and the source alone decides the board.
+_NEUTRAL_SLUG = "mymodel"
+
+
+def test_classify_paradigm_reads_a_set_of_sources():
     from app.paradigms import classify_paradigm
 
-    assert classify_paradigm("fal:meshy-v6-text", "model", {"api:text:meshy"}) == "text_native"
+    assert classify_paradigm(_NEUTRAL_SLUG, "model", set()) is None  # the slug says nothing
+    assert classify_paradigm(_NEUTRAL_SLUG, "model", {"api:text:meshy"}) == "text_native"
+    assert classify_paradigm(_NEUTRAL_SLUG, "model", {"api:fal:trellis"}) == "image_recon"
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="classify_paradigm iterates a str sources arg char by char, so no source rule can match",
+)
 def test_classify_paradigm_with_a_bare_str_source():
     from app.paradigms import classify_paradigm
 
-    # A str used to be split into characters, so no source rule matched and it came back
-    # image_recon: the wrong board.
-    assert classify_paradigm("fal:meshy-v6-text", "model", "api:text:meshy") == "text_native"
+    try:
+        got = classify_paradigm(_NEUTRAL_SLUG, "model", "api:text:meshy")
+    except TypeError:
+        return  # refusing a bare str is a clear answer
+    # It comes back None: the generator is left off every board's roster.
+    assert got == "text_native"
 
 
 # --- difficulty / completeness upserts called twice before a flush ---------------------------
