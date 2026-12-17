@@ -1418,18 +1418,20 @@ def test_promote_generators_fresh_golden(tmp_path):
     assert _owner_of_600(dst) == ("fal:new", 0)  # counter reset: rule 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="promote_generators inserts outputs with the SOURCE generator_id even when the slug already "
-    "exists in the target under another id, attaching them to an unrelated generator",
-)
-def test_promote_generators_attaches_outputs_to_the_same_slug(tmp_path):
-    from scripts.promote_generators import promote
+def test_promote_generators_never_attaches_outputs_to_another_generator(tmp_path):
+    """promote_generators used to insert outputs with the SOURCE generator_id even when the slug
+    already existed in the target under another id, crediting them to an unrelated generator
+    (here 'other', id 85 in the target). It now refuses the run, naming the clash, before it
+    writes anything. The fresh-target golden above is the positive control."""
+    from scripts.promote_generators import PromoteError, promote
 
     src, dst = _promote_fixture(tmp_path, [(40, "fal:new"), (85, "other")])
-    s = promote(src, dst, ["fal:new"], apply=True)
-    assert (s["generators"], s["model_output"]) == (0, 1)  # positive control: slug already there
-    assert _owner_of_600(dst) == ("fal:new", 0)
+    with pytest.raises(PromoteError) as e:
+        promote(src, dst, ["fal:new"], apply=True)
+    assert str(e.value) == (
+        "generator id/slug mismatch: 'fal:new' is generator 40 in the target but 85 in the source"
+    )
+    assert _owner_of_600(dst) is None  # output 600 was not written, so 'other' got nothing
 
 
 # ======================================================================= public headline counts
