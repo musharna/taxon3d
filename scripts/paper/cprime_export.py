@@ -27,7 +27,7 @@ from sqlalchemy import select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app import config  # noqa: E402
-from app.admissibility import non_admitted_output_ids  # noqa: E402
+from app.admissibility import CompletenessPredicate, non_admitted_output_ids  # noqa: E402
 from app.judge_render import contact_sheet_path  # noqa: E402
 from app.models import Admissibility, Completeness, ModelOutput, Task, TraitRubric  # noqa: E402
 from scripts.paper.cprime_strata import (  # noqa: E402
@@ -63,9 +63,11 @@ MANIFEST_FIELDS = [
 
 def build_populations(db: Session) -> tuple[dict[str, list[int]], dict[int, dict]]:
     """Population per stratum + per-output info. Rejection comes from the gate composer over the
-    FULL rubric so the frame is exactly what voters never saw. Completeness-only rejects and
-    unevaluated outputs are outside this audit and are counted, not classified."""
+    FULL rubric so the frame is exactly what voters never saw. Completeness-only rejects,
+    unevaluated outputs, format rejects and structural rejects whose reason has no stratum are
+    outside this audit and are counted, not classified."""
     rejected = non_admitted_output_ids(db, rubric=RUBRIC)
+    completeness_rejected = CompletenessPredicate().rejected_output_ids(db)
     taxon_by_task = dict(db.execute(select(TraitRubric.task_id, TraitRubric.taxon)).all())
     title_by_task = dict(db.execute(select(Task.id, Task.title)).all())
     verdicts: dict[int, dict] = {}
@@ -81,7 +83,12 @@ def build_populations(db: Session) -> tuple[dict[str, list[int]], dict[int, dict
 
     pops: dict[str, list[int]] = {s: [] for s in STRATA}
     info: dict[int, dict] = {
-        -1: {"excluded_completeness_only": 0, "excluded_unevaluated": 0, "excluded_format": 0}
+        -1: {
+            "excluded_completeness_only": 0,
+            "excluded_unevaluated": 0,
+            "excluded_format": 0,
+            "excluded_structural_other": 0,
+        }
     }
     outs = db.execute(
         select(ModelOutput).where(ModelOutput.is_gold.is_(False), ModelOutput.hidden_at.is_(None))
@@ -105,12 +112,25 @@ def build_populations(db: Session) -> tuple[dict[str, list[int]], dict[int, dict
                 completeness_category=completeness.get(o.id),
             )
         except ValueError:
-            info[-1]["excluded_completeness_only"] += 1
+            # Neither structural nor semantic rejected it. Either completeness did, or NOTHING did
+            # and the gate failed closed on a predicate that never produced a verdict (a missing
+            # structural or completeness row beside a semantic `ok`): that one is unevaluated,
+            # not a completeness reject.
+            if o.id in completeness_rejected:
+                info[-1]["excluded_completeness_only"] += 1
+            else:
+                info[-1]["excluded_unevaluated"] += 1
             continue
         if stratum == EXCLUDED_FORMAT:
             # A point-cloud scan: the gate looked at it and rejected its FORMAT. Counted, never
             # shown to a rater — "is this a whole organism?" cannot audit a zero-faces rule.
             info[-1]["excluded_format"] += 1
+            continue
+        if stratum not in pops:
+            # A structural reason the frame has no stratum for (too_small, non_finite,
+            # unreadable): counted beside the format exclusions so one such output cannot take
+            # the whole export down, and so it is visible rather than silently missing.
+            info[-1]["excluded_structural_other"] += 1
             continue
         pops[stratum].append(o.id)
         info[o.id] = {
@@ -170,6 +190,8 @@ def export(
     calibration_n: int = CALIBRATION_N,
     sensitivity_n: int = SENSITIVITY_N,
 ) -> dict:
+    if sensitivity_n < 0:
+        raise ValueError(f"sensitivity_n must be >= 0, got {sensitivity_n}")
     targets = TARGETS if targets is None else targets
     pops, info = build_populations(db)
     assert_frame_nonempty(pops)
@@ -179,17 +201,32 @@ def export(
     calib = draw_calibration(pops, main_ids, n=calibration_n, seed=seed + 1)
     anon = anonymize([r["output_id"] for r in main + calib], seed=seed + 2)
 
+    # Every sheet is checked before anything is written. Found mid-copy, a missing sheet left the
+    # sheets before it already copied: into the directory of an earlier export, that overwrote
+    # its sheets with other outputs under the same anon ids while its manifest stayed.
+    src_of = {
+        r["output_id"]: asset_dir / contact_sheet_path(r["output_id"], CONDITION)
+        for r in main + calib
+    }
+    missing = [
+        f"output {oid}: {src}"
+        for oid, src in src_of.items()
+        if not (src.is_file() and src.stat().st_size > 0)
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f"no contact sheet for {len(missing)} sampled output(s); nothing was written: "
+            + "; ".join(missing)
+        )
+
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "sheets").mkdir(exist_ok=True)
     manifest: list[dict] = []
     for set_name, rows in (("main", main), ("calibration", calib)):
         for r in rows:
             oid = r["output_id"]
-            src = asset_dir / contact_sheet_path(oid, CONDITION)
-            if not (src.exists() and src.stat().st_size > 0):
-                raise FileNotFoundError(f"no contact sheet for output {oid}: {src}")
             a = anon[oid]
-            shutil.copyfile(src, out_dir / "sheets" / f"{a}.png")
+            shutil.copyfile(src_of[oid], out_dir / "sheets" / f"{a}.png")
             manifest.append(
                 {
                     "anon_id": a,

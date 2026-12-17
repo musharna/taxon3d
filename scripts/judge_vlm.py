@@ -107,7 +107,8 @@ def enumerate_sample(
     `per_output_k` budget on genuinely different models, and the generator-level graph stays
     connected (the "next different generator" edges chain around the ring through every
     same-generator run). A task whose eligible outputs all come from one generator yields no
-    pairs — correct: a model cannot be compared with itself.
+    pairs — correct: a model cannot be compared with itself. A task id listed twice is walked
+    once: its rows would repeat the same ordered comparisons.
     """
     from app.sourcing import is_reference_scan, untextured_flag
 
@@ -131,7 +132,7 @@ def enumerate_sample(
                 }
             )
 
-    for tid in task_ids:
+    for tid in dict.fromkeys(task_ids):
         task = db.get(Task, tid)
         if task is None:
             continue
@@ -310,6 +311,10 @@ def submit_batch(
 
 
 def _chunks(seq, size):
+    # A negative step makes range() empty, so a size below 1 would yield no chunk at all and the
+    # caller would judge nothing while reporting success.
+    if size < 1:
+        raise ValueError(f"chunk_size must be >= 1, got {size}")
     for i in range(0, len(seq), size):
         yield seq[i : i + size]
 
@@ -343,22 +348,31 @@ def run_batch_api(
             continue
         if max_votes is not None and len(todo) >= max_votes:
             break
+        # A queued row counts as seen, as a written one does in run_batch: the work list can
+        # repeat an ordered comparison (the grid and the calibration ladder share each ladder
+        # pair's multi4 row), and a repeat would put one custom_id twice in a batch, which the
+        # Batch API refuses whole, or write the vote twice when the repeat lands in a later chunk.
+        seen.add(key)
         todo.append(item)
 
     written = errors = 0
     for chunk in _chunks(todo, chunk_size):
         requests, meta = [], {}
         for item in chunk:
-            task = db.get(Task, item["task_id"])
-            crit = db.get(Criterion, item["criterion_id"])
             try:
+                task = db.get(Task, item["task_id"])
+                crit = db.get(Criterion, item["criterion_id"])
+                if task is None or crit is None:
+                    raise LookupError(
+                        f"task {item['task_id']} or criterion {item['criterion_id']} not found"
+                    )
                 a_b64 = sheet_b64(item["output_a_id"], item["condition"])
                 b_b64 = sheet_b64(item["output_b_id"], item["condition"])
-            except Exception as e:  # noqa: BLE001 — a render failure drops that pair, not the run
+                cid, params = build_judge_request(task, crit, item, a_b64, b_b64)
+            except Exception as e:  # noqa: BLE001 — a bad row drops that pair, not the run
                 errors += 1
-                print(f"render error on {item['swap_group']}: {e}", file=sys.stderr)
+                print(f"request build error on {item['swap_group']}: {e}", file=sys.stderr)
                 continue
-            cid, params = build_judge_request(task, crit, item, a_b64, b_b64)
             requests.append({"custom_id": cid, "params": params})
             meta[cid] = item
         if not requests:
@@ -403,11 +417,13 @@ def _real_sheet_b64_factory(db, capture_multi):
         from app import config
 
         path = Path(config.ASSET_DIR) / judge_render.contact_sheet_path(output_id, condition)
-        if not (path.exists() and path.stat().st_size > 0):
-            # Surface the real render cause instead of a misleading FileNotFoundError on read.
-            detail = next(
-                (f["error"] for f in res["failures"] if f["oid"] == output_id), "no sheet written"
-            )
+        # A recorded failure wins over whatever file is on disk: render_contact_sheets only
+        # re-renders a sheet that is NOT current with its mesh, so a sheet still there after a
+        # failed render is the stale picture the re-render was meant to replace.
+        detail = next((f["error"] for f in res["failures"] if f["oid"] == output_id), None)
+        if detail is None and not (path.exists() and path.stat().st_size > 0):
+            detail = "no sheet written"
+        if detail is not None:
             raise RuntimeError(f"render failed for output {output_id} ({condition}): {detail}")
         return base64.b64encode(path.read_bytes()).decode()
 
@@ -446,6 +462,9 @@ def main() -> int:
         "synchronous per-call requests",
     )
     args = ap.parse_args()
+    if args.dry_run and not args.sample:
+        # Only --sample has a dry run; ignored, the flag would go on to spend real API calls.
+        ap.error("--dry-run needs --sample (the full grid has no dry run)")
 
     # Build the sample work list up front; --dry-run reports the count without any API/browser.
     sample_work = None

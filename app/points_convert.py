@@ -10,8 +10,15 @@ core renders. trimesh + numpy are already dependencies.
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import trimesh
+
+log = logging.getLogger(__name__)
+
+# Largest finite float32: a glTF POSITION is float32, so a coordinate past this is inf in the GLB.
+_F32_MAX = float(np.finfo(np.float32).max)
 
 
 class PointsConvertError(Exception):
@@ -55,6 +62,8 @@ def array_to_glb(
     Shared core for points_to_glb / npy_to_glb / the reorient migration. up_axis="z"
     applies stand_up_z; None keeps coordinates as-is. Clouds above max_points are
     randomly subsampled (fixed seed → reproducible); colours ride along the subsample.
+    Points with no finite float32 position (NaN, inf, beyond float32's range) are dropped
+    with their colours and logged; a cloud with none left raises PointsConvertError.
     """
     verts = _as_xyz(verts)
     # max_points sizes the subsample: 0 exported an empty cloud that trimesh cannot bound,
@@ -63,13 +72,29 @@ def array_to_glb(
         raise PointsConvertError(f"max_points must be an int, got {max_points!r}")
     if max_points < 1:
         raise PointsConvertError(f"max_points must be >= 1, got {max_points}")
-    if up_axis == "z":
-        verts = stand_up_z(verts)
-
     if colors is not None:
         colors = np.asarray(colors)
         if len(colors) != len(verts):
             colors = None
+
+    # The GLB stores float32 positions and their bounds as JSON numbers. A point with no finite
+    # float32 position (a scan's NaN dropout, inf, or a float64 past float32's range) made those
+    # bounds a bare NaN/Infinity, which no browser parses, so it lost the whole cloud; under
+    # up_axis="z" its NaN bound also turned one coordinate of every point to NaN. Such a point
+    # is not part of the cloud: it is dropped with its colour and counted, and the rest written.
+    keep = (np.abs(verts) <= _F32_MAX).all(axis=1)
+    if not keep.all():
+        if not keep.any():
+            raise PointsConvertError("no point has a finite float32 position, nothing to render")
+        log.warning(
+            "dropped %d of %d points with no finite float32 position", (~keep).sum(), len(keep)
+        )
+        verts = verts[keep]
+        if colors is not None:
+            colors = colors[keep]
+
+    if up_axis == "z":
+        verts = stand_up_z(verts)
 
     if len(verts) > max_points:
         idx = np.random.RandomState(seed).choice(len(verts), size=max_points, replace=False)

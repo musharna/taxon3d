@@ -66,24 +66,62 @@ def is_own_output(source: str | None) -> bool:
     return s in _OWN_OUTPUT_SOURCES or s.startswith(_OWN_OUTPUT_PREFIXES)
 
 
+def _gold_twins(db: Session, o: ModelOutput) -> list[ModelOutput]:
+    """Every non-gold ModelOutput sharing a gold output's asset_path, lowest id first.
+
+    ORDERED, and ALL of them: the gold row ships those bytes, and each twin is a claim about
+    whose bytes they are. An unordered `.first()` let the row order the engine happened to
+    return decide which claim gated the gold row."""
+    return list(
+        db.execute(
+            select(ModelOutput)
+            .where(ModelOutput.asset_path == o.asset_path, ModelOutput.is_gold.is_(False))
+            .order_by(ModelOutput.id)
+        ).scalars()
+    )
+
+
+def _byte_owners(db: Session, o: ModelOutput) -> list[ModelOutput]:
+    """The rows whose provenance gates `o`'s bytes: a gold output's non-gold twins when it has
+    any, else `o` itself (a non-gold output, or a gold decoy that aliases nothing)."""
+    return (_gold_twins(db, o) if o.is_gold else []) or [o]
+
+
 def effective_provenance(db: Session, o: ModelOutput) -> tuple[str | None, str | None]:
     """True (source, license) for gating: for a gold output, that of the non-gold
     ModelOutput sharing its asset_path (the real asset it silently aliases) if one
-    exists, else its own; for a non-gold output, always its own."""
-    if o.is_gold:
-        alias = (
-            db.execute(
-                select(ModelOutput).where(
-                    ModelOutput.asset_path == o.asset_path,
-                    ModelOutput.is_gold.is_(False),
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if alias is not None:
-            return alias.source, alias.license
-    return o.source, o.license
+    exists, else its own; for a non-gold output, always its own.
+
+    When several non-gold rows share the path, this is the lowest-id one's; the posture
+    filter gates a gold row on every one of them (see filter_gold_for_posture)."""
+    owner = _byte_owners(db, o)[0]
+    return owner.source, owner.license
+
+
+_POSTURES = frozenset({"redistribute", "display"})
+
+
+def _check_posture(posture: str) -> None:
+    # Up front, not in the per-output branch: there it ran only for a candidate that survived
+    # the gated/hard-exclude skips, so an empty or fully filtered set accepted any posture.
+    if posture not in _POSTURES:
+        raise ValueError(f"unknown posture {posture!r}")
+
+
+def _passes_posture(source: str | None, license_: str | None, posture: str) -> bool:
+    """The one posture predicate for outputs AND gold rows. redistribute = strict
+    redistributable, no commercial-model. display = redistributable OR commercial-model recon.
+    Hard-excluded sources fail both."""
+    from .licensing import normalize_license
+
+    if source in HARD_EXCLUDE_SOURCES:
+        return False
+    redistributable = is_own_output(source) or (
+        normalize_license(license_) in REDISTRIBUTABLE_LICENSES
+    )
+    if posture == "redistribute":
+        return redistributable and not is_commercial_model(source)
+    return redistributable or is_commercial_model(source)
 
 
 class LicenseError(RuntimeError):
@@ -141,6 +179,28 @@ def resolve_include_ids(
             o = db.get(ModelOutput, oid)
             if o and o.task_id in inc.task_ids:
                 inc.gold_output_ids.add(oid)
+    # A gold row ships its twin's bytes, so the never-promote rules above apply to whoever made
+    # those bytes, not to the gold row's own (calibration) generator. Drop only that row: the
+    # other half of its pair, and every other gold row, still travel.
+    barred = hidden | {
+        g.id
+        for g in db.execute(
+            select(Generator).where(Generator.slug.in_(PUBLIC_EXCLUDED_GENERATORS))
+        ).scalars()
+    }
+    leaked = {
+        oid
+        for oid in inc.gold_output_ids
+        if (o := db.get(ModelOutput, oid)) is not None
+        and any(owner.generator_id in barred for owner in _byte_owners(db, o))
+    }
+    if leaked:
+        logger.info(
+            "dropped %d gold output ids aliasing an excluded generator's asset: %s",
+            len(leaked),
+            sorted(leaked),
+        )
+        inc.gold_output_ids -= leaked
     return inc
 
 
@@ -149,27 +209,16 @@ def filter_include_for_posture(
 ) -> None:
     """Narrow inc.output_ids in place per posture. redistribute = strict redistributable, no
     commercial-model. display = redistributable OR commercial-model recon. Both drop the hard-
-    excludes and admissibility-gated. Attribution/labeling is carried by the row export."""
-    from .licensing import normalize_license
-
+    excludes and admissibility-gated. Attribution/labeling is carried by the row export. An
+    unknown posture raises ValueError whatever the set holds."""
+    _check_posture(posture)
     keep: set[int] = set()
     for oid in inc.output_ids:
         if oid in gated:
             continue
         o = db.get(ModelOutput, oid)
-        if o is None or o.source in HARD_EXCLUDE_SOURCES:
-            continue
-        redistributable = is_own_output(o.source) or (
-            normalize_license(o.license) in REDISTRIBUTABLE_LICENSES
-        )
-        if posture == "redistribute":
-            if redistributable and not is_commercial_model(o.source):
-                keep.add(oid)
-        elif posture == "display":
-            if redistributable or is_commercial_model(o.source):
-                keep.add(oid)
-        else:
-            raise ValueError(f"unknown posture {posture!r}")
+        if o is not None and _passes_posture(o.source, o.license, posture):
+            keep.add(oid)
     dropped = inc.output_ids - keep
     if dropped:
         logger.info("posture %s dropped %d output ids: %s", posture, len(dropped), sorted(dropped))
@@ -180,30 +229,20 @@ def filter_gold_for_posture(db: Session, inc: "IncludeSet", posture: str, gated:
     """Narrow inc.gold_output_ids in place per posture, using the SAME predicate as
     filter_include_for_posture but evaluated against the underlying asset's true
     (effective_provenance) source/license -- a gold output's own source/license is a
-    calibration-generator decoy value and must never gate itself."""
-    from .licensing import normalize_license
-
+    calibration-generator decoy value and must never gate itself. When several non-gold rows
+    share the gold row's asset_path, EVERY one of them must pass: each is a claim about whose
+    bytes ship, and one permissive claim does not outweigh a commercial or hard-excluded one.
+    An unknown posture raises ValueError whatever the set holds."""
+    _check_posture(posture)
     keep: set[int] = set()
     for oid in inc.gold_output_ids:
         if oid in gated:
             continue
         o = db.get(ModelOutput, oid)
-        if o is None:
-            continue
-        eff_source, eff_license = effective_provenance(db, o)
-        if eff_source in HARD_EXCLUDE_SOURCES:
-            continue
-        redistributable = is_own_output(eff_source) or (
-            normalize_license(eff_license) in REDISTRIBUTABLE_LICENSES
-        )
-        if posture == "redistribute":
-            if redistributable and not is_commercial_model(eff_source):
-                keep.add(oid)
-        elif posture == "display":
-            if redistributable or is_commercial_model(eff_source):
-                keep.add(oid)
-        else:
-            raise ValueError(f"unknown posture {posture!r}")
+        if o is not None and all(
+            _passes_posture(owner.source, owner.license, posture) for owner in _byte_owners(db, o)
+        ):
+            keep.add(oid)
     dropped = inc.gold_output_ids - keep
     if dropped:
         logger.info(

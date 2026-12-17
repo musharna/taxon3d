@@ -4,9 +4,33 @@
 import bpy
 import bmesh
 import math
+import os
 import random
 import sys
 from mathutils import Euler
+
+
+def _glb_path(path):
+    """The file a GLB `export_scene.gltf(filepath=path)` really writes.
+
+    The exporter rewrites the extension (`out` -> `out.glb`, `out.gltf` -> `out.glb`,
+    `out.obj` -> `out.obj.glb`), so the EXPORTED line reports this, not the path it was handed.
+    Mirrors io_scene_gltf2's `ensure_filepath_matches_export_format` (Blender 5.3). The rule is
+    not idempotent (`..glb` -> `..glb.glb`), so it is applied once, to the path the
+    exporter is given, never fed back to the exporter.
+    """
+    base = os.path.basename(path)
+    if not base:
+        return path
+    stem, ext = os.path.splitext(base)
+    if stem.startswith(".") and not ext:
+        ext = stem
+    if ext.lower() == ".glb":
+        return path
+    if ext.lower() == ".gltf":
+        return path[: -len(ext)] + ".glb"
+    return path + ".glb"
+
 
 argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 OUT = argv[0] if argv else "/tmp/tomato.glb"  # nosec B108 - dev CLI default output path; argv overrides it
@@ -150,7 +174,9 @@ def truss(scale, n, name):
 
 # ---- assemble plant ----
 
-random.seed(SEED)
+# random.seed(int) seeds from abs(int), so -3 would rebuild seed 3's plant byte for byte. A
+# negative seed is seeded through its text instead; non-negative seeds keep their plants.
+random.seed(SEED if SEED >= 0 else str(SEED))
 all_objs = []
 # main stem: stacked internodes up +Z. SEED drives real per-plant variation (so distinct seeds
 # yield distinct meshes — otherwise they would be byte-identical and dedup to one object).
@@ -189,4 +215,4 @@ plant = bpy.context.view_layer.objects.active
 plant.name = "tomato"
 
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=False, export_yup=True)
-print("EXPORTED", OUT, "verts", len(plant.data.vertices))
+print("EXPORTED", _glb_path(OUT), "verts", len(plant.data.vertices))

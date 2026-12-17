@@ -10,6 +10,10 @@ This is demo scaffolding — real deployments upload generator outputs via /admi
 
 from __future__ import annotations
 
+import contextlib
+import operator
+import os
+import secrets
 from pathlib import Path
 
 import numpy as np
@@ -25,8 +29,40 @@ def _jitter(mesh: trimesh.Trimesh, scale: float, rng: np.random.Generator) -> No
     mesh.vertices += rng.normal(0.0, scale, size=mesh.vertices.shape)
 
 
+def _write_glb(scene: trimesh.Scene, out_path: Path) -> None:
+    """Write ``scene`` to ``out_path`` as GLB, all at once or not at all.
+
+    The bytes go to a temporary file beside ``out_path`` that replaces it only once complete,
+    so a write that fails part-way (a full disk, a file-size quota) leaves the previous asset
+    in place and no temporary file behind, and a reader never sees a half-written GLB.
+    """
+    data = scene.export(file_type="glb")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # A plain exclusive open, not mkstemp: the file gets the umask's mode, as before, where
+    # mkstemp would make every published asset 0600. The name is short and fixed-length so
+    # any out_path name the filesystem accepts still has room for its temporary file.
+    tmp = out_path.parent / f".assets_gen.{secrets.token_hex(8)}.tmp"
+    f = open(tmp, "xb")  # opened before the try: a name collision must not unlink another's file
+    try:
+        with f:
+            f.write(data)
+        os.replace(tmp, out_path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+
+
 def build_asset(shape: str, seed: int, out_path: Path) -> dict:
-    """Build a GLB for the given biological shape and seed. Returns provenance meta."""
+    """Build a GLB for the given biological shape and seed. Returns provenance meta.
+
+    ``seed`` must be a non-negative integer (``TypeError`` / ``ValueError`` otherwise); it is
+    checked before anything is written, and the same ``(shape, seed)`` always writes the same
+    bytes. An unrecognised ``shape`` builds the generic blob.
+    """
+    # Checked first: np.random.default_rng would read None as "seed from OS entropy" and a
+    # list as a seed sequence, writing a GLB before the int() in the meta below could refuse it.
+    seed = int(operator.index(seed))
     rng = np.random.default_rng(seed)
     scene = trimesh.Scene()
 
@@ -98,10 +134,9 @@ def build_asset(shape: str, seed: int, out_path: Path) -> dict:
         body.visual.vertex_colors = _color((160, 160, 180))
         scene.add_geometry(body, node_name="blob")
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    scene.export(out_path, file_type="glb")
+    _write_glb(scene, out_path)
     vtx = int(sum(len(g.vertices) for g in scene.geometry.values()))
-    return {"shape": shape, "seed": int(seed), "vertices": vtx, "generated": True}
+    return {"shape": shape, "seed": seed, "vertices": vtx, "generated": True}
 
 
 def build_degenerate(out_path: Path) -> dict:
@@ -116,6 +151,5 @@ def build_degenerate(out_path: Path) -> dict:
     mesh.visual.vertex_colors = _color((110, 110, 110))
     scene = trimesh.Scene()
     scene.add_geometry(mesh, node_name="degenerate")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    scene.export(out_path, file_type="glb")
+    _write_glb(scene, out_path)
     return {"degenerate": True, "vertices": 3, "generated": True}

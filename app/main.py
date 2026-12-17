@@ -171,6 +171,16 @@ if not storage.remote:
 
 SESSION_COOKIE = "bio3d_session"
 
+#: The shape of every session id `ensure_session` mints (`uuid.uuid4().hex`). A cookie of any
+#: other shape was not issued here, so it is not a session: an empty one made every client that
+#: sent it share one session, and one longer than the String(64) `session_id` columns was written
+#: to them, which Postgres refuses (SQLite does not check), so that client's every write failed.
+_SESSION_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _is_session_id(value: str | None) -> bool:
+    return value is not None and _SESSION_ID_RE.fullmatch(value) is not None
+
 
 def _client_ip(request: Request) -> str:
     """Resolve the client IP for per-IP rate limiting, preferring headers a client cannot forge.
@@ -264,7 +274,7 @@ async def ensure_session(request: Request, call_next):
     traffic this is for.
     """
     sid = request.cookies.get(SESSION_COOKIE)
-    is_new = sid is None
+    is_new = not _is_session_id(sid)
     if is_new:
         sid = uuid.uuid4().hex
     request.state.session_id = sid
@@ -305,11 +315,14 @@ async def ensure_session(request: Request, call_next):
     # A `?kingdom=` request writes a preference cookie, so it is personalized by definition and
     # stays uncached. Those are the query permutations a crawler multiplies anyway (447 URLs
     # from 86 real ones), and they carry a canonical tag pointing at the bare page.
+    # A handler that set its own Cache-Control knows something the path does not (the judge
+    # board's header-selected fragment), so its value stands.
     cacheable = (
         request.method in ("GET", "HEAD")
         and _kq is None
         and response.status_code == 200
         and _is_cacheable_page(request.url.path)
+        and "cache-control" not in response.headers
     )
     # Both halves of "a shared cache may hold this" must stay cookie-free, and for the same
     # reason: an edge that cached a `Set-Cookie` would hand one visitor's session id to everyone
@@ -656,13 +669,15 @@ def _avatar_initials(display_name: str) -> str:
     """2 uppercase initials from a generator's display name, e.g. 'Radim/gaussian (full)'
     -> 'RG', 'google/gemini-2.5-pro (agentic)' -> 'GG', single-word -> first 2 chars."""
     base = display_name.split("(")[0].strip()
-    parts = [p for p in re.split(r"[/\s_·-]+", base) if p]
+    # Upper-cased BEFORE any character is taken: some letters upper-case to two ("ß" -> "SS",
+    # "ﬁ" -> "FI"), and upper-casing the picked characters afterwards gave three or four.
+    parts = [p.upper() for p in re.split(r"[/\s_·-]+", base) if p]
     if len(parts) >= 2:
-        return (parts[0][0] + parts[1][0]).upper()
+        return parts[0][0] + parts[1][0]
     if parts and len(parts[0]) >= 2:
-        return parts[0][:2].upper()
+        return parts[0][:2]
     if parts:
-        return (parts[0] + "?").upper()
+        return parts[0] + "?"
     return "??"
 
 
@@ -939,10 +954,16 @@ def leaderboard(
     verified: bool = False,
     show_all: bool = False,
 ):
+    paradigm = paradigm or None  # "" (unset <select>) and None both mean "no filter"
+    if paradigm is not None and (
+        paradigm in config.APP_HIDDEN_PARADIGMS or not paradigms.is_valid_paradigm(paradigm)
+    ):
+        # The rule /leaderboard/{modality} and /api/leaderboard?paradigm= serve by: an unknown or
+        # app-hidden modality has no public board, so the query form must not render one either.
+        raise HTTPException(status_code=404, detail="Unknown modality")
     roadmap = _roadmap_or_none(request, db)
     if roadmap is not None:
         return roadmap
-    paradigm = paradigm or None  # "" (unset <select>) and None both mean "no filter"
     kingdom = request.state.kingdom
     k_ids = kingdoms.category_ids_for_kingdom(db, kingdom)
     category_id_sel = _resolve_category_id(db, category)
@@ -1189,10 +1210,17 @@ def leaderboard_judge(
     if modality is not None:
         judge_rows = [r for r in judge_rows if r.get("paradigm") == modality]
     ctx = {"judge_rows": judge_rows, "paradigm_display_names": paradigms.DISPLAY_NAMES}
+    # The header picks the body, so every answer says so (a cache that honours Vary keeps the two
+    # apart). A fragment picked by the header ALONE shares the page's URL, and a shared cache that
+    # ignores Vary would store it as the page and serve it to every visitor, so it is not shared.
     if fragment or request.headers.get("x-requested-with"):
-        return templates.TemplateResponse(request, "_leaderboard_judge.html", ctx)
+        frag = templates.TemplateResponse(request, "_leaderboard_judge.html", ctx)
+        frag.headers["Vary"] = "X-Requested-With"
+        if not fragment:
+            frag.headers["Cache-Control"] = "private, no-store"
+        return frag
     visible = _visible_modalities(db)
-    return templates.TemplateResponse(
+    page = templates.TemplateResponse(
         request,
         "leaderboard_judge.html",
         {
@@ -1215,6 +1243,8 @@ def leaderboard_judge(
             ],
         },
     )
+    page.headers["Vary"] = "X-Requested-With"
+    return page
 
 
 @app.get("/leaderboard/{modality}", response_class=HTMLResponse)
@@ -1772,7 +1802,7 @@ def dataset_page(request: Request, db: Session = Depends(get_db)):
     releases_dir = config.RELEASES_DIR
     releases = []
     if releases_dir.is_dir():
-        for d in sorted(releases_dir.iterdir(), reverse=True):
+        for d in sorted(releases_dir.iterdir(), key=_release_order, reverse=True):
             vf = d / "VERSION"
             if d.is_dir() and vf.is_file():
                 releases.append({"version": d.name, "version_text": vf.read_text()})
@@ -1788,6 +1818,15 @@ def dataset_page(request: Request, db: Session = Depends(get_db)):
             "hf_dataset_url": config.hf_dataset_url(),
         },
     )
+
+
+def _release_order(path) -> tuple:
+    """Sort key putting the newest release last: digit runs compare as numbers, so `2026.10-v10`
+    follows `2026.10-v9` (plain string order put it first, and the JSON-LD `version`, read from
+    the first release listed, named the older one). `re.split` with a capture group alternates
+    text and digits, so equal positions always hold the same type; the name breaks ties."""
+    parts = re.split(r"([0-9]+)", path.name)
+    return tuple(int(p) if i % 2 else p for i, p in enumerate(parts)), path.name
 
 
 def _dataset_jsonld(releases: list[dict]) -> dict:
@@ -2299,6 +2338,14 @@ def trait_scorecard_page(output_id: int, request: Request, db: Session = Depends
                 f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json is a "
                 f"{type(traits).__name__}, not a list"
             )
+        # Each item must be an object too: a string or null item failed below with a bare
+        # AttributeError that named no row.
+        for i, t in enumerate(traits):
+            if not isinstance(t, dict):
+                raise ValueError(
+                    f"trait rubric {rubric.id} ({rubric.taxon!r}): traits_json item {i} is a "
+                    f"{type(t).__name__}, not an object"
+                )
         for t in traits:
             rubric_by_key[t.get("key")] = t
 

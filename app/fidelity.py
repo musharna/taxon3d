@@ -8,10 +8,14 @@ the same per-taxon GT is commensurable across paradigms, unlike preference votes
 
 from __future__ import annotations
 
+import logging
+import math
 from collections import defaultdict
 
 from app import paradigms, service
 from app.models import Generator, Metric, TraitScore
+
+logger = logging.getLogger(__name__)
 
 AXES_META = [
     {
@@ -40,6 +44,22 @@ def _mean(vals):
     return sum(vals) / len(vals) if vals else None
 
 
+def _finite(value, *, axis: str, output_id) -> float | None:
+    """The stored value if it is a number, else None. A NaN or infinity is a bad row: the scorer
+    card is read with ``resp.json()``, which accepts them, and Postgres keeps a float NaN. Left in,
+    one would make its paradigm's mean NaN and the whole board unserialisable, so it is logged at
+    ERROR naming the output and left out of that axis; the rest of the board still renders."""
+    if value is None or math.isfinite(value):
+        return value
+    logger.error(
+        "fidelity board: %s value %r for output %s is not finite; left out of the board",
+        axis,
+        value,
+        output_id,
+    )
+    return None
+
+
 def fidelity_scorecard(db) -> dict:
     """Per-taxon x paradigm fidelity scorecard. Read-only; aggregates existing scores."""
     comp = service.completeness_rows(db)  # [{output_id, taxon, generator_id, category, score}]
@@ -58,7 +78,8 @@ def fidelity_scorecard(db) -> dict:
         p = para.get(r["generator_id"])
         if not p:
             continue  # skip un-backfilled generators (paradigm defaults to "", non-nullable)
-        groups[(r["taxon"], p)].append(r)
+        score = _finite(r["score"], axis="completeness", output_id=r["output_id"])
+        groups[(r["taxon"], p)].append({**r, "score": score})
 
     by_taxon: dict[str, dict] = defaultdict(lambda: {"rows": [], "reference": []})
     for (taxon, p), rows in groups.items():
@@ -67,9 +88,16 @@ def fidelity_scorecard(db) -> dict:
         n_complete = sum(1 for r in rows if r["category"] == "complete")
         # Count only non-null values: a metric/trait row can exist with a NULL value
         # (unscored/failed read); `n` must reflect real coverage so n>0 ⟺ mean is real.
-        geom = [fscore[o] for o in oids if fscore.get(o) is not None]
-        tr = [trait[o] for o in oids if trait.get(o) is not None]
-        best = max(rows, key=lambda r: r["score"] if r["score"] is not None else -1.0)
+        geom = [_finite(fscore.get(o), axis="geometry", output_id=o) for o in oids]
+        tr = [_finite(trait.get(o), axis="trait", output_id=o) for o in oids]
+        geom = [v for v in geom if v is not None]
+        tr = [v for v in tr if v is not None]
+        # Ties go to the lowest output id: completeness_rows has no ORDER BY, so "the first
+        # maximum" would name whichever output the database happened to return first.
+        best = max(
+            rows,
+            key=lambda r: (r["score"] if r["score"] is not None else -1.0, -r["output_id"]),
+        )
         row = {
             "paradigm": p,
             "paradigm_label": paradigms.DISPLAY_NAMES.get(p, p),
@@ -92,12 +120,13 @@ def fidelity_scorecard(db) -> dict:
     taxa = []
     for taxon in sorted(by_taxon):
         block = by_taxon[taxon]
+        # Paradigm name breaks a tie, for the same reason as best_model above.
         block["rows"].sort(
             key=lambda r: (
-                r["completeness"]["pct_complete"],
-                r["completeness"]["mean_score"] or 0.0,
-            ),
-            reverse=True,
+                -r["completeness"]["pct_complete"],
+                -(r["completeness"]["mean_score"] or 0.0),
+                r["paradigm"],
+            )
         )
         taxa.append({"taxon": taxon, "rows": block["rows"], "reference": block["reference"]})
     return {"axes_meta": AXES_META, "taxa": taxa}

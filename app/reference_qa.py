@@ -31,27 +31,37 @@ from .tool_payload import forced_tool_input
 # Comparing bytes does NOT catch it — the input is `/photos/<id>/original.jpg` while the gallery
 # holds `/photos/<id>/medium.jpg`. Identity has to be the SOURCE PHOTO, not the file.
 
-_INAT_PHOTO = re.compile(r"/photos/(\d+)")
+# The id is a whole path segment: `/photos/<digits>` followed by `/`, `.` or the end. A bare
+# `/photos/(\d+)` also read a Flickr NSID (`/photos/12345678@N00/`) as an iNaturalist photo.
+_INAT_PHOTO = re.compile(r"/photos/(\d+)(?=[/.]|$)")
 # Commons serves both `/commons/a/ab/File.jpg` and `/commons/thumb/a/ab/File.jpg/800px-File.jpg`;
 # the segment after the two hash dirs is the canonical file name in both.
 _WIKIMEDIA_FILE = re.compile(r"/commons/(?:thumb/)?[0-9a-f]/[0-9a-f]{2}/([^/]+)")
+_INAT_NS = "inat:"
+_WIKIMEDIA_NS = "wikimedia:"
 
 
 def photo_identity(url: str | None) -> str | None:
     """Identity of the SOURCE photo behind `url`, stable across renditions and thumbnail sizes.
 
     Namespaced by host so a numeric iNaturalist id can never collide with a Commons file name.
-    Returns None for anything unrecognised — callers must treat that as "no opinion", never as
-    a match, or an unparsed URL would silently reject a legitimate reference.
+    Only the scheme, host and path are read: a query string or fragment is not part of the
+    photo (`File.jpg?20200101` is `File.jpg`), and `/photos/<id>` inside one is not a photo path.
+    Returns None for anything unrecognised, a non-string included — callers must treat that as
+    "no opinion", never as a match, or an unparsed URL would silently reject a legitimate
+    reference.
     """
-    if not url:
+    if not isinstance(url, str) or not url:
         return None
-    m = _INAT_PHOTO.search(url)
+    # Cut at the first literal `?` or `#`. An encoded `%3F` is part of a Commons file name and
+    # is only decoded after the cut, by `unquote` below.
+    path = re.split(r"[?#]", url, maxsplit=1)[0]
+    m = _INAT_PHOTO.search(path)
     if m:
-        return f"inat:{m.group(1)}"
-    m = _WIKIMEDIA_FILE.search(url)
+        return f"{_INAT_NS}{m.group(1)}"
+    m = _WIKIMEDIA_FILE.search(path)
     if m:
-        return f"wikimedia:{unquote(m.group(1))}"
+        return f"{_WIKIMEDIA_NS}{unquote(m.group(1))}"
     return None
 
 
@@ -99,14 +109,21 @@ def assess_independence(
     With an empty input set the predicate ABSTAINS (`ok=True`) rather than failing closed — a
     caller that could not load the inputs would otherwise reject every reference image, which is
     the failure mode that hid the whole gallery in 2026-08-05.
+
+    `photo_id` is the SOURCE's own id: an iNaturalist photo id, or for a Commons entry its
+    `pageid` (`source_reference_gallery._commons_row`). It is read as an iNaturalist id unless
+    the url identifies the photo as a Commons file, whose pageid would otherwise collide with
+    an unrelated iNaturalist photo of the same number. Surrounding whitespace is not part of it.
     """
     known = input_photo_ids or set()
     if not known:
         return {"ok": True, "identity": None, "abstained": True}
 
-    candidates = {photo_identity(url)}
-    if photo_id is not None and str(photo_id).strip():
-        candidates.add(f"inat:{photo_id}")
+    url_identity = photo_identity(url)
+    candidates = {url_identity}
+    pid = "" if photo_id is None else str(photo_id).strip()
+    if pid and not (url_identity or "").startswith(_WIKIMEDIA_NS):
+        candidates.add(f"{_INAT_NS}{pid}")
     hit = next((c for c in candidates if c and c in known), None)
     return {"ok": hit is None, "identity": hit, "abstained": False}
 
@@ -186,9 +203,13 @@ def species_matches(
     """Multi-class species check (2026-07-06 probe: 13/13). `panel` is the candidate taxa
     (MUST include `claimed_taxon`). Returns {"ok", "top", "prob", "margin"}: ok iff BioCLIP's
     top-1 IS the claimed taxon (and, if min_margin>0, wins by at least that margin). This
-    replaces the retired binary species_rep_score."""
+    replaces the retired binary species_rep_score.
+
+    A taxon repeated in `panel` is ranked once: BioCLIP would otherwise rank it against its own
+    copy, splitting its probability and reading a margin of 0 however clearly it won."""
     from .species_id import classify_species
 
+    panel = list(dict.fromkeys(panel))
     if claimed_taxon not in panel:
         panel = [claimed_taxon, *panel]
     r = classify_species(bundle, photo_png, panel)
@@ -450,7 +471,8 @@ def qa_reference_image(
     reference). It is accepted only for callers that explicitly want the organ-coverage signal;
     the gallery QA passes composition+species. Any triggered signal fails the image.
 
-    A check that was run has to carry its verdict. A `composition` result with no `isolated`, or
+    A check that was run has to carry its verdict. A `composition` result with no `isolated` (the
+    key absent or None, as `species` and the others already read a None `ok`), or
     a `species`, `subject` or `independence` result with no `ok`, never said the photo passes,
     so it fails it, as an unjudged photo does (#147). These used to read a bare
     `.get("isolated")` and `.get("ok", True)`, which passed a result that said nothing. A
@@ -462,7 +484,8 @@ def qa_reference_image(
         reasons.append("fruit-only / isolated-organ reference (organ-coverage)")
     if organ is not None and organ.get("category") == "fragment":
         reasons.append("fragment — no expected organ visible")
-    if composition is not None and composition.get("isolated", True):
+    isolated = None if composition is None else composition.get("isolated")
+    if composition is not None and (isolated is None or isolated):
         reasons.append("isolated part, not the whole organism (VLM composition)")
     if species is not None and not species.get("ok"):
         reasons.append(f"species mismatch — reads as {species.get('top')!r}, not the claimed taxon")

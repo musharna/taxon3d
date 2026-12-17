@@ -63,9 +63,10 @@ def _body_inv(taxon: str, body_key: str, body: str, *optional: tuple[str, str]) 
     must never be scored here — it belongs in _inv, which requires a vegetative axis + foliage (a
     lone fruit then reads as isolated-organ, not complete). See test_single_body_scope_is_fungi_only.
     The body is the SOLE required organ (approved 'body required, features optional' completeness
-    model, 2026-07-04); diagnostic surface features and basal attachment are optional, so their
-    absence in a render makes an output 'partial', not incomplete. This is an UNCALIBRATED
-    cross-kingdom extension of the plant-calibrated (κ=0.64) completeness metric."""
+    model, 2026-07-04); diagnostic surface features and basal attachment are optional, so a render
+    that shows the body without them is still 'complete' (completeness.derive), and one that shows
+    a feature without the body is an isolated organ. This is an UNCALIBRATED cross-kingdom
+    extension of the plant-calibrated (κ=0.64) completeness metric."""
     organs = [Organ(body_key, body, True)]
     organs += [Organ(k, v, False) for k, v in optional]
     return TaxonInventory(taxon=taxon, organs=tuple(organs))
