@@ -277,25 +277,27 @@ def test_judge_vlm_sample_dry_run_counts_calls_and_spends_nothing(monkeypatch, c
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_vlm.py --dry-run without --sample is ignored and the paid full-grid VLM run starts",
-)
 def test_judge_vlm_dry_run_alone_never_reaches_the_paid_judge(monkeypatch, capsys):
+    """Was a bug (this audit, #461): --dry-run without --sample started the paid full grid."""
     judge_vlm, calls = _judge_vlm_setup(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["judge_vlm.py", "--dry-run"])
-    try:
+    with pytest.raises(SystemExit) as exc:
         judge_vlm.main()
-    except SystemExit:
-        pass  # refusing the flag combination outright is an acceptable fix too
+    assert exc.value.code == 2
     assert calls == []
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert cap.err.endswith(
+        "judge_vlm.py: error: --dry-run needs --sample (the full grid has no dry run)\n"
+    )
 
 
 # --- sqlite3.connect creates a missing database file -------------------------------------
 #
-# Three scripts open a user-named SQLite path with a bare `sqlite3.connect`, which CREATES the
-# file when it is missing. A typo'd path then leaves an empty 0-byte DB behind and the run dies
-# with an `OperationalError: no such table` traceback, even in the default dry run.
+# A bare `sqlite3.connect` CREATES the file when it is missing, so a typo'd path leaves an empty
+# 0-byte DB behind and the run dies with an `OperationalError: no such table` traceback, even in
+# the default dry run. promote_generators now opens with `mode=ro`/`rw` and refuses; the other
+# two still create the file.
 
 
 def _seed_rederive_db(path):
@@ -365,11 +367,8 @@ def test_promote_generators_dry_run_between_real_dbs(monkeypatch, tmp_path, caps
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="promote_generators.py dry run creates empty --source/--target DB files on a typo'd path",
-)
 def test_promote_generators_dry_run_creates_no_database_files(monkeypatch, tmp_path):
+    """Was a bug (this audit, #461): a typo'd path left two empty 0-byte DBs behind."""
     from scripts import promote_generators
 
     src, dst = tmp_path / "arena-preveiw.db", tmp_path / "arena-stduy.db"
@@ -378,10 +377,9 @@ def test_promote_generators_dry_run_creates_no_database_files(monkeypatch, tmp_p
         "argv",
         ["promote_generators.py", "--source", str(src), "--target", str(dst), "--generator", "x"],
     )
-    try:
+    with pytest.raises(promote_generators.PromoteError, match=r"^cannot open database '") as exc:
         promote_generators.main()
-    except BaseException:  # noqa: BLE001 — how it refuses is not the point; what it leaves is
-        pass
+    assert str(src) in str(exc.value)
     assert (src.exists(), dst.exists()) == (False, False)
 
 
@@ -535,12 +533,8 @@ def test_verify_input_subjects_apply_on_a_real_db_is_refused(monkeypatch, capsys
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="verify_input_subjects.py tells the user to re-run with --i-mean-it, but argparse "
-    "rejects that flag (exit 2: unrecognized arguments)",
-)
 def test_verify_input_subjects_i_mean_it_passes_the_guard(monkeypatch, capsys):
+    """Was a bug (this audit, #461): argparse rejected the --i-mean-it the refusal asks for."""
     verify_input_subjects = _verify_inputs_setup(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["verify_input_subjects.py", "--apply", "--i-mean-it"])
     assert verify_input_subjects.main() == 1  # past the guard, stopped by the missing classifier
@@ -627,9 +621,10 @@ def _demeter_setup(monkeypatch, tmp_path):
     demeter = tmp_path / "Demeter"
     demeter.mkdir()
     (demeter / "decode.py").write_text("")
-    out_dir = tmp_path / "out"
-    out_dir.mkdir()
-    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix: str(out_dir))
+    # The script's scratch dir for the OBJs (mkdtemp or TemporaryDirectory) lands under tmp_path.
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     runs: list[list[str]] = []
 
     def _run(cmd, check, timeout):
@@ -672,21 +667,16 @@ def test_generate_demeter_files_rose_under_the_rose_task(monkeypatch, tmp_path, 
     assert capsys.readouterr().out == "{'ingested': 1}\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_demeter.py --species <unknown> is not refused: the mesh is filed under "
-    "the maize task",
-)
-def test_generate_demeter_refuses_an_unknown_species(monkeypatch, tmp_path):
+def test_generate_demeter_refuses_an_unknown_species(monkeypatch, tmp_path, capsys):
+    """Was a bug (this audit, #461): an unknown --species was filed under the maize task."""
     generate_demeter, base, runs, ingested = _demeter_setup(monkeypatch, tmp_path)
     monkeypatch.setattr(sys, "argv", [*base, "--species", "tomato"])
-    try:
-        rc = generate_demeter.main()
-    except SystemExit as exc:
-        rc = exc.code
+    assert generate_demeter.main() == 1
     assert ingested == []
     assert runs == []
-    assert rc not in (0, None)
+    assert capsys.readouterr().out == (
+        "no subject task for Demeter species 'tomato'; supported: maize, rose, soybean\n"
+    )
 
 
 def test_generate_api_text_help_exits_0_and_names_its_flags(monkeypatch, capsys):
@@ -701,11 +691,9 @@ def test_generate_api_text_help_exits_0_and_names_its_flags(monkeypatch, capsys)
     assert "--no-score skip recon scoring (AgriGen scorer down)" in out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_api_text.py --help says the paid default runs 'all 6 taxa'; TAXA has 17",
-)
-def test_generate_api_text_help_states_the_real_default_taxon_count(monkeypatch, capsys):
+def test_generate_api_text_help_states_no_stale_default_taxon_count(monkeypatch, capsys):
+    """Was a bug (this audit, #461): the help said the paid default ran 'all 6 taxa' while TAXA
+    held 17. Master now says 'every taxon', which cannot drift from the list."""
     from scripts import generate_api_text
 
     monkeypatch.setattr(sys, "argv", ["generate_api_text.py", "--help"])
@@ -713,7 +701,10 @@ def test_generate_api_text_help_states_the_real_default_taxon_count(monkeypatch,
         generate_api_text.main()
     out = " ".join(capsys.readouterr().out.split())
     assert len(generate_api_text.TAXA) == 17
-    assert "default = all 17 taxa" in out
+    assert (
+        "--crop CROP case-insensitive substring of a taxon title (e.g. 'Zea'); "
+        "default = every taxon --no-score"
+    ) in out
 
 
 def test_add_reference_photo_writes_under_the_asset_dir(monkeypatch, tmp_path, capsys):
@@ -939,24 +930,25 @@ def test_ingest_bakeoff_ingests_a_named_glb(monkeypatch, tmp_path, capsys):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest_bakeoff.py --bakeoff-dir <missing> prints 'ingested 0 GLB(s)' and exits 0",
-)
-def test_ingest_bakeoff_missing_dir_fails(monkeypatch, tmp_path):
+def test_ingest_bakeoff_missing_dir_fails(monkeypatch, tmp_path, capsys):
+    """Was a bug (this audit, #461): a missing dir printed 'ingested 0 GLB(s)' and exited 0."""
     ingest_bakeoff, registered = _ingest_bakeoff_setup(monkeypatch)
     typo = tmp_path / "bakeof-1"
     monkeypatch.setattr(
         sys, "argv", ["ingest_bakeoff.py", "--bakeoff-dir", str(typo), "--no-rescore"]
     )
-    try:
-        rc = ingest_bakeoff.main()
-    except SystemExit as exc:
-        rc = exc.code
-    assert rc not in (0, None)
+    with pytest.raises(SystemExit) as exc:
+        ingest_bakeoff.main()
+    assert exc.value.code == 2
+    assert registered == []
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert cap.err.endswith(
+        f"ingest_bakeoff.py: error: --bakeoff-dir '{typo}' is not a directory\n"
+    )
 
 
-# --- a self-check that can never pass ----------------------------------------------------
+# --- the spotlight self-check against the real index page ---------------------------------
 
 
 @pytest.fixture
@@ -981,12 +973,9 @@ def test_spotlight_index_renders_its_header(_internal_pages):
     assert "<h1>Subject spotlight " in html
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="shoot_spotlight.py asserts 'Subject Spotlight' but /spotlight renders 'Subject "
-    "spotlight', so the check always fails (AssertionError, exit 1)",
-)
 def test_shoot_spotlight_passes_against_the_real_index_page(monkeypatch, capsys, _internal_pages):
+    """Was a bug (this audit, #461): the script looked for 'Subject Spotlight' while the page
+    renders 'Subject spotlight', so the check could never pass."""
     import os
     import subprocess
     import urllib.error
@@ -997,12 +986,14 @@ def test_shoot_spotlight_passes_against_the_real_index_page(monkeypatch, capsys,
         monkeypatch.setenv(var, os.environ[var])
     from scripts import shoot_spotlight
 
+    slug = shoot_spotlight.spotlight.SPOTLIGHTS[0]["slug"]
     index = _spotlight_index_html()
+    assert f'href="/spotlight/{slug}"' in index
 
     def _fetch(url):
         if url.endswith("/spotlight"):
             return index
-        if url.endswith("/spotlight/probe"):
+        if url.endswith(f"/spotlight/{slug}"):
             return '<div class="spotlight-card">shoot-gen-a</div><div class="spotlight-card">shoot-gen-b</div>'
         raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
 
@@ -1013,16 +1004,16 @@ def test_shoot_spotlight_passes_against_the_real_index_page(monkeypatch, capsys,
         def wait(self, timeout):
             return 0
 
-    monkeypatch.setattr(shoot_spotlight, "_seed_test_subject", lambda: "probe")
+    monkeypatch.setattr(shoot_spotlight, "_seed_test_subject", lambda: slug)
     monkeypatch.setattr(shoot_spotlight, "_free_port", lambda: 9)
-    monkeypatch.setattr(shoot_spotlight, "_wait_ready", lambda url: None)
+    monkeypatch.setattr(shoot_spotlight, "_wait_ready", lambda url, **kw: None)
     monkeypatch.setattr(shoot_spotlight, "_fetch", _fetch)
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _Proc())
     monkeypatch.setattr(sys, "argv", ["shoot_spotlight.py"])
     shoot_spotlight.main()
     assert capsys.readouterr().out == (
         "[OK] GET /spotlight → 200, contains spotlight header\n"
-        "[OK] GET /spotlight/probe → 200, 2 .spotlight-card elements\n"
+        f"[OK] GET /spotlight/{slug} → 200, 2 .spotlight-card elements\n"
         "[OK] GET /spotlight/does-not-exist-xyz → 404\n"
         "\nAll real-execution checks passed.\n"
     )
