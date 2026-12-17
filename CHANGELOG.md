@@ -10,6 +10,44 @@ design spec (internal).
 
 ### Fixed
 
+- **An image-to-3D API key with a trailing newline was printed in full.** A
+  key that no HTTP header can carry (a trailing newline, space or CR, a
+  control character, non-ASCII) made h11 raise "Illegal header value" with
+  the whole `Authorization` value, key included. The fal and Replicate paths
+  retried that for 30 s first, and the generation scripts print every
+  provider failure. `app/image3d.py` now refuses such a key before any
+  request, and its message names no key. A key that went out before, such as
+  one with a leading space, still goes out unchanged.
+- **Reference photos went to image-to-3D providers on their side.** The
+  downscale re-encodes to a JPEG without EXIF and did not apply the EXIF
+  orientation first, so a portrait phone photo reached the provider rotated
+  and was fitted to `max_dim` on the wrong sides. The orientation is now
+  applied to the pixels before the resize.
+- **Each image-to-3D job left an HTTP client open.** `generate_tripo`,
+  `generate_fal`, `generate_replicate` and `generate_nvs` built a transport
+  per job when none was passed and never closed it, so its pooled sockets
+  stayed open until garbage collection, one pool per provider per task in a
+  batch. The transport they build is now closed when the job ends, whether
+  it succeeds or fails. A client the caller passes in is still the caller's to close.
+- **A finished fal job without a `response_url` ended in `KeyError`.** It
+  now raises `Image3DError`, as a missing `status_url` already did.
+- **The /benchmark Spearman is Spearman.** The vote↔metric agreement ranked
+  methods by chamfer across every scored method but correlated only those with
+  votes, so a vote-less method between voted ones left a gap in the ranks and
+  bent the coefficient (0.982 for two orders that agree exactly); tied BT
+  scores were broken by row order, so an all-tied vote board read +1.0 or
+  -1.0 depending on storage order. It now ranks the correlated methods among
+  themselves with ties at their average rank (no signal when every vote ties),
+  which matches `scipy.stats.spearmanr`.
+- **A scorer card value no column can hold is that output's error.** An
+  infinite chamfer was stored as scored and then made `/api/benchmark` a 500;
+  a NaN one was stored as scored with no chamfer; an object, a list, a
+  non-integral count, a count past Postgres' 4-byte `INTEGER` or a string
+  wider than its column raised from the write and stopped `/admin/rescore` at
+  that output, and an object given as the metric name was pinned as the
+  scorer version by its repr. Each now stores the output as
+  `error` naming the field, leaves the row's last good values in place, and the
+  batch goes on.
 - **Whole-value regexes end in `\Z`, not `$`.** Without MULTILINE, `$` also
   matches before a trailing newline. The study cohort label pattern
   (`app/study.py`) and the Batch API `custom_id` grammar in

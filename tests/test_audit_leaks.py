@@ -6,13 +6,10 @@ and the database session factory where a test needs to observe `close()`. Each t
 positive control that the valid path still works, so a test cannot pass by the stub doing
 nothing.
 
-The tests marked `xfail(strict=True)` reproduce leaks present in the code as of this audit:
-
-* `app/image3d.py` — `generate_tripo` / `generate_fal` / `generate_replicate` / `generate_nvs`
-  build a provider transport whose `httpx.Client` is never closed, on success or failure.
-
-The `compress_glb`, `generate_lod` / `write_best_lod` and `_rewrite_without` leaks this audit
-also reproduced have since been fixed; their tests are ordinary tests now.
+The `app/image3d.py` (`generate_tripo` / `generate_fal` / `generate_replicate` / `generate_nvs`
+never closed the `httpx.Client` of the transport they built), `compress_glb`, `generate_lod` /
+`write_best_lod` and `_rewrite_without` leaks this audit reproduced have since been fixed; their
+tests are ordinary tests now. A leak reproduced but not yet fixed is marked `xfail(strict=True)`.
 
 When one of those is fixed its xfail turns into an XPASS, which strict mode reports as a
 failure: drop the marker then.
@@ -162,10 +159,6 @@ _EXPECTED_ERR = {
     "nvs": "NVS owner/model: failed",
 }
 _PROVIDERS = ["tripo", "fal", "replicate", "nvs"]
-_IMAGE3D_LEAK = (
-    "image3d: generate_* builds a transport whose httpx.Client (connection pool) is never "
-    "closed, on success and on failure"
-)
 
 
 # --------------------------------------------------------------------------- image3d: HTTP
@@ -210,7 +203,6 @@ def test_a_caller_supplied_client_serves_the_whole_flow_without_a_new_one(monkey
     own.close()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_IMAGE3D_LEAK)
 @pytest.mark.parametrize("name", _PROVIDERS)
 def test_a_provider_call_closes_the_client_it_built_on_success(monkeypatch, name):
     rec = _ClientRecorder(_handler_for(name, ok=True))
@@ -222,11 +214,10 @@ def test_a_provider_call_closes_the_client_it_built_on_success(monkeypatch, name
     assert got == _EXPECTED_OK[name]
     assert len(rec.clients) == 1
     assert rec.requests[-1][0] == "GET"
-    # The leak: the one client the call built is still open after it returned.
+    # The leak this guards: the one client the call built still open after it returned.
     assert [c.is_closed for c in rec.clients] == [True]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_IMAGE3D_LEAK)
 @pytest.mark.parametrize("name", _PROVIDERS)
 def test_a_provider_call_closes_the_client_it_built_on_failure(monkeypatch, name):
     rec = _ClientRecorder(_handler_for(name, ok=False))

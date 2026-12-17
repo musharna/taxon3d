@@ -54,6 +54,12 @@ class Script:
         self.clock, self.poll_cost = clock, poll_cost
         self.log = []
 
+    def __enter__(self):  # only a transport generate_* built itself is entered, then closed
+        return self
+
+    def __exit__(self, *exc):
+        self.log.append(("close",))
+
     def submit(self, *args):
         self.log.append(("submit",) + args)
         return {"req": 1}
@@ -171,3 +177,4 @@ def test_no_transport_builds_the_real_one(clock, monkeypatch):
     given = Script([("COMPLETED", "u")])
     assert generate_fal(b"I", api_key="K", model="m", transport=given) == b"GLB"
     assert len(built) == 1 and given.log
+    assert built[0].log[-1] == ("close",) and ("close",) not in given.log
