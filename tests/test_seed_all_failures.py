@@ -118,8 +118,18 @@ def test_a_force_reseed_that_succeeds_still_wipes_and_rebuilds(tmp_path, monkeyp
 
 
 @pytest.fixture
-def good_glb(tmp_path):
-    path = tmp_path / "bench_good.glb"
+def bench_dir(tmp_path):
+    """Stands in for the bundled benchmark directory: entry files must lie inside it, as
+    benchmarks.register_benchmark_entry refuses a path that leaves its assets directory."""
+    d = tmp_path / "bench"
+    d.mkdir()
+    (d / "manifest.json").write_text("[]")  # read through the _read_manifest stand-in below
+    return d
+
+
+@pytest.fixture
+def good_glb(bench_dir):
+    path = bench_dir / "bench_good.glb"
     build_asset("cell", 7, path)
     return path
 
@@ -131,31 +141,34 @@ def _entry(file, title, *, category="plants", generator="bench-gen"):  # noqa: A
         "title": title,
         "prompt": "p",
         "generator_slug": generator,
-        "file": str(file),  # absolute: Path(assets_dir) / abs == abs
+        "file": file.name,  # relative to the bench dir, as the bundled manifest's entries are
         "format": "glb",
     }
 
 
-def _seed_with_manifest(tmp_path, monkeypatch, entries):
+def _seed_with_manifest(tmp_path, monkeypatch, bench_dir, entries):
     """seed_all on a fresh private DB, with the bundled manifest replaced by `entries`."""
     factory = _private_factory(tmp_path)
-    monkeypatch.setattr(benchmarks, "load_manifest", lambda _path: entries)
+    monkeypatch.setattr(seed, "BENCHMARK_DIR", bench_dir)
+    monkeypatch.setattr(benchmarks, "_read_manifest", lambda _path: entries)
     db = factory()
     return db, seed.seed_all(db)
 
 
-def test_a_bad_benchmark_entry_is_rolled_back_alone_and_named(tmp_path, monkeypatch, good_glb):
+def test_a_bad_benchmark_entry_is_rolled_back_alone_and_named(
+    tmp_path, monkeypatch, bench_dir, good_glb
+):
     """A junk asset used to leave its category, task and generator committed (validation runs
     after they are created), drop the good entries from the summary, and report the whole
     load as skipped although the entries before it had been written."""
-    junk = tmp_path / "junk.glb"
+    junk = bench_dir / "junk.glb"
     junk.write_bytes(b"not a glb")
     entries = [
         _entry(good_glb, "Bench good"),
         _entry(junk, "Bench junk", category="bench-junk-cat", generator="bench-junk-gen"),
         _entry(good_glb, "Bench good after", generator="bench-gen-2"),
     ]
-    db, result = _seed_with_manifest(tmp_path, monkeypatch, entries)
+    db, result = _seed_with_manifest(tmp_path, monkeypatch, bench_dir, entries)
     try:
         assert result["status"] == "seeded"
         bench = result["benchmarks"]
@@ -165,7 +178,7 @@ def test_a_bad_benchmark_entry_is_rolled_back_alone_and_named(tmp_path, monkeypa
             "skipped": 0,
         }
         assert len(bench["failed"]) == 1
-        assert bench["failed"][0].startswith(f"entry 1 ({str(junk)!r}): IngestError")
+        assert bench["failed"][0].startswith(f"entry 1 ({junk.name!r}): IngestError")
 
         titles = set(db.execute(select(Task.title)).scalars())
         assert {"Bench good", "Bench good after"} <= titles
@@ -179,19 +192,29 @@ def test_a_bad_benchmark_entry_is_rolled_back_alone_and_named(tmp_path, monkeypa
 
 
 def test_a_benchmark_entry_the_database_refuses_does_not_abort_the_seed(
-    tmp_path, monkeypatch, good_glb
+    tmp_path, monkeypatch, bench_dir, good_glb
 ):
     """A NOT NULL refusal (a null title) left the session needing a rollback, so the very next
     seeding step raised PendingRollbackError and the seed died: the opposite of the "seeding
-    must not fail on a bad asset" the except clause promised."""
+    must not fail on a bad asset" the except clause promised.
+
+    The entry check now refuses a null title before any write, so the title is nulled after
+    that check, at registration, to keep this a refusal by the database itself."""
+    real_register = benchmarks.register_benchmark_entry
+
+    def register_null_title(db, entry, assets_dir):  # noqa: ANN001
+        if entry["generator_slug"] == "bench-null-gen":
+            entry = {**entry, "title": None}
+        return real_register(db, entry, assets_dir)
+
+    monkeypatch.setattr(benchmarks, "register_benchmark_entry", register_null_title)
     bad = _entry(good_glb, "placeholder", generator="bench-null-gen")
-    bad["title"] = None
     entries = [_entry(good_glb, "Bench good"), bad]
-    db, result = _seed_with_manifest(tmp_path, monkeypatch, entries)
+    db, result = _seed_with_manifest(tmp_path, monkeypatch, bench_dir, entries)
     try:
         assert result["status"] == "seeded"
         assert result["benchmarks"]["outputs"] == 1
-        assert result["benchmarks"]["failed"][0].startswith(f"entry 1 ({str(good_glb)!r}): ")
+        assert result["benchmarks"]["failed"][0].startswith(f"entry 1 ({good_glb.name!r}): IntegrityError")
         # the steps after the benchmark load ran and were committed
         assert db.execute(select(func.count()).select_from(ReconTask)).scalar_one() == 4
         assert db.execute(select(Task).where(Task.title == "Bench good")).first() is not None
@@ -204,7 +227,7 @@ def test_a_malformed_manifest_is_named_and_the_seed_goes_on(tmp_path, monkeypatc
         raise benchmarks.ingest.IngestError("Manifest must be a JSON list of entries.")
 
     factory = _private_factory(tmp_path)
-    monkeypatch.setattr(benchmarks, "load_manifest", _refuse)
+    monkeypatch.setattr(benchmarks, "_read_manifest", _refuse)
     db = factory()
     try:
         result = seed.seed_all(db)
@@ -219,7 +242,7 @@ def test_a_malformed_manifest_is_named_and_the_seed_goes_on(tmp_path, monkeypatc
         db.close()
 
 
-def test_good_benchmark_entries_all_load(tmp_path, monkeypatch, good_glb):
+def test_good_benchmark_entries_all_load(tmp_path, monkeypatch, bench_dir, good_glb):
     """Positive control: no failures, every entry counted, a repeat of the same bytes for the
     same (task, generator) counted as skipped by register_output's dedup."""
     entries = [
@@ -227,7 +250,7 @@ def test_good_benchmark_entries_all_load(tmp_path, monkeypatch, good_glb):
         _entry(good_glb, "Bench two", generator="bench-gen-2"),
         _entry(good_glb, "Bench one"),
     ]
-    db, result = _seed_with_manifest(tmp_path, monkeypatch, entries)
+    db, result = _seed_with_manifest(tmp_path, monkeypatch, bench_dir, entries)
     try:
         assert result["benchmarks"] == {"tasks": 2, "outputs": 2, "skipped": 1, "failed": []}
         metas = [
