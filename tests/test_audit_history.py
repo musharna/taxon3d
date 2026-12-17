@@ -214,7 +214,10 @@ def test_a_trait_rationale_that_is_not_a_string_is_refused_0699673():
     TraitVerdict's NOT NULL text column and failed the insert with a binding error."""
     from app.traits import parse_traits
 
-    rubric = [{"key": "leaf_shape", "trait_class": "organ_shape"}]
+    rubric = [
+        {"key": "leaf_shape", "trait_class": "organ_shape"},
+        {"key": "leaf_margin", "trait_class": "organ_shape"},
+    ]
     bad = _tool(
         "record_traits",
         {"traits": [{"trait_key": "leaf_shape", "verdict": "absent", "rationale": {"a": 1}}]},
@@ -222,13 +225,14 @@ def test_a_trait_rationale_that_is_not_a_string_is_refused_0699673():
     with pytest.raises(ValueError) as e:
         parse_traits(bad, rubric)
     assert str(e.value) == "record_traits: rationale for 'leaf_shape' is dict, not a string"
-    # positive control: a string and a null rationale parse
+    # positive control: a string and a null rationale parse (on two traits: parse_traits keeps
+    # only the first verdict for a repeated trait_key, one per trait as uq_trait_verdict holds)
     ok = _tool(
         "record_traits",
         {
             "traits": [
                 {"trait_key": "leaf_shape", "verdict": "absent", "rationale": "none seen"},
-                {"trait_key": "leaf_shape", "verdict": "present_correct", "rationale": None},
+                {"trait_key": "leaf_margin", "verdict": "present_correct", "rationale": None},
                 {"trait_key": "not_in_rubric", "verdict": "absent", "rationale": "x"},
             ]
         },
@@ -241,7 +245,7 @@ def test_a_trait_rationale_that_is_not_a_string_is_refused_0699673():
             "rationale": "none seen",
         },
         {
-            "trait_key": "leaf_shape",
+            "trait_key": "leaf_margin",
             "trait_class": "organ_shape",
             "verdict": "present_correct",
             "rationale": "",
@@ -1089,7 +1093,9 @@ def test_a_missing_static_asset_raises_bf85cde():
 
     with pytest.raises(FileNotFoundError) as e:
         web_common._asset_url("/does/not/exist.js")
-    assert e.value.filename == str(web_common._STATIC_DIR / "does/not/exist.js")
+    # The error names the path it looked for (in its message: _asset_url builds the error
+    # itself, since it also refuses a directory or a path outside app/static, not just a miss).
+    assert str(e.value) == f"no static asset at {web_common._STATIC_DIR / 'does/not/exist.js'}"
     # positive control: a real file gets its mtime as the cache-busting version
     real = next(p for p in sorted(web_common._STATIC_DIR.rglob("*.css")))
     rel = real.relative_to(web_common._STATIC_DIR).as_posix()
