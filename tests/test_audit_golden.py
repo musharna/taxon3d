@@ -403,14 +403,14 @@ def test_leaderboard_card_counts_only_ranked_models(monkeypatch):
 def _indexnow_main(monkeypatch, sitemap: str, argv: list[str]) -> tuple[int, str]:
     from scripts import submit_indexnow as s
 
-    def fake_get(url):
+    def fake_fetch(url):
         if url.endswith("/sitemap.xml"):
-            return sitemap
+            return sitemap.encode()
         if url.endswith("/indexnow-key.txt"):
-            return "abcd1234key\n"
+            return b"abcd1234key\n"
         raise AssertionError(f"unexpected fetch {url}")
 
-    monkeypatch.setattr(s, "_get", fake_get)
+    monkeypatch.setattr(s, "_fetch", fake_fetch)
     monkeypatch.setattr(
         s.urllib.request, "urlopen", mock.Mock(side_effect=AssertionError("network"))
     )
@@ -438,9 +438,10 @@ def test_indexnow_dry_run_golden(monkeypatch):
         "keyLocation": "https://t.example/indexnow-key.txt",
         "urlList": locs[:5] + ["..."],
     }
+    # The key is checked on each URL origin's own host, so it is reported per origin.
     assert out == (
-        "7 URLs from https://t.example/sitemap.xml, key served at "
-        "https://t.example/indexnow-key.txt\n"
+        "7 URLs from https://t.example/sitemap.xml\n"
+        "7 URLs on https://t.example, key served at https://t.example/indexnow-key.txt\n"
         "submitting 7 URLs...\n" + json.dumps(payload, indent=2) + "\n"
     )
 
@@ -454,7 +455,7 @@ def test_indexnow_sitemap_urls_are_unescaped(monkeypatch):
 
     body = _sitemap("https://t.example/", "https://t.example/models/r&d-gen")
     assert "&amp;" in body  # the app's sitemap escapes `&`, as XML requires
-    monkeypatch.setattr(s, "_get", lambda url: body)
+    monkeypatch.setattr(s, "_fetch", lambda url: body.encode())
     urls = s.sitemap_urls("https://t.example")
     assert urls[0] == "https://t.example/"  # positive control
     assert urls == ["https://t.example/", "https://t.example/models/r&d-gen"]
