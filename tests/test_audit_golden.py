@@ -957,12 +957,10 @@ def test_semantic_verdict_golden():
     assert (v.admit, v.reason) == (True, "")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="semantic.verdict_from_code raises TypeError on a list-valued verdict (judge.parse_verdict handles it)",
-)
 def test_semantic_list_verdict_does_not_crash():
+    """A list-valued verdict used to reach verdict_from_code's set lookup and crash with a bare
+    TypeError ("unhashable type"). _parse now refuses it as a malformed response, with the same
+    ValueError it raises for a response with no record_admissibility block."""
     from app import semantic
 
     block = types.SimpleNamespace(
@@ -973,9 +971,9 @@ def test_semantic_list_verdict_does_not_crash():
     assert semantic.verdict_from_code(parsed["verdict"], parsed["note"]).admit is False
 
     block.input = {"verdict": ["multiple"], "note": "two"}
-    parsed = semantic._parse(types.SimpleNamespace(content=[block]))
-    v = semantic.verdict_from_code(parsed["verdict"], parsed["note"])
-    assert v.admit in (True, False)
+    with pytest.raises(ValueError) as e:
+        semantic._parse(types.SimpleNamespace(content=[block]))
+    assert str(e.value) == "record_admissibility: 'verdict' is list, not a string"
 
 
 # ======================================================================= admin forms
