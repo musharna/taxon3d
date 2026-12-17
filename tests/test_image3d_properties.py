@@ -10,7 +10,7 @@ import io
 import h11
 import httpx
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from PIL import Image, ImageOps
 
@@ -97,12 +97,23 @@ def _is_ctl(ch: str) -> bool:
 
 @FAST
 @given(scheme=st.sampled_from(["Bearer", "Key"]), key=KEY_TEXT)
+# A trailing SP/HTAB is refused whatever h11 does with it; these pin that branch, and the
+# inner-whitespace keys are its positive control (still sent).
+@example(scheme="Bearer", key="sk ")
+@example(scheme="Key", key="sk\t")
+@example(scheme="Bearer", key="sk x")
+@example(scheme="Key", key="sk\tx")
 def test_auth_header_refuses_what_h11_or_rfc_9110_refuses(scheme, key):
-    # h11 refuses only NUL, CR, LF, VT and FF anywhere; RFC 9110 refuses every CTL but HTAB.
-    # The screen refuses the union, and nothing else: a header h11 would send goes out unless
-    # it holds such a control character.
+    # h11 refuses NUL, CR, LF, VT and FF anywhere; RFC 9110 refuses every CTL but HTAB; and
+    # _auth_header refuses a trailing SP/HTAB itself, so the oracle states that rule rather than
+    # resting on the installed h11 (an unpinned transitive dependency) also refusing it. The
+    # screen refuses the union, and nothing else: a header h11 would send goes out unless it
+    # holds such a control character or ends in whitespace.
     goes_out = (
-        bool(key) and _header_goes_out(f"{scheme} {key}") and not any(_is_ctl(ch) for ch in key)
+        bool(key)
+        and key[-1] not in " \t"
+        and _header_goes_out(f"{scheme} {key}")
+        and not any(_is_ctl(ch) for ch in key)
     )
     if goes_out:
         assert _auth_header(scheme, key) == {"Authorization": f"{scheme} {key}"}
