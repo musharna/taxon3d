@@ -28,15 +28,55 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+#: Deepest list/object nesting `_servable_json` accepts. json's C parser takes ~10,000 levels, but
+#: FastAPI's jsonable_encoder walks a returned value in Python, one frame per level, and overflows
+#: the 1,000-frame recursion limit first; a fixed cap does not depend on how deep the stack is.
+MAX_JSON_DEPTH = 500
+
+
+def _depth(value) -> int:
+    """Nesting depth of a parsed JSON value (a scalar is 0, `[]` is 1), walked without recursion."""
+    deepest, stack = 0, [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            node = node.values()
+        elif not isinstance(node, list):
+            continue
+        deepest = max(deepest, depth)
+        stack.extend((child, depth + 1) for child in node)
+    return deepest
+
+
+def _servable_json(text: str):
+    """`text` parsed as JSON that this app can also serve back, else ValueError.
+
+    `json.loads` is looser than the responses: it accepts NaN, Infinity and 1e999 (an inf float),
+    and a lone-surrogate escape such as "\\ud800", none of which Starlette can render (it dumps
+    with allow_nan=False and encodes UTF-8), so a value holding one is stored and then 500s every
+    response that serves it. It also raises a plain ValueError, not JSONDecodeError, for an int
+    over 4300 digits, and RecursionError for deep nesting. Each of those is a ValueError here, as
+    is nesting past MAX_JSON_DEPTH, which parses but cannot be returned from a route."""
+    try:
+        value = json.loads(text)
+    except RecursionError as exc:
+        raise ValueError(f"nested too deeply ({exc})") from exc
+    if _depth(value) > MAX_JSON_DEPTH:
+        raise ValueError(f"nested deeper than {MAX_JSON_DEPTH} levels")
+    # The same dump Starlette's JSONResponse.render does.
+    json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return value
+
+
 def _parse_meta(meta: str) -> dict:
     """The `meta` form field as a JSON object, or a 400.
 
     It is merged into a provenance dict, so anything but an object used to 500 the request, and
-    the public route had already written the upload to storage by then. Deep nesting raises
-    RecursionError, not JSONDecodeError, so that is a 400 too."""
+    the public route had already written the upload to storage by then. A value `_servable_json`
+    refuses is a 400 too: /api/outputs used to commit it and then fail to serve its own reply."""
     try:
-        parsed = json.loads(meta) if meta else {}
-    except (json.JSONDecodeError, RecursionError) as exc:
+        parsed = _servable_json(meta) if meta else {}
+    except ValueError as exc:
         raise HTTPException(400, f"meta must be valid JSON: {exc}") from exc
     if parsed is None:
         return {}
@@ -95,7 +135,9 @@ def _default_benchmark_task_id(db: Session, category_ids: set[int] | None = None
     """
     from ..models import Metric, ReconTask, Task
 
-    stmt = select(Task)
+    # Ordered: "first" and tasks[0] are otherwise whatever order the database scans in (SQLite
+    # happens to give id order; Postgres need not), so the default could change per request.
+    stmt = select(Task).order_by(Task.id)
     if category_ids is not None:
         stmt = stmt.where(Task.category_id.in_(category_ids))
     tasks = db.execute(stmt).scalars().all()
@@ -131,7 +173,7 @@ def benchmark_page(request: Request, db: Session = Depends(get_db), task_id: int
     if roadmap is not None:
         return roadmap
     k_ids = kingdoms.category_ids_for_kingdom(db, request.state.kingdom)
-    stmt = select(Task)
+    stmt = select(Task).order_by(Task.id)  # the picker, in the order the default is chosen in
     if k_ids is not None:
         stmt = stmt.where(Task.category_id.in_(k_ids))
     tasks = db.execute(stmt).scalars().all()
@@ -239,10 +281,16 @@ def api_traits(db: Session = Depends(get_db)):
     for r in db.execute(select(TraitRubric)).scalars():
         # Read as [], an unparseable rubric was served as one with no traits; raising failed the
         # whole endpoint over one rubric. Its entry carries no traits and an error naming it.
+        # That includes JSON this response could not render (NaN, a lone surrogate, ...).
         try:
-            traits = json.loads(r.traits_json or "[]")
-        except json.JSONDecodeError as e:
-            msg = f"trait rubric {r.id} ({r.taxon!r}): traits_json is not valid JSON ({e})"
+            traits = _servable_json(r.traits_json or "[]")
+            problem = (
+                None if isinstance(traits, list) else f"is a {type(traits).__name__}, not a list"
+            )
+        except ValueError as e:
+            problem = f"is not valid JSON ({e})"
+        if problem is not None:  # a non-list was served as the rubric's traits
+            msg = f"trait rubric {r.id} ({r.taxon!r}): traits_json {problem}"
             logger.error("/api/traits.json: %s", msg)
             rubrics.append({"taxon": r.taxon, "task_id": r.task_id, "traits": None, "error": msg})
             continue
@@ -258,7 +306,7 @@ def api_traits(db: Session = Depends(get_db)):
 def api_list_tasks(db: Session = Depends(get_db)):
     """Discover task ids/slugs so a pipeline knows where to register outputs."""
     out = []
-    for t in db.execute(select(Task)).scalars().all():
+    for t in db.execute(select(Task).order_by(Task.id)).scalars().all():
         out.append(
             {
                 "id": t.id,
@@ -338,7 +386,7 @@ async def api_register_output(
 
 @router.get("/submit", response_class=HTMLResponse)
 def submit_page(request: Request, db: Session = Depends(get_db)):
-    tasks = db.execute(select(Task).where(Task.active.is_(True))).scalars().all()
+    tasks = db.execute(select(Task).where(Task.active.is_(True)).order_by(Task.id)).scalars().all()
     return templates.TemplateResponse(
         request,
         "submit.html",
@@ -406,6 +454,10 @@ async def api_submit(
 @router.get("/api/submissions", dependencies=[Depends(require_admin_header)])
 def api_submissions(db: Session = Depends(get_db), status: str | None = None):
     subs = submissions.list_submissions(db, status)
+    if not status:
+        # A `reserved` row is a slot held while an upload is in flight (or orphaned by a worker
+        # that died mid-upload): no asset, no slug, so not a submission. Listed only by name.
+        subs = [s for s in subs if s.status != submissions.RESERVED]
     return {
         "submissions": [
             {

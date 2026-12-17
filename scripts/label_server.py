@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import logging
+import os
 import sys
 from pathlib import Path
 
@@ -36,6 +38,8 @@ STORE_FIELDS = [
     "human_verdict",
     "note",
 ]
+
+log = logging.getLogger(__name__)
 
 
 def load_sample(sample_csv) -> list[dict]:
@@ -97,25 +101,65 @@ def merge_seed(store: dict, seed_csv, rows) -> int:
 
 def write_store(store_csv, rows, store) -> None:
     """Rewrite the store CSV from scratch (rows are tiny). Only labeled rows are written,
-    in sample order, with full sample columns so the file is directly ingestible."""
-    with open(store_csv, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=STORE_FIELDS)
-        w.writeheader()
-        for r in rows:
-            key = (r["output_id"], r["trait_key"])
-            lab = store.get(key)
-            if not lab:
-                continue
-            w.writerow({**{k: r.get(k, "") for k in STORE_FIELDS}, **lab})
+    in sample order, with full sample columns so the file is directly ingestible.
+
+    The rows go to a sibling temp file that then replaces the store in one rename, so an
+    error partway through (disk full, an unencodable note) raises and leaves the previous
+    store intact instead of a truncated file."""
+    dest = Path(store_csv)
+    tmp = dest.with_name(f".{dest.name}.tmp")
+    try:
+        with open(tmp, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=STORE_FIELDS)
+            w.writeheader()
+            for r in rows:
+                key = (r["output_id"], r["trait_key"])
+                lab = store.get(key)
+                if not lab:
+                    continue
+                w.writerow({**{k: r.get(k, "") for k in STORE_FIELDS}, **lab})
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def next_unlabeled(rows, store, after: int = -1):
     """Index of the first row after `after` whose (output_id, trait_key) is not in store,
-    or None if all subsequent rows are labeled."""
-    for i in range(after + 1, len(rows)):
+    or None if all subsequent rows are labeled. Any `after` below -1 starts at row 0."""
+    for i in range(max(after + 1, 0), len(rows)):
         if (rows[i]["output_id"], rows[i]["trait_key"]) not in store:
             return i
     return None
+
+
+def _parse_save(payload: dict) -> tuple[tuple[int, str], str, str]:
+    """Validate a /api/save body → ((output_id, trait_key), verdict, note).
+
+    output_id is an int, a numeric string or an integral float; a bool or a fractional
+    float is refused rather than truncated onto another row. verdict and note are strings
+    or null (null reads as blank). Raises ValueError naming the bad field."""
+    oid = payload.get("output_id")
+    if isinstance(oid, bool) or (isinstance(oid, float) and not oid.is_integer()):
+        raise ValueError(f"output_id must be an integer, got {oid!r}")
+    if not isinstance(oid, (int, float, str)):
+        raise ValueError(f"output_id must be an integer, got {oid!r}")
+    try:
+        oid = int(oid)
+    except ValueError:
+        raise ValueError(f"output_id must be an integer, got {oid!r}") from None
+    trait_key = payload.get("trait_key")
+    if not isinstance(trait_key, str):
+        raise ValueError(f"trait_key must be a string, got {trait_key!r}")
+    fields = {}
+    for name in ("verdict", "note"):
+        v = payload.get(name)
+        if v is not None and not isinstance(v, str):
+            raise ValueError(f"{name} must be a string, got {v!r}")
+        fields[name] = (v or "").strip()
+    return (oid, trait_key), fields["verdict"].lower(), fields["note"]
 
 
 def progress(rows, store) -> dict:
@@ -199,18 +243,32 @@ def build_app(rows, store, store_csv):
     async def save(payload: dict):
         if payload.get("version") and payload["version"] != VERSION:
             return JSONResponse({"stale": True}, status_code=409)  # client must reload
-        verdict = (payload.get("verdict") or "").strip().lower()
-        note = (payload.get("note") or "").strip()
-        key = (int(payload["output_id"]), payload["trait_key"])
+        try:
+            key, verdict, note = _parse_save(payload)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         if key not in key2row:
             return JSONResponse({"error": "unknown row"}, status_code=404)
+        if verdict and verdict not in VOCAB:
+            return JSONResponse({"error": f"bad verdict {verdict!r}"}, status_code=400)
+        prior = store.get(key)
         if verdict == "":  # clear a label (correction)
             store.pop(key, None)
         else:
-            if verdict not in VOCAB:
-                return JSONResponse({"error": f"bad verdict {verdict!r}"}, status_code=400)
             store[key] = {"human_verdict": verdict, "note": note}
-        write_store(store_csv, rows, store)
+        try:
+            write_store(store_csv, rows, store)
+        except Exception as e:
+            # Nothing reached disk, so the in-memory store must not claim it did.
+            if prior is None:
+                store.pop(key, None)
+            else:
+                store[key] = prior
+            log.exception("could not write label store %s", store_csv)
+            return JSONResponse(
+                {"error": f"could not save to {store_csv}: {type(e).__name__}: {e}"},
+                status_code=500,
+            )
         return JSONResponse({"ok": True, "progress": progress(rows, store)})
 
     return app
@@ -366,6 +424,8 @@ def main(argv=None):
         if added:
             write_store(args.store, rows, store)
         print(f"seeded {added} prior verdicts from {args.seed}")
+    elif args.seed:
+        print(f"WARNING: --seed {args.seed} does not exist; nothing seeded", file=sys.stderr)
     pr = progress(rows, store)
     print(f"loaded {len(rows)} rows; {pr['labeled']} already labeled")
     print(f"open http://{args.host}:{args.port}  (store → {args.store})")

@@ -29,13 +29,21 @@ BLENDER_URL = "https://www.blender.org"
 def ingest_blender(
     db, glb_paths, *, to_glb, score_fn=None, variant="tomato", task_title=TOMATO_TITLE, limit=10
 ) -> dict:
+    """Host the first `limit` GLBs (all of them when `limit` is None) under the subject task.
+
+    Each path is reported exactly once, as hosted, skipped (MeshConvertError) or an error; one
+    bad path never aborts the batch.
+    """
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be >= 0 or None, got {limit}")
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_variant": {}}
     for path in list(glb_paths)[:limit]:
-        asset_id = Path(path).stem
+        asset_id = path  # named in the error line if the path itself is unusable
         try:
+            asset_id = Path(path).stem
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
@@ -51,8 +59,10 @@ def ingest_blender(
                 ext="glb",
                 title=asset_id,
                 meta={"depiction": "whole_plant", "variant": variant, "render": "mesh"},
+                # At registration, not assigned afterwards: the generator's paradigm is
+                # classified from it (procedural_expert, which config keeps app-hidden).
+                source="procedural:blender",
             )
-            out.source = "procedural:blender"
             out.license = BLENDER_LICENSE
             out.attribution = f"Authored Blender bpy procedural tomato [{variant}]"
             out.external_url = BLENDER_URL
@@ -108,35 +118,42 @@ def main() -> int:
         print(f"Blender generator script not found: {args.script}")
         return 1
 
-    out_dir = tempfile.mkdtemp(prefix="blender_")
-    glbs = []
-    for seed in range(args.n):
-        glb = str(Path(out_dir) / f"tomato_{seed}.glb")
-        try:
-            subprocess.run(
-                [str(blender), "-b", "-P", args.script, "--", glb, str(seed)],
-                check=True,
-                timeout=300,
-            )
+    # The GLBs are read into storage by ingest, so the directory is scratch: removed on every exit.
+    with tempfile.TemporaryDirectory(prefix="blender_") as out_dir:
+        glbs = []
+        for seed in range(args.n):
+            glb = str(Path(out_dir) / f"tomato_{seed}.glb")
+            try:
+                subprocess.run(
+                    [str(blender), "-b", "-P", args.script, "--", glb, str(seed)],
+                    check=True,
+                    timeout=300,
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+                print(f"  blender seed {seed} failed: {e}")
+                continue
             if Path(glb).exists():
                 glbs.append(glb)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-            print(f"  blender seed {seed} failed: {e}")
-    if not glbs:
-        print(f"no .glb produced under {out_dir}")
-        return 1
+            else:
+                # Blender exits 0 when a -P script raises (see app/commission.py), so a missing
+                # file is the only sign this seed's generator crashed.
+                print(f"  blender seed {seed} failed: exited 0 but wrote no GLB")
+        if not glbs:
+            print(f"no .glb produced for {args.n} seed(s)")
+            return 1
 
-    db = SessionLocal()
-    try:
-        report = ingest_blender(
-            db,
-            glbs,
-            to_glb=lambda p: Path(p).read_bytes(),  # Blender exports GLB natively
-            score_fn=None if args.no_score else recon_service.score_and_store,
-        )
-        print(report)
-    finally:
-        db.close()
+        db = SessionLocal()
+        try:
+            report = ingest_blender(
+                db,
+                glbs,
+                to_glb=lambda p: Path(p).read_bytes(),  # Blender exports GLB natively
+                score_fn=None if args.no_score else recon_service.score_and_store,
+                limit=None,  # every seed Blender was run for, not ingest_blender's default 10
+            )
+            print(report)
+        finally:
+            db.close()
     return 0
 
 

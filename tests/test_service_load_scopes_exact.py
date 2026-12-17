@@ -66,7 +66,19 @@ def test_no_scope_pass_is_empty(db):
     assert service.load_scopes(db) == {}
 
 
-def test_an_unparseable_parts_json_is_logged_and_that_output_left_unscoped(db, caplog):
+@pytest.mark.parametrize(
+    ("bad_parts", "says"),
+    [
+        ('["fruit"', "not valid JSON"),
+        # Valid JSON that is not a list: a dict became its keys, a number or null a TypeError.
+        ('{"fruit": 1}', "is a dict, not a list"),
+        ("5", "is a int, not a list"),
+        ("null", "is a NoneType, not a list"),
+    ],
+)
+def test_an_unparseable_parts_json_is_logged_and_that_output_left_unscoped(
+    db, caplog, bad_parts, says
+):
     """It used to read as no visible parts, so on a plant every trait that needs a part became
     not assessable and dropped out of that output's score without a word. Raising instead took
     down every caller (the /procedural board, trait recompute) over one row. That output is now
@@ -75,7 +87,7 @@ def test_an_unparseable_parts_json_is_logged_and_that_output_left_unscoped(db, c
     t = task(db, cat(db, "plants"))
     g = gen(db, "g")
     bad, good = out(db, t, g), out(db, t, g)
-    db.add(ModelScope(output_id=bad.id, judge_model="j", is_plant=True, parts_json='["fruit"'))
+    db.add(ModelScope(output_id=bad.id, judge_model="j", is_plant=True, parts_json=bad_parts))
     db.add(ModelScope(output_id=good.id, judge_model="j", is_plant=True, parts_json='["leaf"]'))
     db.commit()
     with caplog.at_level("ERROR", logger="app.service"):
@@ -83,6 +95,6 @@ def test_an_unparseable_parts_json_is_logged_and_that_output_left_unscoped(db, c
     assert any(
         r.levelname == "ERROR"
         and f"output {bad.id}: ModelScope.parts_json" in r.getMessage()
-        and "not valid JSON" in r.getMessage()
+        and says in r.getMessage()
         for r in caplog.records
     )

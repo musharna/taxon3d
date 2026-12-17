@@ -38,13 +38,22 @@ def ingest_helios(
     limit=10,
     caveat=None,
 ) -> dict:
+    """Convert and host up to `limit` OBJs (None = all of them) on the subject task.
+
+    Returns counts: `hosted`, `skipped` (MeshConvertError: nothing renderable), `errors` (any
+    other failure of that one item, a path that is not a path included), and `by_variant`.
+    """
+    # A negative limit would slice from the end and silently drop the last plants.
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be None or >= 0, got {limit!r}")
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_variant": {}}
     for path in list(obj_paths)[:limit]:
-        asset_id = Path(path).stem
+        asset_id = repr(path)  # named in the error line even if it is not a path at all
         try:
+            asset_id = Path(path).stem
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
@@ -94,12 +103,13 @@ def ingest_helios(
 def main() -> int:
     import argparse
     import os
-    import subprocess
     import tempfile
 
-    from app import recon_service
-    from app.database import SessionLocal
-    from app.mesh_convert import to_glb as _to_glb
+    def _non_negative_int(text: str) -> int:
+        value = int(text)
+        if value < 0:
+            raise argparse.ArgumentTypeError(f"must be >= 0 (0 = no cap), got {value}")
+        return value
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -110,7 +120,12 @@ def main() -> int:
         help="path to the built Helios tomato_gen binary (or set HELIOS_TOMATO_BIN)",
     )
     ap.add_argument("-n", type=int, default=3, help="number of seeds/plants to generate")
-    ap.add_argument("--max-faces", type=int, default=150_000)
+    ap.add_argument(
+        "--max-faces",
+        type=_non_negative_int,
+        default=150_000,
+        help="decimate each flat (untextured) mesh to this many faces; 0 = no cap",
+    )
     ap.add_argument("--no-score", action="store_true")
     ap.add_argument("--caveat", default=HELIOS_CAVEAT, help="caveat badge text (empty to omit)")
     ap.add_argument(
@@ -123,20 +138,36 @@ def main() -> int:
     if not Path(args.bin).exists():
         print(f"Helios tomato_gen binary not found: {args.bin} — build the project first")
         return 1
-    out_dir = tempfile.mkdtemp(prefix="helios_")
+    # Run the file that was just checked: exec looks a slash-less name up on PATH only, so a
+    # relative `--bin tomato_gen` would otherwise fail every seed or run some other tomato_gen.
+    helios_bin = str(Path(args.bin).absolute())
+    # The OBJs (and their .mtl) are scratch: removed once ingested, on every exit path.
+    with tempfile.TemporaryDirectory(prefix="helios_") as out_dir:
+        return _generate_and_ingest(args, helios_bin, out_dir)
+
+
+def _generate_and_ingest(args, helios_bin: str, out_dir: str) -> int:
+    """Run tomato_gen once per seed into `out_dir`, then convert + ingest every OBJ produced."""
+    import subprocess
+
+    from app import recon_service
+    from app.database import SessionLocal
+    from app.mesh_convert import to_glb as _to_glb
+
     objs = []
     for seed in range(args.n):
         obj = str(Path(out_dir) / f"tomato_{seed}.obj")
         # tomato_gen writes an OBJ at argv[1] for the given seed (argv[2]); verify the binary's
         # arg contract against its main.cpp at build time.
         try:
-            subprocess.run([args.bin, obj, str(seed)], check=True, timeout=600)
+            subprocess.run([helios_bin, obj, str(seed)], check=True, timeout=600)
             if Path(obj).exists():
                 objs.append(obj)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
+        # OSError: the binary could not be exec'd at all (missing, not executable, wrong arch).
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
             print(f"  helios seed {seed} failed: {e}")
     if not objs:
-        print(f"no .obj produced under {out_dir}")
+        print(f"no .obj produced by {helios_bin} for {args.n} seed(s)")
         return 1
 
     max_faces = args.max_faces or None
@@ -172,6 +203,7 @@ def main() -> int:
             objs,
             to_glb=to_glb,
             score_fn=None if args.no_score else recon_service.score_and_store,
+            limit=None,  # every plant -n asked for, not ingest_helios' default of 10
             caveat=args.caveat or None,
         )
         print(report)

@@ -291,8 +291,11 @@ def hf_dataset_url() -> str:
 
 
 _DEV_BASE_URL = "http://127.0.0.1:8000"  # local-only; never correct on a public deploy
-PUBLIC_BASE_URL = os.environ.get("BIO3D_PUBLIC_BASE_URL", _DEV_BASE_URL).rstrip("/")
-if IS_PUBLIC_DEPLOY and PUBLIC_BASE_URL == _DEV_BASE_URL:
+PUBLIC_BASE_URL = os.environ.get("BIO3D_PUBLIC_BASE_URL", _DEV_BASE_URL).strip().rstrip("/")
+# "" is refused too: a value set but empty (or only "/", which the rstrip empties) names no
+# origin either, and every link built on it would be relative — the admin-token guard above
+# reads an empty value as unset for the same reason.
+if IS_PUBLIC_DEPLOY and PUBLIC_BASE_URL in ("", _DEV_BASE_URL):
     # Same posture as the admin-token guard above, for the same reason: a public deploy that
     # forgets this ships a silently-wrong default. Here the damage is externally visible and
     # hard to notice from inside — every og:url, og:image and canonical link points at
@@ -462,6 +465,20 @@ APP_HIDDEN_PARADIGMS = frozenset({"retrieval", "procedural_expert", "capture_sca
 ARENA_VOTE_PARADIGMS = frozenset({"image_recon", "text_native", "procedural_llm", "agentic"})
 
 
+# The part of a database URL that is neither host nor database: a password, read by SQLAlchemy's
+# own grammar (sqlalchemy.engine.url._parse_url: username `[^:/]*`, then `:` and a password
+# `[^@]*`, then `@`), and a query string (everything after the first `?` past the userinfo).
+_URL_PASSWORD = re.compile(r"^(?P<head>[\w+]+://[^:/]*):[^@]*@")
+
+
+def _db_location(value: str) -> str:
+    """`value` without the password and query of a URL; a plain path is returned whole."""
+    if not re.match(r"[\w+]+://", value):
+        return value
+    location = _URL_PASSWORD.sub(r"\g<head>@", value, count=1)
+    return location.split("?", 1)[0]
+
+
 def is_safe_test_db_target(value: str | None) -> bool:
     """True if a DB URL/path is a throwaway that's safe for the test suite to drop/recreate.
 
@@ -469,10 +486,12 @@ def is_safe_test_db_target(value: str | None) -> bool:
     pytest with BIO3D_DATABASE_URL=study wiped the study DB). Unset (None) is safe — the
     conftest isolates into a temp dir. An explicit value is safe only if it's in-memory or
     clearly under a temp/test path; anything else (study, prod, a working DB) is rejected.
+    A URL's password and query string are not read: neither says where the data lives, and
+    `arena:my_test_pw@prod/study` or `?sslrootcert=/tmp/ca.pem` must not pass a real DB.
     """
     if not value:
         return True
-    low = value.lower()
+    low = _db_location(value).lower()
     if any(marker in low for marker in (":memory:", "/tmp/", "bio3d_test_")):  # nosec B108 - '/tmp/' is a substring the safe-target check matches, not a path written to
         return True
     # "test"/"tests" only as a whole path or filename token (bounded by / _ - . or a string

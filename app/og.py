@@ -22,12 +22,15 @@ script can import it without standing up an engine.
 """
 
 from __future__ import annotations
-import sys
 
 import glob
 import io
+import logging
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
+
+log = logging.getLogger(__name__)
 
 W, H = 1200, 630
 MARGIN = 72
@@ -62,7 +65,9 @@ def font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
             resolved = ImageFont.truetype(hits[0], size)
             break
     if resolved is None:
-        resolved = ImageFont.load_default()
+        # Still draw the card, at the size asked for: PIL's own face, not DejaVu, and no bold.
+        log.warning("no %s found; share cards fall back to PIL's default font", name)
+        resolved = ImageFont.load_default(size)
     _FONTS[key] = resolved
     return resolved
 
@@ -87,8 +92,16 @@ def fit_font(
     """Largest size at/below `max_size` that keeps `text` inside `max_width` (floor `min_size`)."""
     size = max_size
     while size > min_size and d.textlength(text, font=font(bold, size)) > max_width:
-        size -= 2
+        size = max(size - 2, min_size)
     return font(bold, size)
+
+
+def _single_line(text: str) -> str:
+    """`text` with every run of whitespace as one space. PIL lays out a line feed as a line break
+    and refuses to measure it, and raqm fails on the other paragraph separators (CR, U+001C to
+    U+001E, U+0085, U+2029); a card line is one line, so none of them may reach the drawing calls.
+    """
+    return " ".join(text.split())
 
 
 def _truncate(d: ImageDraw.ImageDraw, text: str, f: ImageFont.FreeTypeFont, max_width: int) -> str:
@@ -125,13 +138,19 @@ def model_standing(
     this module stays DB-free and the threshold lives in exactly one place.
     """
     if votes <= 0 or rank is None or bt_score is None:
-        # No votes → no rank exists. Say so; never dress the default prior up as a standing.
+        # No rank exists. Say so; never dress the default prior up as a standing. Votes can exist
+        # without a rank ('both bad' votes count but never enter the fit), so the count is stated
+        # rather than denied.
+        if votes > 0:
+            sub = f"{_votes(votes)} in {modality}, no rank yet"
+        else:
+            sub = f"No blind votes yet in {modality} — evaluation in progress"
         return {
             "rated": False,
             "firm": False,
             "rank_text": None,
             "headline": "Not yet ranked",
-            "sub": f"No blind votes yet in {modality} — evaluation in progress",
+            "sub": sub,
             "chip": "AWAITING VOTES",
             "scope": f"in {modality}",
         }
@@ -152,6 +171,10 @@ def model_standing(
     }
 
 
+def _votes(votes: int) -> str:
+    return f"{votes} blind {'vote' if votes == 1 else 'votes'}"
+
+
 def share_description(
     *,
     name: str,
@@ -163,14 +186,20 @@ def share_description(
 ) -> str:
     """The one-line og:description for a model page. Mirrors the card exactly (same `standing`)."""
     if not standing["rated"]:
+        so_far = (
+            f"{_votes(votes)} so far, but no rank yet"
+            if votes > 0
+            else "no blind votes yet, so no rank"
+        )
         return (
-            f"{name} — {modality} on {site_name}. Not yet rated: no blind votes yet, so no rank. "
+            f"{name} — {modality} on {site_name}. Not yet rated: {so_far}. "
             f"Vote in the arena to help place it."
         )
     hedge = "" if standing["firm"] else " (provisional — evaluation in progress)"
+    human = "human vote" if votes == 1 else "human votes"
     return (
         f"{name} — {standing['rank_text']} {standing['scope']} on {site_name}{hedge}. "
-        f"Bradley–Terry {bt_score:.0f} from {votes} blind human votes, ranked within its own "
+        f"Bradley–Terry {bt_score:.0f} from {votes} blind {human}, ranked within its own "
         f"method (scores from different methods aren't comparable)."
     )
 
@@ -190,6 +219,7 @@ def render_model_card(
     firm_label: str,
 ) -> bytes:
     """The per-model share card, as PNG bytes. Every number on it is scoped to `modality`."""
+    name, modality = _single_line(name), _single_line(modality)
     st = model_standing(
         modality=modality,
         rank=rank,
@@ -232,7 +262,9 @@ def render_model_card(
         d.text((px, py0 + 46), "Not yet ranked", font=font(True, 46), fill=MUTED)
         d.text(
             (px, py0 + 116),
-            "No blind votes yet — this model is still being evaluated.",
+            f"{_votes(votes)} so far, but no rank yet — still being evaluated."
+            if votes > 0
+            else "No blind votes yet — this model is still being evaluated.",
             font=font(False, 26),
             fill=MUTED,
         )
@@ -253,10 +285,16 @@ def render_model_card(
 
         col3 = m + 760
         d.text((col3, py0 + 48), f"{votes}", font=font(True, 52), fill=TEXT)
-        d.text((col3, py0 + 128), "blind human votes", font=font(False, 24), fill=MUTED)
+        d.text(
+            (col3, py0 + 128),
+            "blind human vote" if votes == 1 else "blind human votes",
+            font=font(False, 24),
+            fill=MUTED,
+        )
 
     # Evidence line (firm / provisional + countdown) then the invariant, spelled out.
-    d.text((m, 516), st["sub"], font=font(False, 26), fill=MUTED)
+    sub_font = font(False, 26)
+    d.text((m, 516), _truncate(d, st["sub"], sub_font, inner), font=sub_font, fill=MUTED)
     d.text(
         (m, 562),
         "Ranked within its own method · scores across methods aren't comparable",
@@ -286,7 +324,7 @@ def render_leaderboard_card(
 
     draw_wordmark(d, m, 56)
 
-    head = f"{scope_label} leaderboard"
+    head = f"{_single_line(scope_label)} leaderboard"
     hf = fit_font(d, head, True, 72, 40, inner)
     d.text((m, 122), _truncate(d, head, hf, inner), font=hf, fill=TEXT)
 
@@ -300,9 +338,9 @@ def render_leaderboard_card(
     py0, py1 = 300, 494
     d.rounded_rectangle([m, py0, W - m, py1], radius=18, fill=PANEL, outline=BORDER, width=2)
     stats = [
-        (str(n_models), "models ranked"),
+        (str(n_models), "model ranked" if n_models == 1 else "models ranked"),
         (str(n_methods), "generation method" + ("" if n_methods == 1 else "s")),
-        (f"{votes:,}", "blind human votes"),
+        (f"{votes:,}", "blind human vote" if votes == 1 else "blind human votes"),
     ]
     step = (W - 2 * m - 80) // 3
     for i, (big, label) in enumerate(stats):

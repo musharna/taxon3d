@@ -133,12 +133,11 @@ def test_seen_quads_skips_the_only_quad_in_an_exact_group_of_four():
         db.rollback()
 
 
-def test_seen_quads_drops_the_whole_group_when_group_has_five_or_more():
-    # Pins CURRENT behavior (mirrors pick_pair's drop-the-group fallthrough, but pick_quad
-    # does NOT try alternate 4-combinations within a >4 group the way pick_pair tries
-    # alternate pairs -- once the least-sampled quad is seen, the whole group is dropped
-    # and pick_quad returns None even though a fresh quad (e.g. swapping in the 5th
-    # member) still exists in principle).
+def test_seen_quads_serves_a_fresh_quad_from_a_group_of_five():
+    # Once the least-sampled quad is seen, pick_quad tries the group's other 4-combinations
+    # (as pick_pair tries alternate pairs) instead of dropping the whole group: swapping in
+    # the 5th member gives a fresh quad, so one is served. This test used to pin the old
+    # drop-the-group behaviour, which returned None here (2026-12-15 review).
     with SessionLocal() as db:
         t = _task_with(db, {"procedural": 5})
         outs = sorted(matchmaking._real_outputs(t), key=lambda o: o.id)
@@ -147,5 +146,8 @@ def test_seen_quads_drops_the_whole_group_when_group_has_five_or_more():
         outs[4].n_comparisons = 5
         db.flush()
         least_sampled_four = frozenset(o.id for o in outs[:4])
-        assert matchmaking.pick_quad(db, t, seen_quads={least_sampled_four}) is None
+        quad = matchmaking.pick_quad(db, t, seen_quads={least_sampled_four})
+        assert quad is not None
+        assert frozenset(o.id for o in quad) != least_sampled_four
+        assert outs[4] in quad and len({o.generator_id for o in quad}) == 4
         db.rollback()
