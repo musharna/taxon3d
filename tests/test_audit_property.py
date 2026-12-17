@@ -1194,21 +1194,13 @@ def test_an_unreadable_meta_json_is_left_out_of_the_board_pass_not_raised():
     assert _one_vote_board('{"untextured": true}')[0] == []  # control: a real flag excludes
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason=(
-        "sourcing.is_untextured_output calls .get on any parsed meta_json, so a JSON non-object "
-        "('null', '[]', '3') raises AttributeError past untextured_flag and aborts every Mode-A "
-        "board pass"
-    ),
-)
 def test_a_meta_json_that_parses_to_a_non_object_is_left_out_like_an_unparseable_one():
     """`untextured_flag` promises None for "an output whose meta_json cannot be read", so a
     batch pass skips that one row. A meta_json that parses to something other than an object
     has no flags to read either; it must be handled like the unparseable row above, not take
     down `untextured_generator_ids` and with it /leaderboard, recompute, /api/next and the
-    judge work lists."""
+    judge work lists. (Fixed on master in `sourcing.is_untextured_output`; this pins it
+    through the whole board pass.)"""
     for meta_json in ("null", "[]", "3", '"x"'):
         matches, (g0, g1) = _one_vote_board(meta_json)
         assert matches == [(g0, g1)], meta_json
