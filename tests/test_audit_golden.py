@@ -163,10 +163,6 @@ def test_sourcing_licence_table_golden():
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="sourcing.public_safe passes long-form NonCommercial/NoDerivatives CC names",
-)
 def test_sourcing_public_safe_rejects_long_form_nc_nd():
     from app.sourcing import classify_license, public_safe
 
@@ -310,10 +306,6 @@ def test_og_standing_and_description_golden():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="og.model_standing/share_description say 'no blind votes yet' for a model that has votes",
-)
 def test_og_unranked_model_with_votes_is_not_called_voteless():
     """`service.apply_vote` counts a `bad` vote in `n_comparisons` (the page's vote count) but not
     in `n_games`, so a model can have votes and no rank. The card and meta text then claim zero."""
@@ -347,9 +339,6 @@ def test_og_unranked_model_with_votes_is_not_called_voteless():
     assert "no blind votes" not in desc.lower()
 
 
-@pytest.mark.xfail(
-    strict=True, reason="og.share_description renders '1 blind human votes' for a one-vote model"
-)
 def test_og_share_description_singular_vote():
     from app import og
 
@@ -446,10 +435,6 @@ def test_indexnow_dry_run_golden(monkeypatch):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submit_indexnow.sitemap_urls submits XML-escaped <loc> text ('&amp;') as the URL",
-)
 def test_indexnow_sitemap_urls_are_unescaped(monkeypatch):
     from scripts import submit_indexnow as s
 
@@ -461,9 +446,6 @@ def test_indexnow_sitemap_urls_are_unescaped(monkeypatch):
     assert urls == ["https://t.example/", "https://t.example/models/r&d-gen"]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="submit_indexnow --dry-run appends '...' even when no URL was elided"
-)
 def test_indexnow_dry_run_ellipsis_only_when_truncated(monkeypatch):
     seven = [f"https://t.example/p{i}" for i in range(7)]
     _, out = _indexnow_main(
@@ -791,11 +773,6 @@ def test_register_output_meta_cannot_forge_sha256(mem_db):
     assert (d1, d2) == (True, False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_api_text sets out.source after register_output, so text->3D slugs get the image_recon "
-    "paradigm (or none) instead of text_native",
-)
 def test_generate_api_text_generators_land_on_the_text_board(mem_db):
     from app import paradigms
     from scripts.generate_api_text import generate_api_text
@@ -979,10 +956,6 @@ def test_semantic_list_verdict_does_not_crash():
 # ======================================================================= admin forms
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="admin POST /admin/category answers 500 on a duplicate slug (IntegrityError unhandled)",
-)
 def test_admin_duplicate_category_is_a_client_error():
     import uuid
 
@@ -1147,10 +1120,6 @@ def test_flag_recon_reliability_report_golden(monkeypatch, mem_db):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="completeness.recon_reliability_flags compares a raw float gap: 0.7-0.3 prints 0.40 but is not flagged at --gap 0.4",
-)
 def test_flag_recon_reliability_flag_matches_printed_gap(monkeypatch, mem_db):
     _recon_taxon(mem_db, "Alpha", [0.3], [0.7])
     _recon_taxon(mem_db, "Beta", [0.5], [0.9])
@@ -1380,10 +1349,6 @@ def test_harvest_live_votes_dry_run_golden(monkeypatch, tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="harvest_live_votes 'gold among them' counts gold comparisons the study already holds, not the new ones",
-)
 def test_harvest_live_votes_gold_count_is_of_new_comparisons(monkeypatch, tmp_path):
     out = _harvest(monkeypatch, tmp_path, gold_already_in_study=True).splitlines()
     assert out[2] == "new comparisons needed : 1"  # positive control: only comparison 2 is new
