@@ -26,12 +26,12 @@ from app import auth, config, ingest, submissions
 from app.envfile import load_env_file, parse_env_file
 from app.main import SESSION_COOKIE, app
 from app.database import SessionLocal
-from app.models import Category, ModelOutput, Submission, Task
+from app.models import Category, ModelOutput, Submission, Task, User
 from tests.factories import make_outputs
 
-# SQLite (and Postgres BIGINT) hold signed 64-bit integers; FastAPI's `int` params do not stop
-# at that bound.
-INT64_MAX = 2**63 - 1
+# An id no row has, yet one every backend can store (a Postgres INTEGER key tops out here).
+MISSING_ID = 2**31 - 1
+# Past what SQLite's driver can bind at all: FastAPI's `int` params do not stop at that bound.
 INT64_OVER = 2**63
 
 ADMIN = config.ADMIN_TOKEN
@@ -127,25 +127,35 @@ def _expected_detail(case: str, ident: int) -> str:
 
 
 @pytest.mark.parametrize("case", sorted(_ID_CASES))
-def test_largest_in_range_id_is_an_ordinary_miss(case, monkeypatch):
-    """Positive control for the xfail below: an id at the very top of the 64-bit range is looked
+def test_an_unused_in_range_id_is_an_ordinary_miss(case, monkeypatch):
+    """Positive control for the xfail below: an unused id that every backend can store is looked
     up and answered as unknown, with the route's own status and detail."""
     monkeypatch.setattr(config, "INTERNAL_PAGES_ENABLED", True)
-    r = _hit(case, INT64_MAX)
+    r = _hit(case, MISSING_ID)
     assert r.status_code == _ID_CASES[case][3]
-    assert r.json()["detail"] == _expected_detail(case, INT64_MAX)
+    assert r.json()["detail"] == _expected_detail(case, MISSING_ID)
 
 
-@pytest.mark.xfail(
+#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422; these do not.
+_UNBOUNDED_ID_ROUTES = {"flag", "kvote", "media", "media_lod", "submit", "trait_page", "vote"}
+_OVERFLOW_XFAIL = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason="an integer id past 2**63-1 reaches db.get() and SQLite raises OverflowError: a 500",
 )
-@pytest.mark.parametrize("case", sorted(_ID_CASES))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(c, marks=_OVERFLOW_XFAIL) if c in _UNBOUNDED_ID_ROUTES else c
+        for c in sorted(_ID_CASES)
+    ],
+)
 def test_id_past_int64_is_refused_not_a_server_error(case, monkeypatch):
     monkeypatch.setattr(config, "INTERNAL_PAGES_ENABLED", True)
-    # positive control: one past nothing, the same route answers normally
-    ok = _hit(case, INT64_MAX)
+    # positive control: an ordinary unused id, the same route answers normally
+    ok = _hit(case, MISSING_ID)
     assert ok.status_code == _ID_CASES[case][3]
     # hostile: one past the column's range. An id no row can carry is an unknown id (or a 422
     # for an out-of-range parameter), never an unhandled exception.
@@ -159,16 +169,16 @@ def test_id_past_int64_is_refused_not_a_server_error(case, monkeypatch):
 @pytest.mark.parametrize(
     "body",
     [
-        {"comparison_id": INT64_MAX, "winner": "a\n"},  # trailing newline past a `$` anchor
-        {"comparison_id": INT64_MAX, "winner": "A"},
+        {"comparison_id": MISSING_ID, "winner": "a\n"},  # trailing newline past a `$` anchor
+        {"comparison_id": MISSING_ID, "winner": "A"},
         {
-            "comparison_id": INT64_MAX,
+            "comparison_id": MISSING_ID,
             "winner": "\N{FULLWIDTH LATIN SMALL LETTER A}",
         },  # fullwidth 'a'
-        {"comparison_id": INT64_MAX, "winner": "a' OR '1'='1"},
-        {"comparison_id": INT64_MAX, "winner": ""},
-        {"comparison_id": INT64_MAX, "winner": None},
-        {"comparison_id": INT64_MAX, "winner": ["a"]},
+        {"comparison_id": MISSING_ID, "winner": "a' OR '1'='1"},
+        {"comparison_id": MISSING_ID, "winner": ""},
+        {"comparison_id": MISSING_ID, "winner": None},
+        {"comparison_id": MISSING_ID, "winner": ["a"]},
         {"comparison_id": "1; DROP TABLE vote", "winner": "a"},
         {"comparison_id": 1.5, "winner": "a"},
         {"comparison_id": [1], "winner": "a"},
@@ -179,7 +189,7 @@ def test_id_past_int64_is_refused_not_a_server_error(case, monkeypatch):
 def test_vote_body_of_the_wrong_shape_is_a_422(body):
     c = _client()
     # positive control: the well-formed body clears validation and reaches the lookup
-    ok = c.post("/api/vote", json={"comparison_id": INT64_MAX, "winner": "a"})
+    ok = c.post("/api/vote", json={"comparison_id": MISSING_ID, "winner": "a"})
     assert ok.status_code == 404 and ok.json()["detail"] == "Unknown comparison"
     r = c.post("/api/vote", json=body)
     assert r.status_code == 422
@@ -199,7 +209,7 @@ def test_vote_body_of_the_wrong_shape_is_a_422(body):
 )
 def test_vote_body_that_is_not_a_json_object_is_refused(raw, status):
     c = _client()
-    ok = c.post("/api/vote", json={"comparison_id": INT64_MAX, "winner": "tie"})
+    ok = c.post("/api/vote", json={"comparison_id": MISSING_ID, "winner": "tie"})
     assert ok.status_code == 404
     r = c.post("/api/vote", content=raw, headers={"content-type": "application/json"})
     assert r.status_code == status
@@ -208,10 +218,10 @@ def test_vote_body_that_is_not_a_json_object_is_refused(raw, status):
 def test_flag_reason_outside_the_vocabulary_is_a_422(monkeypatch):
     monkeypatch.setattr(config, "INTERNAL_PAGES_ENABLED", True)
     c = _client()
-    ok = c.post("/api/flag", json={"output_id": INT64_MAX, "reason": "failed"})
+    ok = c.post("/api/flag", json={"output_id": MISSING_ID, "reason": "failed"})
     assert ok.status_code == 404 and ok.json()["detail"] == "Unknown output"
     for reason in ("failed\n", "FAILED", "other<script>", "", "x" * 10_000):
-        r = c.post("/api/flag", json={"output_id": INT64_MAX, "reason": reason})
+        r = c.post("/api/flag", json={"output_id": MISSING_ID, "reason": reason})
         assert r.status_code == 422, reason
 
 
@@ -373,11 +383,6 @@ def _uploads() -> set[str]:
     return {p.name for p in d.iterdir()} if d.is_dir() else set()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="/admin/output stores the blob, then a dangling task/generator id 500s on the FK",
-)
 def test_admin_output_with_unknown_task_is_refused_before_storing():
     out = _committed_output()
     c = _client()
@@ -392,7 +397,7 @@ def test_admin_output_with_unknown_task_is_refused_before_storing():
     assert ok.status_code == 303
     assert len(_uploads() - before) == 1  # positive control: one blob for one output
     before = _uploads()
-    bad = {**form, "task_id": str(INT64_MAX)}
+    bad = {**form, "task_id": str(MISSING_ID)}
     r = c.post(
         "/admin/output",
         data=bad,
@@ -403,11 +408,6 @@ def test_admin_output_with_unknown_task_is_refused_before_storing():
     assert _uploads() == before  # no orphan blob for a row that was never written
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="/admin/task with a dangling category_id 500s on the FK insert",
-)
 def test_admin_task_with_unknown_category_is_a_client_error():
     out = _committed_output()
     c = _client()
@@ -416,7 +416,7 @@ def test_admin_task_with_unknown_category_is_a_client_error():
     form = {"token": ADMIN, "title": "hostile \N{RIGHT-TO-LEFT OVERRIDE} task", "prompt": "p"}
     ok = c.post("/admin/task", data={**form, "category_id": str(cat_id)}, follow_redirects=False)
     assert ok.status_code == 303
-    r = c.post("/admin/task", data={**form, "category_id": str(INT64_MAX)}, follow_redirects=False)
+    r = c.post("/admin/task", data={**form, "category_id": str(MISSING_ID)}, follow_redirects=False)
     assert r.status_code in (400, 404), r.text[:200]
 
 
@@ -443,7 +443,7 @@ def test_admin_upload_extension_cannot_traverse():
 
 def test_admin_routes_refuse_hostile_tokens():
     c = _client()
-    ok = c.post("/admin/outputs/%d/hide" % INT64_MAX, data={"token": ADMIN})
+    ok = c.post("/admin/outputs/%d/hide" % MISSING_ID, data={"token": ADMIN})
     assert ok.status_code == 404  # positive control: the real token gets past the gate
     for tok in (
         "",
@@ -453,7 +453,7 @@ def test_admin_routes_refuse_hostile_tokens():
         "' OR 1=1 --",
         "x" * 9000,
     ):
-        r = c.post("/admin/outputs/%d/hide" % INT64_MAX, data={"token": tok})
+        r = c.post("/admin/outputs/%d/hide" % MISSING_ID, data={"token": tok})
         assert r.status_code == 401, repr(tok[:20])
 
 
@@ -527,18 +527,26 @@ def test_oauth_callback_refuses_a_state_mismatch(monkeypatch):
         assert (r.status_code, r.headers["location"]) == (302, "/?login=error"), repr(state)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="fetch_userinfo passes a non-string username through; the callback 500s on insert",
-)
-@pytest.mark.parametrize("username", [{"a": 1}, ["x"]])
-def test_oauth_callback_with_a_non_string_username_does_not_500(monkeypatch, username):
-    ok = _callback(_oauth(monkeypatch, {"sub": uuid.uuid4().hex, "preferred_username": "ok"}))
+def _username_of(hf_id: str) -> str:
+    with SessionLocal() as db:
+        return db.query(User).filter(User.hf_id == hf_id).one().username
+
+
+@pytest.mark.parametrize("username", [{"a": 1}, ["x"], 5, True])
+def test_oauth_callback_with_a_non_string_username_logs_in_without_it(monkeypatch, username):
+    """The username is a display label: a claim that is not a string is skipped (falling back to
+    `name`, then ""), never stored and never a 500 on the insert."""
+    good = uuid.uuid4().hex
+    ok = _callback(_oauth(monkeypatch, {"sub": good, "preferred_username": "ok"}))
     assert ok.headers["location"] == "/?login=ok"
-    r = _callback(_oauth(monkeypatch, {"sub": uuid.uuid4().hex, "preferred_username": username}))
-    # AuthError's own docstring covers a "malformed response": that is a refused login.
-    assert (r.status_code, r.headers.get("location")) == (302, "/?login=error")
+    assert _username_of(good) == "ok"  # positive control
+    sub = uuid.uuid4().hex
+    r = _callback(_oauth(monkeypatch, {"sub": sub, "preferred_username": username}))
+    assert (r.status_code, r.headers.get("location")) == (302, "/?login=ok")
+    assert _username_of(sub) == ""
+    sub = uuid.uuid4().hex
+    r = _callback(_oauth(monkeypatch, {"sub": sub, "preferred_username": username, "name": "N"}))
+    assert (r.status_code, _username_of(sub)) == (302, "N")
 
 
 # --------------------------------------------------------------------- ballot reference photos
@@ -597,12 +605,6 @@ def test_submitted_input_image_of_the_wrong_type_does_not_break_the_ballot(
     assert reference_images_for_task(db_session, task) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason="reference_images_for_task: meta_json that is valid JSON but not an object -> "
-    "AttributeError (ballot 500)",
-)
 @pytest.mark.parametrize("raw", ["[1]", '"reference/rose_ref.jpg"', "5", "true"])
 def test_output_meta_that_is_not_an_object_does_not_break_the_ballot(raw, monkeypatch, db_session):
     from app import reference_provenance
@@ -618,7 +620,8 @@ def test_output_meta_that_is_not_an_object_does_not_break_the_ballot(raw, monkey
             "credit": "reconstruction input photo",
         }
     ]
-    # positive control: unparseable meta is already skipped (tests/test_reference_image.py)
+    # positive control: unparseable meta is skipped (tests/test_reference_image.py); a row that
+    # parses to a non-object is malformed the same way and must be skipped too, not raise.
     db_session.add(
         ModelOutput(
             task_id=task.id,
@@ -670,25 +673,16 @@ def test_env_file_values_are_taken_literally():
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="parse_env_file keeps a leading UTF-8 BOM in the first key, so that key never loads",
-)
-def test_env_file_saved_with_a_bom_loads_its_first_key():
-    assert parse_env_file("FIRST=1\nSECOND=2\n") == {"FIRST": "1", "SECOND": "2"}
-    assert parse_env_file("\N{ZERO WIDTH NO-BREAK SPACE}FIRST=1\nSECOND=2\n") == {
-        "FIRST": "1",
-        "SECOND": "2",
-    }
+def test_env_file_saved_with_a_bom_loads_its_first_key(tmp_path):
+    env: dict[str, str] = {}
+    (tmp_path / ".env").write_text("FIRST=1\nSECOND=2\n", encoding="utf-8")
+    assert load_env_file(tmp_path, env) == ["FIRST", "SECOND"]  # positive control
+    env = {}
+    (tmp_path / ".env").write_text("FIRST=1\nSECOND=2\n", encoding="utf-8-sig")  # Windows editors
+    assert load_env_file(tmp_path, env) == ["FIRST", "SECOND"]
+    assert env == {"FIRST": "1", "SECOND": "2"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=(OSError, ValueError),
-    reason="load_env_file sets an empty or NUL-bearing key on os.environ: OSError/ValueError at "
-    "import of app.config",
-)
 @pytest.mark.parametrize("bad_line", ["=orphan", "HOSTILE\x00KEY=1"])
 def test_env_file_with_an_unsettable_key_still_loads_the_rest(bad_line, tmp_path, monkeypatch):
     for k in ("HOSTILE_ENV_A", "HOSTILE_ENV_B"):
