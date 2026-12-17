@@ -1358,6 +1358,36 @@ design spec (internal).
   `TypeError` on a session holding a freshly written vote. The default now
   produces naive UTC. Rows already written on a non-UTC Postgres keep their
   shifted values.
+- **A shared cache could serve the AI-judge board as a bare fragment.**
+  `/leaderboard/judge` answers with its unstyled fragment when a request
+  carries `X-Requested-With`, but that answer had the page's
+  `Cache-Control: public` and no `Vary` naming the header. An edge cache
+  could therefore store the fragment under the page's own URL and serve it
+  to every visitor. Both answers now send `Vary: X-Requested-With`, and a
+  fragment chosen by the header alone is `private, no-store`. A fragment
+  chosen by `?fragment=1`, which is the URL leaderboard.js fetches, is still
+  cached.
+- **`/leaderboard?paradigm=` rendered boards for internal modalities.** The
+  query form rendered a public, cacheable board for an app-hidden or unknown
+  modality. `/leaderboard/{modality}` and `/api/leaderboard?paradigm=` both
+  answer 404 for those, and the query form now does too.
+- **A session cookie the site never issued was used as the session.** Any
+  `bio3d_session` value was taken as the voter's session id. An empty value
+  put every client that sent it in one shared session. A value longer than 64
+  characters failed every write on Postgres, which enforces the column width.
+  A value that is not the 32-hex id the site issues is now replaced with a
+  new one.
+- **A trait rubric of the wrong JSON shape gave an anonymous 500.**
+  `/trait/{id}` raised a bare `TypeError` or `AttributeError` when a rubric's
+  `traits_json` parsed but was not a list, or was a list holding an item that
+  is not an object (a string or `null`). It now raises a `ValueError` naming
+  the rubric, and the item, as it already did for JSON that does not parse.
+- **The dataset page listed release `v10` below `v9`.** Release directories
+  were sorted as plain strings, so the JSON-LD `version` could name an older
+  release. Numbers in release names are now compared as numbers.
+- **Avatar initials could be three or four letters.** A name starting with a
+  letter that upper-cases to two (`ß`, `ﬁ`) gave a three- or four-letter
+  model tile. Names are now upper-cased before the initials are taken.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
