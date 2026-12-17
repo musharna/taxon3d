@@ -1358,6 +1358,21 @@ design spec (internal).
   `TypeError` on a session holding a freshly written vote. The default now
   produces naive UTC. Rows already written on a non-UTC Postgres keep their
   shifted values.
+- **A failed `python -m app.seed --force` left an empty database.** The
+  wipe was committed before the reseed began, so a reseed that failed
+  part-way (for example, an unreachable remote storage bucket on the first
+  upload) left the database with neither the old rows nor the demo data. The
+  wipe and the reseed are now one transaction, so a failed reseed leaves
+  the database as it was.
+- **One bad bundled benchmark entry could break the seed or misreport it.**
+  `seed_all` loaded `app/data/benchmarks/manifest.json` in one call inside one
+  `except`. The entries before a bad one stayed written while the summary
+  said nothing loaded, and the bad entry's own category, task and generator
+  were kept. If the database refused the bad entry (a null title), the seed
+  then failed with `PendingRollbackError`. Each entry now loads in its own
+  savepoint. A bad entry is rolled back alone and logged at ERROR, and the
+  summary's new `failed` list names it. The manifest shipped today is empty,
+  so no shipped seed was affected.
 - **A shared cache could serve the AI-judge board as a bare fragment.**
   `/leaderboard/judge` answers with its unstyled fragment when a request
   carries `X-Requested-With`, but that answer had the page's
