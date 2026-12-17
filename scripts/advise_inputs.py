@@ -4,21 +4,27 @@ report. Advisory only — does not touch the recon pipeline. ANTHROPIC_API_KEY f
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from PIL import Image  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from app import config, morphology  # noqa: E402
 from app import input_grade as ig  # noqa: E402
 from app.models import PlantMorphology  # noqa: E402
 
+log = logging.getLogger(__name__)
+
 
 def advise(db, *, subjects, asset_dir, client=None, heuristics_only=False) -> list[dict]:
     """Seed morphology, then per subject grade reference/<slug>_ref.jpg against its STRATEGY.
-    Missing ref / unknown subject / no-strategy → skip-and-log dict; others get a grade."""
+    Missing ref / unknown subject / no-strategy → skip-and-log dict; others get a grade.
+    A ref that exists but cannot be read or decoded is that subject's `error` row (logged at
+    ERROR); it does not stop the other subjects being graded."""
     morphology.seed_morphology(db)
     results: list[dict] = []
     for slug in subjects:
@@ -40,13 +46,21 @@ def advise(db, *, subjects, asset_dir, client=None, heuristics_only=False) -> li
                 {"subject": slug, "growth_form": row.growth_form, "skipped": f"missing ref {ref}"}
             )
             continue
-        grade = ig.grade_input(
-            ref.read_bytes(),
-            growth_form=row.growth_form,
-            strategy_entry=entry,
-            client=client,
-            heuristics_only=heuristics_only,
-        )
+        try:
+            grade = ig.grade_input(
+                ref.read_bytes(),
+                growth_form=row.growth_form,
+                strategy_entry=entry,
+                client=client,
+                heuristics_only=heuristics_only,
+            )
+        except (OSError, Image.DecompressionBombError) as e:
+            # Reading the file or decoding it with PIL (the VLM branch catches its own errors).
+            # One bad photo is that subject's failure, not every other subject's report.
+            msg = f"unreadable ref {ref}: {type(e).__name__}: {e}"
+            log.error("advise_inputs: %s: %s", slug, msg)
+            results.append({"subject": slug, "growth_form": row.growth_form, "error": msg})
+            continue
         results.append(
             {"subject": slug, "growth_form": row.growth_form, "entry": entry, "grade": grade}
         )
@@ -59,6 +73,10 @@ def build_report(results: list[dict]) -> str:
         lines.append(f"## {r['subject']}")
         if "skipped" in r:
             lines.append(f"- SKIPPED: {r['skipped']}")
+            lines.append("")
+            continue
+        if "error" in r:
+            lines.append(f"- ERROR: {r['error']}")
             lines.append("")
             continue
         e = r["entry"]
@@ -102,7 +120,8 @@ def main() -> int:
     heuristics_only = args.heuristics_only
     note = ""
     if not heuristics_only:
-        if os.environ.get("ANTHROPIC_API_KEY"):
+        # Same test anthropic_client applies (it strips the key), so a blank key degrades here.
+        if os.environ.get("ANTHROPIC_API_KEY", "").strip():
             from app.llm import anthropic_client
 
             client = anthropic_client()
@@ -126,17 +145,21 @@ def main() -> int:
     out_dir = Path("docs/results")
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = dt.date.today().isoformat()
-    (out_dir / f"{stamp}-input-advisor.md").write_text(md)
+    # UTF-8 whatever the locale: the report holds an em dash in its title and VLM text.
+    (out_dir / f"{stamp}-input-advisor.md").write_text(md, encoding="utf-8")
     if args.json:
         serializable = [
             {k: (vars(v) if hasattr(v, "__dict__") else v) for k, v in r.items() if k != "entry"}
             for r in results
         ]
         (out_dir / f"{stamp}-input-advisor.json").write_text(
-            json.dumps(serializable, indent=2, default=str)
+            json.dumps(serializable, indent=2, default=str), encoding="utf-8"
         )
-    print(md)
-    return 0
+    # The file above is the record; the console copy replaces what the console cannot encode.
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(md.encode(enc, "replace").decode(enc))
+    # The report is written either way; a subject whose ref could not be read fails the run.
+    return 1 if any("error" in r for r in results) else 0
 
 
 if __name__ == "__main__":

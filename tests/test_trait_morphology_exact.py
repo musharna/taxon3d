@@ -220,17 +220,23 @@ def test_ref_duplicates_are_dropped_and_the_scan_goes_on(registry):
     ]
 
 
-def test_a_null_authored_value_that_a_db_trait_already_covers_is_skipped(registry):
-    """A null `expected` keys as "", the same as a blank db value, so it is dropped as a
-    duplicate before the judgeability check could refuse it."""
+def test_a_null_authored_value_is_refused_even_beside_a_blank_db_value(registry):
+    """A null `expected` keys as "", the same as a blank db value, but a blank db value is
+    not judgeable and is dropped without claiming that key, so the null authored value is
+    judged on its own and refused by name (it used to be skipped as a duplicate of a db
+    trait that was itself unjudgeable)."""
     registry[TAXON] = [
         _ref("fruit", "organ_shape", None, "x"),
         _ref("habit", "habit", "erect herb", "upright plant"),
     ]
     wd = _Wikidata({"qid": "Q1", "props": {"P4000": " "}})
 
+    with pytest.raises(ValueError) as e:
+        tm.build_morphology_rubric(TAXON, sparql_fn=wd)
+    assert str(e.value) == "authored trait 'fruit' not judgeable: no concrete value"
+
+    registry[TAXON] = registry[TAXON][1:]
     assert tm.build_morphology_rubric(TAXON, sparql_fn=wd) == [
-        _db("P4000", "organ_shape", "wd_fruit_type", " "),
         {
             **_ref("habit", "habit", "erect herb", "upright plant"),
             "source_tier": "ref",

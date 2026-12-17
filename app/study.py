@@ -28,7 +28,7 @@ CAMPAIGN_PARAM = "c"
 #: than trusted: leading alphanumeric, then alphanumerics/dot/underscore/hyphen, 40 max — which is
 #: the column width. Anything else is dropped, leaving the session UNTAGGED rather than storing
 #: raw input under a name that later reads as a legitimate cohort.
-_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
+_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\Z")
 
 
 def campaign_label(raw: str | None) -> str | None:

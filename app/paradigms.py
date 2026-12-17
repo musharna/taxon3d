@@ -61,11 +61,19 @@ WHAT_THIS_MEASURES: dict[str, str] = {
 
 
 def classify_paradigm(slug: str, kind: str, sources: set[str]) -> str | None:
-    """Return a paradigm for a generator, or None if no rule matches. Source-prefix rules (how the
-    asset entered the arena) take priority over slug keywords — this ordering is load-bearing: a
-    text→3D generator like ``fal:meshy-v6-text`` carries the ``meshy`` slug keyword (→ image_recon)
-    but its ``api:text:`` source must win (→ text_native). Shared by the backfill script, promote
-    (which auto-heals a blank paradigm at the study boundary), and any at-ingest tagging."""
+    """Return a paradigm for a generator, or None if no rule matches. Rule order: the
+    ``openrouter-`` slug prefix (an LLM code-gen entrant) first, then source-prefix rules (how the
+    asset entered the arena), then slug rules. Source prefixes outranking slug keywords is
+    load-bearing: an ``api:fal:x-text`` image source must not be read as text→3D.
+
+    A slug ending in ``-text`` is a text→3D provider (the ``app.image3d.TEXT_PROVIDERS`` naming
+    convention), so it is text_native even with no source. That rule runs before the model-name
+    keywords: ``fal:meshy-v6-text`` carries ``meshy`` (→ image_recon), and ingest classifies from
+    the slug alone whenever the caller sets ``out.source`` after ``register_output`` returns.
+
+    ``kind`` is accepted for the callers' uniform signature and does not affect the result.
+    Shared by the backfill script, promote (which auto-heals a blank paradigm at the study
+    boundary), and at-ingest tagging."""
     s = slug.lower()
     src = {x.lower() for x in sources}
 
@@ -86,6 +94,8 @@ def classify_paradigm(slug: str, kind: str, sources: set[str]) -> str | None:
         return "agentic"
     if any_src_prefix("api:"):
         return "image_recon"
+    if s.endswith("-text"):  # a text→3D provider slug; must precede the model-name keywords
+        return "text_native"
     if any(k in s for k in ("lpy", "l-py", "lsystem", "infinigen", "procedural", "helios")):
         return "procedural_expert"
     if "sketchfab" in s or "objaverse" in s:

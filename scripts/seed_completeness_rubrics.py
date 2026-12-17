@@ -7,7 +7,10 @@ never reads it). Idempotent: an existing rubric for a task is left untouched. in
 a study DB predating any new column self-heals. Run on a study COPY, then promote.
 
 Taxon = the binomial before the em dash in the task title (matches ORGAN_INVENTORY keys). A task
-whose taxon has no inventory is skipped and reported — completeness does not apply to it."""
+whose taxon has no inventory is skipped and reported — completeness does not apply to it. A task
+whose existing rubric names another taxon is left untouched and reported apart from "existing":
+completeness reads the rubric's taxon, so that task is out of scope or scored against another
+organism's inventory until someone fixes the row."""
 
 from __future__ import annotations
 
@@ -30,13 +33,41 @@ def taxon_for_task_title(title: str) -> str:
     return title.split("—")[0].strip()
 
 
+# The widest integer key any engine here stores (SQLite INTEGER, Postgres BIGINT). An id outside
+# it names no row, and SQLite raises OverflowError on it instead of finding nothing.
+_ID_MIN, _ID_MAX = -(2**63), 2**63 - 1
+
+
+def parse_task_ids(value: str) -> list[int]:
+    """'3, 1,3' -> [1, 3]: the distinct ids, sorted; blanks between commas are ignored.
+    Raises ValueError naming the first piece that is not an integer."""
+    ids = set()
+    for piece in value.split(","):
+        piece = piece.strip()
+        if not piece:
+            continue
+        try:
+            ids.add(int(piece))
+        except ValueError:
+            raise ValueError(
+                f"--tasks takes comma-separated integer task ids; {piece!r} is not one"
+            ) from None
+    return sorted(ids)
+
+
 def seed_scope_rubrics(db, task_ids: list[int]) -> dict:
-    """For each task id: resolve its taxon, and if that taxon has an organ inventory but the task
-    has no TraitRubric yet, create a minimal one. Returns a skip-and-report summary. Caller commits."""
+    """For each distinct task id, in first-seen order: resolve its taxon, and if that taxon has an
+    organ inventory but the task has no TraitRubric yet, create a minimal one. Returns a
+    skip-and-report summary; an id that names no task (including one no integer key can hold) is
+    reported under "missing_task", and an existing rubric of another taxon under
+    "existing_other_taxon" as (task_id, title taxon, rubric taxon). Caller commits."""
     from app.models import Task, TraitRubric
 
-    seeded, existing, skipped_no_inventory, missing = [], [], [], []
-    for tid in task_ids:
+    seeded, existing, other_taxon, skipped_no_inventory, missing = [], [], [], [], []
+    for tid in dict.fromkeys(task_ids):
+        if not _ID_MIN <= tid <= _ID_MAX:
+            missing.append(tid)
+            continue
         task = db.get(Task, tid)
         if task is None:
             missing.append(tid)
@@ -45,14 +76,24 @@ def seed_scope_rubrics(db, task_ids: list[int]) -> dict:
         if inventory_for(taxon) is None:
             skipped_no_inventory.append((tid, taxon))
             continue
-        if db.query(TraitRubric).filter_by(task_id=tid).first() is not None:
-            existing.append((tid, taxon))
+        # the same lookup completeness.enumerate_completeness_work makes, so "existing" means
+        # completeness will read this task under this taxon
+        rubric = db.query(TraitRubric).filter_by(task_id=tid).first()
+        if rubric is not None:
+            if rubric.taxon == taxon:
+                existing.append((tid, taxon))
+            else:
+                other_taxon.append((tid, taxon, rubric.taxon))
             continue
         db.add(TraitRubric(task_id=tid, taxon=taxon))  # traits_json defaults to '[]'
+        # SessionLocal does not autoflush: without this, a later lookup for the same task in this
+        # session (a second call before the caller commits) cannot see the row and adds another
+        db.flush()
         seeded.append((tid, taxon))
     return {
         "seeded": seeded,
         "existing": existing,
+        "existing_other_taxon": other_taxon,
         "skipped_no_inventory": skipped_no_inventory,
         "missing_task": missing,
     }
@@ -67,14 +108,19 @@ def main() -> int:
     )
     add_write_target_args(ap)
     args = ap.parse_args()
+    task_ids = None
+    if args.tasks:
+        # validated before confirm_write_target and init_db, so a typo touches no database
+        try:
+            task_ids = parse_task_ids(args.tasks)
+        except ValueError as e:
+            ap.error(str(e))
     confirm_write_target(args, purpose="seed completeness-scope TraitRubric rows")
     init_db()
     with SessionLocal() as db:
         from app.models import Task
 
-        if args.tasks:
-            task_ids = sorted({int(x) for x in args.tasks.split(",") if x.strip()})
-        else:
+        if task_ids is None:
             # default: every task whose title-binomial resolves to an authored inventory
             task_ids = [
                 t.id

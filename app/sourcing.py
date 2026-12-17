@@ -18,7 +18,11 @@ _CC_MARKERS = ("cc0", "cc-by", "cc by", "creativecommons", "creative commons", "
 # Sketchfab short codes returned by objaverse.load_annotations (license field).
 # "by*" codes are all CC licenses; "cc0" is public domain.
 _SKETCHFAB_SHORT_CODES = frozenset(("cc0", "by", "by-sa", "by-nc", "by-nc-sa", "by-nc-nd", "by-nd"))
-_PUBLIC_SAFE_BAD = ("nc", "nd")  # non-commercial / no-derivatives → not public-safe
+# Non-commercial / no-derivatives → not public-safe. A label names them as a short code token,
+# which may carry its version glued on ("CC-BY-NC4.0"), or in Creative Commons' own long form
+# ("Attribution-NonCommercial", "NoDerivatives", "NoDerivs", "non-commercial").
+_PUBLIC_SAFE_BAD_TOKEN = re.compile(r"(?:nc|nd)[0-9]*")
+_PUBLIC_SAFE_BAD_WORDS = ("noncommercial", "noderiv")
 
 
 def classify_license(license_str: str | None) -> str:
@@ -37,9 +41,23 @@ def public_safe(license_str: str | None) -> bool:
     if classify_license(license_str) != "host":
         return False
     s = license_str.strip().lower()
-    # split tokens on non-alpha so 'nc'/'nd' match as license components, not substrings
-    parts = set(filter(None, re.split(r"[^a-z0-9]+", s)))
-    return not any(bad in parts for bad in _PUBLIC_SAFE_BAD)
+    # Tokens split on non-alphanumerics so 'nc'/'nd' match as license components, not substrings
+    # ('andy' or '2nd' is not ND); the long forms are matched with separators removed.
+    if any(_PUBLIC_SAFE_BAD_TOKEN.fullmatch(t) for t in re.split(r"[^a-z0-9]+", s)):
+        return False
+    letters = re.sub(r"[^a-z]+", "", s)
+    return not any(w in letters for w in _PUBLIC_SAFE_BAD_WORDS)
+
+
+# Words that mark a canned product rather than the fruit ("tomato soup can"). Matched as whole
+# words: as a substring "can" also hit "scan", "American", "Mexican", "pecan", "Canon".
+_CANNED_WORDS = frozenset(("can", "cans", "canned", "canning"))
+
+
+def _words(text: str) -> set[str]:
+    """Lower-cased words of a name, split at non-letters and at camelCase joins ("TomatoCan")."""
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    return set(filter(None, re.split(r"[\W\d_]+", spaced.lower())))
 
 
 def label_depiction(text: str) -> str:
@@ -51,7 +69,7 @@ def label_depiction(text: str) -> str:
         return "leaf"
     if (
         any(w in s for w in ("tomato", "fruit", "cherry", "produce"))
-        and "can" not in s
+        and not _CANNED_WORDS & _words(text or "")
         and "soup" not in s
     ):
         return "fruit"

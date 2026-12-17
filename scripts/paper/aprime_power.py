@@ -11,9 +11,8 @@ Why a voter-level Welch test rather than the spec's mixed-effects logistic model
 GLMM tens of thousands of times is not affordable here, and with criterion assigned per voter
 the GLMM's criterion contrast is itself essentially a between-voter comparison. The voter-level
 test is the conservative approximation of it — it discards within-voter information that the
-GLMM would use for the random-intercept variance but not for the contrast. `--check-glmm`
-prints one grid point in a form `lme4` can verify. Power reported here is a floor, not a
-ceiling.
+GLMM would use for the random-intercept variance but not for the contrast. Power reported
+here is a floor, not a ceiling.
 
 Usage:
   .venv/bin/python scripts/paper/aprime_power.py --out data/paper/aprime/power.json
@@ -84,8 +83,38 @@ def cost_for(n_voters: int) -> float:
     return n_voters * WAVE2_COST_USD / WAVE2_APPROVED
 
 
+# The visual arm's rate is clamped below this, so an over-large delta is simulated as the
+# largest effect the logit scale can carry rather than as an infinite one.
+P_CEILING = 0.999
+
+
 def _logit(p: float) -> float:
     return float(np.log(p / (1.0 - p)))
+
+
+def _coefficients(p_bot: float, delta: float) -> tuple[float, float]:
+    """(b0, b1) on the logit scale: the botanical arm's intercept and the visual arm's shift.
+
+    p_bot must be a probability strictly inside (0, 1) and p_bot + delta must be above 0. A
+    positive delta that would carry the visual rate past P_CEILING is shrunk to it; a baseline
+    already at or above the ceiling has no room for a positive delta and is refused, because
+    clamping there would turn the requested increase into a decrease."""
+    if not 0.0 < p_bot < 1.0:
+        raise ValueError(f"p_bot={p_bot!r} must be a probability strictly between 0 and 1")
+    b0 = _logit(p_bot)
+    if delta == 0.0:
+        return b0, 0.0
+    if delta > 0.0 and p_bot >= P_CEILING:
+        raise ValueError(
+            f"p_bot={p_bot!r} is at or above the {P_CEILING} ceiling, so a positive "
+            f"delta={delta!r} cannot be simulated"
+        )
+    p_vis = min(p_bot + delta, P_CEILING) if delta > 0.0 else p_bot + delta
+    if not p_vis > 0.0:
+        raise ValueError(
+            f"p_bot + delta = {p_bot!r} + {delta!r} must be above 0 (the visual arm's rate)"
+        )
+    return b0, _logit(p_vis) - b0
 
 
 def draw_voters(n_voters: int, cap: int, rng: np.random.Generator) -> np.ndarray:
@@ -106,7 +135,11 @@ def simulate_trial(
     n_pairs: int = N_PAIRS,
     ballots_per_voter: int | None = None,
 ) -> float:
-    """One simulated wave. Returns the one-sided p-value for visual > botanical."""
+    """One simulated wave. Returns the one-sided p-value for visual > botanical.
+
+    1.0 when the contrast cannot be tested: fewer than two voters with mixed ballots in an
+    arm, or both arms constant at the same value (Welch's t is 0/0 there)."""
+    b0, b1 = _coefficients(p_bot, delta)
     if ballots_per_voter is None:
         cap = max(1, int(round(CAP_FRAC * n_voters * MEAN_CLUSTER)))
         sizes = draw_voters(n_voters, cap, rng)
@@ -118,8 +151,6 @@ def simulate_trial(
     visual[: n_voters // 2] = True
     rng.shuffle(visual)
 
-    b0 = _logit(p_bot)
-    b1 = _logit(min(p_bot + delta, 0.999)) - b0 if delta != 0.0 else 0.0
     u = rng.normal(0.0, sd_voter, size=n_voters)
     v = rng.normal(0.0, sd_pair, size=n_pairs)
 
@@ -141,6 +172,8 @@ def simulate_trial(
     if len(a) < 2 or len(b) < 2:
         return 1.0
     t, p_two = stats.ttest_ind(a, b, equal_var=False)
+    if np.isnan(t):
+        return 1.0
     # One-sided in the direction H1 predicts: the visual arm picks the rejected side more.
     return float(p_two / 2.0 if t > 0 else 1.0 - p_two / 2.0)
 
@@ -155,6 +188,9 @@ def power(
     alpha: float = ALPHA,
     **kw,
 ) -> float:
+    """Share of n_sims simulated waves whose one-sided p-value is below alpha."""
+    if n_sims < 1:
+        raise ValueError(f"n_sims={n_sims!r} must be at least 1")
     rng = np.random.default_rng(seed)
     hits = sum(simulate_trial(n_voters, p_bot, delta, rng=rng, **kw) < alpha for _ in range(n_sims))
     return hits / n_sims
@@ -174,9 +210,8 @@ def realized_gap(
     Random intercepts attenuate a logit-scale effect toward zero, so asking for delta=0.15 on
     the conditional scale does not deliver a 15-point difference in observed win rates. The
     paper reports the marginal gap, so the simulation must say what it is."""
+    b0, b1 = _coefficients(p_bot, delta)
     rng = np.random.default_rng(seed)
-    b0 = _logit(p_bot)
-    b1 = _logit(min(p_bot + delta, 0.999)) - b0 if delta != 0.0 else 0.0
     e = rng.normal(0.0, sd_voter, n) + rng.normal(0.0, sd_pair, n)
     hi = 1.0 / (1.0 + np.exp(-(b0 + b1 + e)))
     lo = 1.0 / (1.0 + np.exp(-(b0 + e)))
@@ -206,20 +241,31 @@ def solve_voters(
     seed: int = 0,
     **kw,
 ) -> tuple[int, float]:
-    """Smallest voter count on the grid reaching `target` power; the last point if none does."""
-    last = (grid[-1], 0.0)
-    for n in grid:
+    """Smallest voter count on the grid reaching `target` power; the largest point and its power
+    if none does. The grid is searched in ascending order whatever order it is given in."""
+    if not grid:
+        raise ValueError("grid must name at least one voter count")
+    for n in sorted(grid):
         p = power(n, p_bot, delta, n_sims=n_sims, seed=seed, **kw)
-        last = (n, p)
         if p >= target:
             return n, p
-    return last
+    return n, p  # the largest point: censored
+
+
+def _positive_int(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{n} must be at least 1")
+    return n
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Study A′ power simulation (voter-level contrast).")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--sims", type=int, default=1000)
+    ap.add_argument("--sims", type=_positive_int, default=1000)
     ap.add_argument("--seed", type=int, default=20260906)
     args = ap.parse_args()
 
