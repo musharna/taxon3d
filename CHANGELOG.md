@@ -21,8 +21,10 @@ design spec (internal).
 - **A scorer card value no column can hold is that output's error.** An
   infinite chamfer was stored as scored and then made `/api/benchmark` a 500;
   a NaN one was stored as scored with no chamfer; an object, a list, a
-  non-integral count or a string wider than its column raised from the write
-  and stopped `/admin/rescore` at that output. Each now stores the output as
+  non-integral count, a count past Postgres' 4-byte `INTEGER` or a string
+  wider than its column raised from the write and stopped `/admin/rescore` at
+  that output, and an object given as the metric name was pinned as the
+  scorer version by its repr. Each now stores the output as
   `error` naming the field, leaves the row's last good values in place, and the
   batch goes on.
 - **Whole-value regexes end in `\Z`, not `$`.** Without MULTILINE, `$` also

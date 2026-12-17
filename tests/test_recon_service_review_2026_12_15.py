@@ -229,6 +229,57 @@ def test_a_card_value_no_column_can_hold_is_an_error_naming_the_field(db, storag
     assert (ok.status, ok.detail, ok.chamfer, ok.nearest_gt_idx) == ("ok", "", 0.013, 4)
 
 
+@pytest.mark.parametrize(
+    ("card", "detail"),
+    [
+        (
+            good_card(matched_gt_index=5_000_000_000),
+            "scorer card metrics.matched_gt_index is outside the integer column's range: "
+            "5000000000",
+        ),
+        (
+            good_card(matched_gt_index=-(2**31) - 1),
+            "scorer card metrics.matched_gt_index is outside the integer column's range: "
+            "-2147483649",
+        ),
+        (
+            {**good_card(), "metrics": {"params": {"n_points": 1e12}}},
+            "scorer card metrics.params.n_points is outside the integer column's range: "
+            "1000000000000",
+        ),
+        (
+            {**good_card(), "metrics": {"params": {"metric": {"name": "chamfer"}}}},
+            "scorer card metrics.params.metric is not a string: {'name': 'chamfer'}",
+        ),
+        (
+            {**good_card(), "metrics": {"params": {"metric": ["chamfer"]}}},
+            "scorer card metrics.params.metric is not a string: ['chamfer']",
+        ),
+    ],
+)
+def test_a_count_postgres_cannot_hold_or_an_object_metric_name_is_an_error(
+    db, storage, card, detail
+):
+    """Metric's count columns are `Integer`, 4 bytes on Postgres, which refuses anything past
+    +-2**31-1 at the flush, outside the capture, so one such card stopped rescore_all as an
+    object did; SQLite takes any int, so only the column's declared range can show it. A metric
+    name that is an object was stringified into the version pin instead of refused."""
+    oa, ob = _outputs(db)
+    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: card)
+    assert (m.status, m.detail) == ("error", detail)
+    assert (m.nearest_gt_idx, m.point_count, m.scorer_version) == (None, None, "")
+    # Positive controls: the column's extremes are stored, and so is a number used as a name.
+    edge = good_card(matched_gt_index=2**31 - 1)
+    edge["metrics"]["params"].update(seed=-(2**31), metric=3)
+    ok = recon_service.score_and_store(db, ob, scorer=lambda glb, slug: edge)
+    assert (ok.status, ok.nearest_gt_idx, ok.icp_seed, ok.scorer_version) == (
+        "ok",
+        2**31 - 1,
+        -(2**31),
+        "3",
+    )
+
+
 def test_an_integral_float_count_is_stored_as_its_integer(db, storage):
     """JSON has one number type; 30000.0 for n_points is a count, not an error."""
     (oa,) = _outputs(db, 1)

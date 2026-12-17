@@ -112,14 +112,22 @@ def _finite(where: str, v):
     return v
 
 
+# Metric's count columns are `Integer`: 4 bytes on Postgres, which refuses a wider value at the
+# flush (SQLite stores any int, so a test database cannot show it).
+_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1
+
+
 def _integer(where: str, v):
-    """An integer column's value: an int, or a float holding one (JSON has one number type)."""
+    """An integer column's value: an int, or a float holding one (JSON has one number type),
+    within the column's 4-byte range."""
     if v is None:
         return None
     if isinstance(v, float) and v.is_integer():
-        return int(v)
+        v = int(v)
     if isinstance(v, bool) or not isinstance(v, int):
         raise ValueError(f"scorer card {where} is not an integer: {v!r}")
+    if not _INT_MIN <= v <= _INT_MAX:
+        raise ValueError(f"scorer card {where} is outside the integer column's range: {v}")
     return v
 
 
@@ -171,9 +179,12 @@ def _card_fields(card: dict) -> dict:
     )
     fields["point_count"] = _integer("metrics.params.n_points", params.get("n_points"))
     fields["icp_seed"] = _integer("metrics.params.seed", params.get("seed"))
-    fields["scorer_version"] = _text(
-        "metrics.params.metric", str(params.get("metric") or ""), "scorer_version"
-    )
+    # A number names a metric as well as a string does (stored as its text); an object or a
+    # list does not, and str() would have pinned its repr as the version.
+    metric = params.get("metric") or ""
+    if isinstance(metric, (int, float)) and not isinstance(metric, bool):
+        metric = str(metric)
+    fields["scorer_version"] = _text("metrics.params.metric", metric, "scorer_version")
     # D2 leakage pin (sha256).
     fields["gt_version_hash"] = _text(
         "bundle_version", card.get("bundle_version") or "", "gt_version_hash"

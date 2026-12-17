@@ -264,7 +264,7 @@ def test_any_card_is_stored_and_an_ok_row_is_finite_and_serialisable(rescored, c
             assert v is None or (type(v) in (int, float) and math.isfinite(v))
         for c in INT_COLUMNS:
             v = getattr(m, c)
-            assert v is None or type(v) is int
+            assert v is None or (type(v) is int and -(2**31) <= v < 2**31)  # Postgres INTEGER
         assert m.detail == ""
         row = recon_service.recon_leaderboard(db, o.task_id)
         json.dumps(row, allow_nan=False)  # what /api/benchmark's JSONResponse does
