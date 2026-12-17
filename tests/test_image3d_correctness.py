@@ -75,6 +75,23 @@ BAD_KEYS = [
     SECRET[:5] + "\x0b" + SECRET[5:],
     "",
 ]
+# Control characters h11 lets through but RFC 9110 field-value forbids (only HTAB is allowed):
+# refused too, so the screen does not rest on h11's leniency and matches its own message.
+RFC_ONLY_BAD_KEYS = [SECRET[:5] + c + SECRET[5:] for c in ("\x01", "\x08", "\x1f", "\x7f")]
+
+
+@pytest.mark.parametrize("key", RFC_ONLY_BAD_KEYS, ids=repr)
+@pytest.mark.parametrize("scheme", ["Bearer", "Key"])
+def test_every_control_character_but_htab_is_refused_unseen(scheme, key):
+    # Before: only NUL, LF, CR, VT and FF were screened, while the message promised "a control
+    # character"; a key holding \x01 or DEL was handed on as a sendable header.
+    with pytest.raises(Image3DError) as e:
+        image3d._auth_header(scheme, key)
+    assert "SECRET" not in str(e.value) and "control character" in str(e.value)
+    # positive control: an inner HTAB is field-value whitespace and is still sent
+    assert image3d._auth_header(scheme, SECRET[:5] + "\t" + SECRET[5:]) == {
+        "Authorization": f"{scheme} {SECRET[:5]}\t{SECRET[5:]}"
+    }
 
 
 @pytest.mark.parametrize("cls", TRANSPORTS)

@@ -41,10 +41,11 @@ _FLAKY_403_ATTEMPTS = 3
 _MAX_RETRY_AFTER_S = 60.0
 
 
-# Characters h11 refuses anywhere in a header value (NUL, CR, LF, VT, FF), and the whitespace it
-# refuses at the end of one. httpx encodes header values as ASCII, so anything else non-ASCII fails
-# too, as a UnicodeEncodeError naming the character.
-_HEADER_FORBIDDEN = frozenset("\x00\n\r\x0b\x0c")
+# Every control character RFC 9110's field-value grammar leaves out: C0 but HTAB, and DEL. h11
+# itself refuses only NUL, LF, VT, FF and CR (quoting the whole value), so screening the RFC set
+# covers h11 and any stricter HTTP stack without resting on h11's leniency. Trailing SP/HTAB is
+# refused separately; httpx encodes header values as ASCII, so non-ASCII is refused too.
+_HEADER_FORBIDDEN = frozenset(chr(c) for c in range(0x20) if c != 0x09) | {"\x7f"}
 
 
 def _auth_header(scheme: str, api_key: str) -> dict:

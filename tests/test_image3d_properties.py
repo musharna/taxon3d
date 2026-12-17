@@ -90,10 +90,20 @@ def _header_goes_out(value: str) -> bool:
     return True
 
 
+def _is_ctl(ch: str) -> bool:
+    """RFC 9110 CTL other than HTAB: the field-value grammar has no place for one."""
+    return (ord(ch) < 0x20 and ch != "\t") or ch == "\x7f"
+
+
 @FAST
 @given(scheme=st.sampled_from(["Bearer", "Key"]), key=KEY_TEXT)
-def test_auth_header_refuses_exactly_what_h11_refuses(scheme, key):
-    goes_out = bool(key) and _header_goes_out(f"{scheme} {key}")
+def test_auth_header_refuses_what_h11_or_rfc_9110_refuses(scheme, key):
+    # h11 refuses only NUL, CR, LF, VT and FF anywhere; RFC 9110 refuses every CTL but HTAB.
+    # The screen refuses the union, and nothing else: a header h11 would send goes out unless
+    # it holds such a control character.
+    goes_out = (
+        bool(key) and _header_goes_out(f"{scheme} {key}") and not any(_is_ctl(ch) for ch in key)
+    )
     if goes_out:
         assert _auth_header(scheme, key) == {"Authorization": f"{scheme} {key}"}
         return
