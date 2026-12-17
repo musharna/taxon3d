@@ -223,10 +223,6 @@ def test_a_second_approval_after_the_first_committed_is_refused(file_db):
     assert _moderation_state(factory, control) == ("approved", "first", out_id, [out_id])
 
 
-@race(
-    "submissions.approve checks status=='pending' then writes, unlocked: two concurrent "
-    "approvals of one submission both pass and mint two arena outputs for one upload"
-)
 def test_two_concurrent_approvals_of_one_submission_mint_one_output(file_db):
     engine, factory = file_db
     with factory() as db:
@@ -261,10 +257,6 @@ def test_a_reject_after_the_approval_committed_is_refused(file_db):
     assert _moderation_state(factory, control) == ("approved", "ok", out_id, [out_id])
 
 
-@race(
-    "submissions.reject races submissions.approve: a reject read before the approval "
-    "committed overwrites it, leaving a 'rejected' submission whose output is live in the arena"
-)
 def test_reject_racing_an_approval_cannot_leave_a_rejected_submission_in_the_arena(file_db):
     engine, factory = file_db
     with factory() as db:
@@ -480,10 +472,6 @@ def test_rate_limit_cap_holds_one_request_at_a_time(monkeypatch):
     assert [lim.allow("sid", limit=1), lim.allow("sid", limit=1)] == [True, False]
 
 
-@race(
-    "integrity.InMemoryRateLimiter.allow checks len(bucket) then appends with no lock; "
-    "two threadpool requests that both read the count before either appends both pass the cap"
-)
 def test_rate_limit_cap_holds_for_two_concurrent_requests(monkeypatch):
     monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 60.0)
     lim = integrity.InMemoryRateLimiter()
@@ -519,10 +507,6 @@ def test_rate_limit_sweep_drops_an_emptied_bucket(monkeypatch):
     assert (lim.allow("sid", limit=5), sorted(lim._buckets)) == (True, ["sid"])
 
 
-@race(
-    "integrity.InMemoryRateLimiter._sweep iterates the bucket dict unlocked; a request "
-    "from a new key arriving mid-sweep raises 'dictionary changed size during iteration' (a 500)"
-)
 def test_rate_limit_sweep_survives_a_new_voter_arriving_mid_sweep(monkeypatch):
     monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 60.0)
     monkeypatch.setattr(integrity.time, "monotonic", lambda: 1000.0)
