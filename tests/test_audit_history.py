@@ -1479,11 +1479,6 @@ def test_reference_images_survive_a_non_object_meta(mem_db, monkeypatch):
 # above, in a function the fix did not reach. Each one also runs the valid path, which passes.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scope.parse_scope reads is_plant with bool(), so the string 'false' is a yes "
-    "(sibling of d0412ab)",
-)
 def test_scope_is_plant_must_be_a_json_boolean():
     """Sibling of d0412ab (LESSONS 2026-12-10, truthiness read as an answer), still open:
     app/scope.py:150 returns `bool(data.get("is_plant", True))`, so a record_scope call that
@@ -1503,11 +1498,6 @@ def test_scope_is_plant_must_be_a_json_boolean():
     assert "is_plant" in str(e.value)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge.parse_verdict passes a non-string rationale through to JudgeVote's insert "
-    "(sibling of 0699673)",
-)
 def test_a_judge_rationale_that_is_not_a_string_is_refused():
     """Sibling of 0699673 (LESSONS 2026-12-11, a field passed through unchecked), still open:
     app/judge.py:97 returns `data.get("rationale", "")` as sent, so a dict or list rationale
@@ -1559,11 +1549,6 @@ def test_the_ballot_lod_url_survives_a_non_object_meta(raw):
     assert _arena_lod_url(NS(id=7, asset_format="glb", meta_json=raw)) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="spotlight.build_spotlight json.loads every output's meta_json unguarded, so one "
-    "corrupt row 500s the whole /spotlight page (sibling of febf51d)",
-)
 def test_one_corrupt_row_does_not_take_down_the_spotlight(mem_db, monkeypatch):
     """Sibling of febf51d / LESSONS 2026-12-14 (a fail-loud raise placed inside a pass over every
     row), still open: app/spotlight.py:201 parses each output's meta_json with no guard while
@@ -1583,11 +1568,6 @@ def test_one_corrupt_row_does_not_take_down_the_spotlight(mem_db, monkeypatch):
     assert good.id in [m["id"] for m in spotlight.build_spotlight(db, spot["slug"])["models"]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="input_verify.scan_and_flag aborts the whole scan (and its --apply flags) on one "
-    "unparseable meta_json (sibling of febf51d)",
-)
 def test_one_corrupt_row_does_not_abort_the_input_subject_scan(mem_db, monkeypatch):
     """Sibling of febf51d / 0dda2ab (a batch pass records the bad row and goes on), still open:
     app/input_verify.py:59 parses every visible output's meta_json unguarded, so one corrupt
@@ -1740,11 +1720,6 @@ def test_a_within_variation_string_is_not_read_as_pass(mem_db, monkeypatch):
     assert score("FAIL") != "PASS"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="texture_audit._is_achromatic misses OverflowError, so a huge baseColorFactor "
-    "integer raises out of is_geometry_only_glb (sibling of 1a8cc4e)",
-)
 def test_a_huge_base_colour_integer_reads_like_any_unreadable_channel():
     """Sibling of 1a8cc4e (LESSONS 2026-12-10, a number too large for the type it becomes),
     still open: app/texture_audit.py:58-61 catches TypeError and ValueError around `float(c)`,
