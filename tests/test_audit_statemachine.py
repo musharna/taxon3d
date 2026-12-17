@@ -85,6 +85,8 @@ def _file_db(tmp_path) -> tuple[Session, Session]:
 
 
 def _client(sid: str) -> TestClient:
+    # `sid` must have the shape ensure_session mints (32 lowercase hex, `uuid4().hex`): any
+    # other cookie is not a session it issued, so it is replaced by a fresh one per request.
     c = TestClient(app)
     c.cookies.set(SESSION_COOKIE, sid)
     return c
@@ -287,7 +289,7 @@ def _kballot(db, sid: str) -> tuple[KBallot, list[ModelOutput]]:
 
 
 def test_kvote_resolves_once_and_a_repeat_is_409_with_no_extra_relations():
-    sid = f"kv-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex
     with SessionLocal() as db:
         ballot, outs = _kballot(db, sid)
         bid, best = ballot.id, outs[2].id
@@ -311,7 +313,7 @@ def test_kvote_resolves_once_and_a_repeat_is_409_with_no_extra_relations():
 
 
 def test_kvote_all_bad_resolves_with_no_relations_and_cannot_be_re_resolved():
-    sid = f"kv-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex
     with SessionLocal() as db:
         ballot, outs = _kballot(db, sid)
         bid = ballot.id
@@ -328,7 +330,7 @@ def test_kvote_all_bad_resolves_with_no_relations_and_cannot_be_re_resolved():
 
 
 def test_kvote_with_an_output_not_on_the_ballot_leaves_it_unresolved():
-    sid = f"kv-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex
     with SessionLocal() as db:
         ballot, outs = _kballot(db, sid)
         bid = ballot.id
@@ -353,7 +355,7 @@ def test_kvote_with_an_output_not_on_the_ballot_leaves_it_unresolved():
     "concurrent submits of one ballot both resolve it and record 2x(K-1) pairwise votes",
 )
 def test_concurrent_kvotes_on_one_ballot_record_it_once(monkeypatch):
-    sid = f"kv-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex
     with SessionLocal() as db:
         ballot, outs = _kballot(db, sid)
         bid, best = ballot.id, outs[0].id
@@ -413,7 +415,7 @@ def _served_comparisons(sid: str, n_pairs: int) -> tuple[list[int], list[int]]:
 
 
 def test_a_comparison_is_voted_once_and_a_repeat_does_not_move_counts():
-    sid = f"pv-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex
     (cid,), (oa, ob) = _served_comparisons(sid, 1)
     c = _client(sid)
     r = c.post("/api/vote", json={"comparison_id": cid, "winner": "b"})
@@ -459,7 +461,7 @@ def single_use_captcha(monkeypatch):
 )
 def test_a_session_verified_on_a_refused_request_stays_verified_after_restart(single_use_captcha):
     # Positive control: verified on a vote that commits -> survives the restart.
-    ok_sid = f"cap-{uuid.uuid4().hex}"
+    ok_sid = uuid.uuid4().hex
     (c1, c2), _ = _served_comparisons(ok_sid, 2)
     ok = _client(ok_sid)
     assert (
@@ -481,7 +483,7 @@ def test_a_session_verified_on_a_refused_request_stays_verified_after_restart(si
     )
     # Gate control: an unverified session with a spent token is refused.
     assert (
-        _client(f"cap-{uuid.uuid4().hex}")
+        _client(uuid.uuid4().hex)
         .post(
             "/api/vote",
             json={"comparison_id": c2, "winner": "a"},
@@ -491,7 +493,7 @@ def test_a_session_verified_on_a_refused_request_stays_verified_after_restart(si
         == 403
     )
 
-    sid = f"cap-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex
     (cid,), _ = _served_comparisons(sid, 1)
     c = _client(sid)
     # The session solves the challenge; its first request is refused AFTER the gate passed
