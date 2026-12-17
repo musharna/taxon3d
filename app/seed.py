@@ -522,8 +522,10 @@ def _load_bundled_benchmarks(db: Session, bench_dir: Path) -> dict:
     manifest = bench_dir / "manifest.json"
     if not manifest.exists():
         return summary
+    # Read whole, checked per entry: load_manifest refuses the whole file for one malformed
+    # entry, which would drop every good entry beside it.
     try:
-        entries = benchmarks.load_manifest(manifest)
+        entries = benchmarks._read_manifest(manifest)
     except Exception as exc:  # noqa: BLE001 — seeding must not fail on a bad manifest
         log.error("benchmark manifest %s not loaded: %s: %s", manifest, type(exc).__name__, exc)
         summary["failed"].append(f"manifest: {type(exc).__name__}: {exc}")
@@ -533,6 +535,7 @@ def _load_bundled_benchmarks(db: Session, bench_dir: Path) -> dict:
     for i, entry in enumerate(entries):
         try:
             with db.begin_nested():
+                benchmarks._check_entry(i, entry)
                 _, created = benchmarks.register_benchmark_entry(db, entry, bench_dir)
         except Exception as exc:  # noqa: BLE001 — scope a bad asset to its own entry
             file = entry.get("file") if isinstance(entry, dict) else None
