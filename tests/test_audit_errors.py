@@ -3,8 +3,10 @@ entry points — right exception type, a message that names the bad input, nothi
 
 Test-only: no source module is edited. A real bug is kept as a strict xfail whose reason is
 the one-line defect; each test carries a positive control proving the same harness passes on
-the valid path, so an xfail cannot be "passing" for a harness reason. Subprocess, Blender,
-network and paid APIs are all mocked; nothing here leaves the process.
+the valid path, so an xfail cannot be "passing" for a harness reason. A bug fixed since the
+audit keeps its test with the marker removed, as a regression test. Subprocess, Blender,
+network and paid APIs are all mocked; the one subprocess is a fresh interpreter importing
+app.config, to observe its import-time env parsing.
 """
 
 from __future__ import annotations
@@ -635,10 +637,10 @@ def test_openrouter_complete_names_the_model_for_a_200_error_body():
 
     body = {"error": {"code": 502, "message": "Provider returned error"}}
     post = _Post(*[_or_resp(200, body)] * 3)
-    with pytest.raises(Exception) as ei:
+    # A bare KeyError/IndexError escapes today; a named dispatch error is a ValueError/RuntimeError.
+    with pytest.raises((ValueError, RuntimeError)) as ei:
         commission.openrouter_complete(post, "m/x", "p", api_key="k", sleep_fn=lambda s: None)
     assert post.n == 3
-    assert not isinstance(ei.value, (KeyError, IndexError))
     assert "m/x" in str(ei.value) and "Provider returned error" in str(ei.value)
 
 
@@ -766,11 +768,6 @@ def test_reference_provenance_names_the_output_with_an_uncleared_photo(monkeypat
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="reference_provenance.assert_recon_photos_cleared raises a bare JSONDecodeError / "
-    "AttributeError naming no output for a corrupt or null meta_json",
-)
 @pytest.mark.parametrize("meta_json", ['{"input_image": "reference/x.jpg"', "null"])
 def test_reference_provenance_names_the_output_with_corrupt_meta(monkeypatch, meta_json):
     from app import reference_provenance as rp
@@ -798,11 +795,6 @@ def test_render_glb_png_raises_runtime_error_on_a_failed_render(monkeypatch):
     assert str(ei.value) == "render failed: rc=1 boom"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="agentic.render_glb_png documents RuntimeError on any failure but lets "
-    "TimeoutExpired / FileNotFoundError (hung or missing Blender) escape",
-)
 @pytest.mark.parametrize(
     "exc",
     [subprocess.TimeoutExpired(["blender"], 120), FileNotFoundError(2, "No such file", "blender")],
@@ -833,11 +825,6 @@ def test_parse_scope_reads_a_real_boolean():
     assert r == {"is_plant": False, "visible_parts": [], "rationale": ""}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scope.parse_scope reads is_plant by truthiness, so the string 'false' is stored "
-    "as a plant (and its traits get scored) instead of raising",
-)
 def test_parse_scope_rejects_a_non_boolean_is_plant():
     from app.scope import parse_scope
 
@@ -888,11 +875,6 @@ def test_parse_verdict_rejects_an_invalid_winner():
     assert str(ei.value) == "invalid winner: 'c'"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge.parse_verdict passes a non-string rationale through, so the JudgeVote "
-    "commit fails with sqlite3.ProgrammingError and a vote with a valid winner is dropped",
-)
 def test_parse_verdict_rejects_a_non_string_rationale():
     from app import judge
 
@@ -913,11 +895,6 @@ def test_build_payload_names_mixed_hosts():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="indexnow.build_payload accepts host-less URLs ('/models/1') and builds host '' and "
-    "keyLocation ':///indexnow-key.txt', a request IndexNow can only reject",
-)
 def test_build_payload_rejects_a_url_without_a_host():
     from app import indexnow
 
@@ -953,6 +930,8 @@ def _refine(complete_fn, td):
     "rounds (and feeds it back as 'fix this error'), burning the taxon on resume",
 )
 def test_refine_loop_stops_on_an_account_failure(tmp_path):
+    import httpx
+
     from app import commission
 
     def no_credit(model_id, prompt):
@@ -962,7 +941,7 @@ def test_refine_loop_stops_on_an_account_failure(tmp_path):
         )
 
     # Positive control: the commission sweep classifies the same exception as ours.
-    with pytest.raises(Exception) as ei:
+    with pytest.raises(httpx.HTTPStatusError) as ei:
         no_credit("vendor/m", "p")
     assert commission._is_account_failure(ei.value) is True
     with pytest.raises(commission.HarnessError):
@@ -1053,33 +1032,30 @@ def test_generate_lod_names_the_source_when_the_toolchain_fails(monkeypatch, tmp
 
     src, dst = _lod_src(tmp_path), tmp_path / "specimen_42.lod.glb"
     _fake_gltf_transform(monkeypatch, rc=1)
-    with pytest.raises(Exception) as ei:
+    with pytest.raises(RuntimeError) as ei:
         mesh_lod.generate_lod(src, dst, node="node", cli_entry="cli.js")
     assert str(ei.value) == "gltf-transform weld failed for specimen_42.glb (exit 1): boom"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mesh_lod.generate_lod: a toolchain output that is not a GLB raises NotAGlb naming "
-    "no file and leaves the bad .lod.glb on disk, against its 'dst is removed' contract",
-)
-def test_generate_lod_removes_dst_and_names_the_source_for_an_unreadable_output(
-    monkeypatch, tmp_path
-):
+def test_generate_lod_refuses_and_removes_an_unreadable_output(monkeypatch, tmp_path):
+    """A toolchain output that is not a GLB is refused with the gate's own error (which
+    export_public catches and reports per file) and the bad .lod.glb is not left behind."""
     from app import mesh_lod
 
     src, dst = _lod_src(tmp_path), tmp_path / "specimen_42.lod.glb"
     _fake_gltf_transform(monkeypatch, rc=0)
-    with pytest.raises(Exception) as ei:
+    with pytest.raises(mesh_lod.LodChangedTheModel) as ei:
         mesh_lod.generate_lod(src, dst, node="node", cli_entry="cli.js")
-    assert "specimen_42" in str(ei.value)
+    assert str(ei.value) == (
+        "LOD is not a readable GLB (not a binary glTF container). Refusing to serve it."
+    )
     assert not dst.exists()
 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="mesh_compress.compress_glb: an unreadable toolchain output raises NotAGlb naming "
-    "no file and leaves the .tmpdraco.glb behind",
+    reason="mesh_compress.compress_glb: an unreadable toolchain output raises NotAGlb "
+    "('not a binary glTF container') naming no file, which ends export_public unnamed",
 )
 def test_compress_glb_removes_dst_and_names_the_source_for_an_unreadable_output(
     monkeypatch, tmp_path
@@ -1088,7 +1064,7 @@ def test_compress_glb_removes_dst_and_names_the_source_for_an_unreadable_output(
 
     src, dst = _lod_src(tmp_path), tmp_path / "specimen_42.tmpdraco.glb"
     _fake_gltf_transform(monkeypatch, rc=0)
-    with pytest.raises(Exception) as ei:
+    with pytest.raises(ValueError) as ei:  # NotAGlb is a ValueError; it must name the file
         mesh_compress.compress_glb(src, dst, node="node", cli_entry="cli.js")
     assert "specimen_42" in str(ei.value)
     assert not dst.exists()
@@ -1125,8 +1101,10 @@ def test_downscale_glb_does_not_report_an_encoder_failure_as_a_skip(monkeypatch)
     # Positive control: with the encoder present the oversized texture is resized.
     assert texture_downscale.downscale_glb(data)[1]["resized"] == 1
     monkeypatch.delitem(Image.SAVE, "WEBP")
-    with pytest.raises(Exception):
+    # Pillow raises KeyError('WEBP') for a missing encoder; a fix may re-raise or wrap it.
+    with pytest.raises((KeyError, OSError, RuntimeError)) as ei:
         texture_downscale.downscale_glb(data)
+    assert "WEBP" in str(ei.value)
 
 
 def _nifti(tmp_path, nan_background: bool) -> str:
@@ -1141,11 +1119,6 @@ def _nifti(tmp_path, nan_background: bool) -> str:
     return str(p)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="volume_convert.volume_to_glb reports an in-range threshold as 'outside volume "
-    "range' when the volume holds NaN voxels, never naming the NaNs",
-)
 def test_volume_to_glb_does_not_blame_the_threshold_for_nan_voxels(tmp_path):
     from app.volume_convert import VolumeConvertError, volume_to_glb
 
@@ -1158,11 +1131,6 @@ def test_volume_to_glb_does_not_blame_the_threshold_for_nan_voxels(tmp_path):
         assert "nan" in str(e).lower()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="volume_convert.volume_to_glb accepts a single 2-D RGB .tif as a 3-slice volume "
-    "and returns a mesh instead of raising VolumeConvertError",
-)
 def test_volume_to_glb_rejects_a_2d_rgb_photo(tmp_path):
     import numpy as np
     import tifffile
@@ -1263,11 +1231,6 @@ def test_generate_nvs_names_the_model_for_an_unusable_sheet(sheet):
     assert "m/x" in str(ei.value)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mesh_subject.strip_scenery_from_glb crashes with AttributeError 'PointCloud' has "
-    "no 'faces' when a GLB holds a point cloud named like a floor plane",
-)
 def test_strip_scenery_tolerates_a_point_cloud_geometry(tmp_path):
     import numpy as np
     import trimesh
@@ -1289,11 +1252,6 @@ def test_strip_scenery_tolerates_a_point_cloud_geometry(tmp_path):
     assert strip_scenery_from_glb(both, apply=False)["action"] == "skip_no_scenery"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="spotlight.build_spotlight (/spotlight/{slug}) dies with a bare JSONDecodeError / "
-    "AttributeError naming no output when one output's meta_json is corrupt or not an object",
-)
 @pytest.mark.parametrize("meta_json", ["{not json", "[]", "null"])
 def test_build_spotlight_names_the_output_with_corrupt_meta(monkeypatch, tmp_path, meta_json):
     from app import spotlight
@@ -1390,11 +1348,6 @@ def test_admin_unknown_submission_is_404_naming_the_id(client, action):
     assert "987654" in r.json()["detail"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="POST /admin/category with an existing slug commits without catching "
-    "IntegrityError and answers 500 instead of 4xx naming the slug",
-)
 def test_admin_create_category_with_a_duplicate_slug_is_4xx(client):
     import uuid
 
@@ -1408,11 +1361,6 @@ def test_admin_create_category_with_a_duplicate_slug_is_4xx(client):
     assert slug in r.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="POST /admin/output for an unknown task_id saves the blob, then fails the commit "
-    "with a 500 and leaves an orphan uploads/<hex>.glb in storage",
-)
 def test_admin_upload_for_an_unknown_task_is_4xx_and_stores_nothing(client):
     import trimesh
 
@@ -1511,11 +1459,6 @@ def test_kingdom_stats_failure_is_logged(client, monkeypatch, caplog):
     assert "stats query exploded" in caplog.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="input_verify.scan_and_flag, a pass over every visible output, aborts on one "
-    "corrupt meta_json with a bare JSONDecodeError naming no output (LESSONS 2026-12-14)",
-)
 def test_input_verify_scan_continues_past_one_corrupt_meta():
     from app import input_verify
 
