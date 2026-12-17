@@ -5,6 +5,7 @@ spotlight Task. `ingest_scans` is the testable core (mesh→GLB + scorer injecte
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from sqlalchemy import select  # noqa: E402
 
 from app import ingest  # noqa: E402
 from app.mesh_convert import MeshConvertError  # noqa: E402
-from app.models import Task  # noqa: E402
+from app.models import ModelOutput, Task  # noqa: E402
 from app.sourcing import SCAN_DATASETS  # noqa: E402
 
 TOMATO_TITLE = "Solanum lycopersicum — single-image → 3D reconstruction"
@@ -31,6 +32,35 @@ SCAN_TASKS = {
     "arabidopsis": ARABIDOPSIS_TITLE,
 }
 
+# `model_output.title` is VARCHAR(200): SQLite ignores the width, Postgres refuses the row.
+_TITLE_WIDTH = ModelOutput.__table__.c.title.type.length
+
+
+def _text(s: str) -> str:
+    """`s` as valid Unicode. A file name that is not UTF-8 (a zip unpacked on Linux) reaches
+    Python as lone surrogates, which neither the database nor a strict-UTF-8 stdout accepts;
+    they become a visible `\\udcXX` escape. Valid text comes back unchanged."""
+    return s.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _log(msg: str) -> None:
+    """Print one progress line without raising on characters stdout cannot encode: these
+    lines are printed from the per-file except, which must never end the batch itself."""
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(_text(msg).encode(enc, "backslashreplace").decode(enc))
+
+
+def _non_negative_int(value: str) -> int:
+    """argparse type for a count: a negative `--limit` dropped files from the end of the list
+    and a negative `--max-faces` made the decimator refuse every mesh."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: {value!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {n}")
+    return n
+
 
 def ingest_scans(
     db,
@@ -43,18 +73,21 @@ def ingest_scans(
     limit=15,
     render_kind="mesh",
 ) -> dict:
+    if limit is not None and limit < 0:
+        # A negative slice bound drops files from the END of the list, silently.
+        raise ValueError(f"limit must be >= 0, got {limit}")
     meta_d = SCAN_DATASETS[dataset]
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped_pointcloud": 0, "errors": 0, "by_depiction": {}}
     for path in list(mesh_paths)[:limit]:
-        scan_id = Path(path).stem
+        scan_id = _text(Path(path).stem)
         try:
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
-                print(f"  skip (point-cloud) {scan_id}: {e}")
+                _log(f"  skip (point-cloud) {scan_id}: {e}")
                 report["skipped_pointcloud"] += 1
                 continue
             depiction = "whole_plant"
@@ -65,7 +98,7 @@ def ingest_scans(
                 generator_name=meta_d["name"],
                 data=glb,
                 ext="glb",
-                title=scan_id,
+                title=scan_id[:_TITLE_WIDTH],  # the full stem stays in meta's scan_id
                 meta={
                     "depiction": depiction,
                     "dataset": dataset,
@@ -85,18 +118,16 @@ def ingest_scans(
                     score_fn(db, out)
                     db.commit()
                 except Exception as e:  # noqa: BLE001 — scoring best-effort; object stays hosted
-                    print(f"  score failed for {out.id}: {e}")
+                    _log(f"  score failed for {out.id}: {e}")
                     db.rollback()
         except Exception as e:  # noqa: BLE001 — one bad mesh never aborts the batch
-            print(f"  error {scan_id}: {e}")
+            _log(f"  error {scan_id}: {e}")
             report["errors"] += 1
             db.rollback()
     return report
 
 
 def main() -> int:
-    import argparse
-
     from app import recon_service
     from app.database import SessionLocal
     from app.mesh_convert import to_glb as _to_glb
@@ -105,10 +136,10 @@ def main() -> int:
     ap.add_argument("--dataset", required=True, choices=sorted(SCAN_DATASETS))
     ap.add_argument("--task", default="tomato", choices=sorted(SCAN_TASKS))
     ap.add_argument("--dir", required=True, help="local dir containing the scan mesh/cloud files")
-    ap.add_argument("--limit", type=int, default=15)
+    ap.add_argument("--limit", type=_non_negative_int, default=15)
     ap.add_argument(
         "--max-faces",
-        type=int,
+        type=_non_negative_int,
         default=150_000,
         help="decimate meshes above this face budget (0 = full resolution). Laser scans run "
         "to millions of triangles / tens of MB GLB; the default keeps the grid web-viable.",
@@ -125,15 +156,17 @@ def main() -> int:
 
     root = Path(args.dir)
     if not root.exists():
-        print(f"dataset dir not found: {root} — download the dataset first")
+        _log(f"dataset dir not found: {root} — download the dataset first")
         return 1
     # Points path: only formats the installed trimesh can actually load. (.pcd needs an
     # extra loader we deliberately don't add — "no new heavy dependency" — so we don't
     # advertise it; a .pcd dataset would convert via a one-off cloud→.ply step first.)
-    exts = ("*.obj", "*.ply", "*.glb") if args.render == "mesh" else ("*.ply", "*.xyz")
-    meshes = sorted(str(p) for ext in exts for p in root.rglob(ext))
+    exts = (".obj", ".ply", ".glb") if args.render == "mesh" else (".ply", ".xyz")
+    # Matched by suffix, not `rglob("*.ply")`: a glob is case-sensitive on Linux (`scan.PLY`
+    # was left out unseen) and also matches a directory named `plant.obj`.
+    meshes = sorted(str(p) for p in root.rglob("*") if p.suffix.lower() in exts and p.is_file())
     if not meshes:
-        print(f"no {'/'.join(e.lstrip('*') for e in exts)} files under {root}")
+        _log(f"no {'/'.join(exts)} files under {root}")
         return 1
 
     if args.render == "points":

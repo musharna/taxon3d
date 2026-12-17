@@ -14,6 +14,11 @@ TOKEN_URL = "https://huggingface.co/oauth/token"
 USERINFO_URL = "https://huggingface.co/oauth/userinfo"
 SCOPE = "openid profile"
 
+#: Widths of `user.hf_id` and `user.username` (app/models.py). SQLite ignores a VARCHAR width and
+#: Postgres refuses a longer value, so the provider's claims are held to them here.
+HF_ID_MAX_LEN = 64
+USERNAME_MAX_LEN = 128
+
 
 class AuthError(RuntimeError):
     """OAuth exchange/userinfo failure (network, provider error, or malformed response)."""
@@ -23,7 +28,8 @@ def _login_enabled() -> bool:
     return bool(config.HF_CLIENT_ID and config.HF_CLIENT_SECRET)
 
 
-# module-level convenience mirror; routes check auth.LOGIN_ENABLED at call time via the function
+# Import-time snapshot, kept for compatibility; nothing in app/ reads it. Routes call
+# _login_enabled() on each request, so a config change made after import is seen there.
 LOGIN_ENABLED = _login_enabled()
 
 
@@ -71,9 +77,19 @@ def exchange_code(code: str, redirect_uri: str, *, _post=_post_form) -> str:
         )
     except Exception as e:  # noqa: BLE001
         raise AuthError(f"token exchange failed: {e}") from e
-    if not isinstance(res, dict) or "access_token" not in res:
+    token = res.get("access_token") if isinstance(res, dict) else None
+    if not isinstance(token, str) or not token:
         raise AuthError(f"token endpoint returned no access_token: {res!r}")
-    return res["access_token"]
+    return token
+
+
+def _is_subject(sub) -> bool:
+    """An OIDC `sub` is a string; an integer is accepted too. Any other JSON value (a bool, a
+    float, a list, an object) would be stringified into an account id, and `str(True)` is the
+    same id for every user it is returned for."""
+    if isinstance(sub, bool) or not isinstance(sub, (str, int)):
+        return False
+    return bool(sub)
 
 
 def fetch_userinfo(access_token: str, *, _get=_get_json) -> dict:
@@ -81,9 +97,19 @@ def fetch_userinfo(access_token: str, *, _get=_get_json) -> dict:
         res = _get(USERINFO_URL, access_token)
     except Exception as e:  # noqa: BLE001
         raise AuthError(f"userinfo failed: {e}") from e
-    if not isinstance(res, dict) or not res.get("sub"):
+    if not isinstance(res, dict) or not _is_subject(res.get("sub")):
         raise AuthError(f"userinfo missing sub: {res!r}")
-    return {
-        "hf_id": str(res["sub"]),
-        "username": res.get("preferred_username") or res.get("name") or "",
-    }
+    hf_id = str(res["sub"])
+    if len(hf_id) > HF_ID_MAX_LEN:
+        # never cut an identity: two long subjects sharing a prefix would become one account
+        raise AuthError(
+            f"userinfo sub is {len(hf_id)} characters, longer than the {HF_ID_MAX_LEN} "
+            "an account id can hold"
+        )
+    # The username is a display label: a claim that is not a string is skipped, not fatal, and
+    # a long one is cut to the column rather than refusing the login.
+    username = next(
+        (v for v in (res.get("preferred_username"), res.get("name")) if isinstance(v, str) and v),
+        "",
+    )
+    return {"hf_id": hf_id, "username": username[:USERNAME_MAX_LEN]}

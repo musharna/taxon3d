@@ -52,6 +52,9 @@ from app.models import Comparison, Vote, VoterSession  # noqa: E402
 # An answer scores only if it names a side; see integrity.gold_outcome, which this MUST match.
 BINARY = ("a", "b")
 
+# Pre-registered: one voter holding MORE than this share of the cohort's ballots is a finding.
+TOP_SHARE_THRESHOLD = 0.2
+
 
 def analyse(db: Session, cohort: str) -> dict:
     """Compute the pre-registered metrics for one cohort."""
@@ -108,6 +111,10 @@ def analyse(db: Session, cohort: str) -> dict:
         "abstentions": len(abstained),
         "abstention_rate": round(len(abstained) / len(gold_answers), 3) if gold_answers else 0.0,
         "top_voter_share": round(top_share, 3),
+        # Judged on the exact share. `top_voter_share` is rounded for display, and 81 of 404
+        # ballots (20.05%) rounds to 0.200 — so a threshold read off the rounded number misses
+        # a real breach.
+        "top_voter_above_threshold": top_share > TOP_SHARE_THRESHOLD,
         "median_votes": sorted(ballots)[len(ballots) // 2] if ballots else 0,
         "low_trust": len([s for s in voters if (s.trust if s.trust is not None else 1.0) < 1.0]),
     }
@@ -130,7 +137,7 @@ def format_report(r: dict) -> str:
             f"gold answers      : {r['gold_answers']}  abstained {r['abstentions']}"
             f" ({100 * r['abstention_rate']:.0f}%)",
             f"top voter share   : {100 * r['top_voter_share']:.0f}%"
-            f"  {'-> ABOVE the 20% pre-registered threshold' if r['top_voter_share'] > 0.2 else ''}",
+            f"  {'-> ABOVE the 20% pre-registered threshold' if r['top_voter_above_threshold'] else ''}",
         ]
     )
 

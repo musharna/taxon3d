@@ -63,12 +63,13 @@ def judgeable_reason(trait: dict) -> str | None:
     blob = f"{trait.get('key', '')} {expected}".lower()
     taxon = (trait.get("taxon") or "").lower()
     for pat, reason in _REJECT_PATTERNS:
-        m = re.search(pat, blob)
-        if m:
-            tok = m.group(0).lower()
-            # allow an "off-taxon" token only when it actually matches this rubric's taxon
-            if reason == "wrong-taxon/domain token" and tok and tok in taxon:
-                continue
+        if reason == "wrong-taxon/domain token":
+            # allow an "off-taxon" token only when it actually matches this rubric's taxon;
+            # every token is checked, so the taxon's own name cannot exempt another one
+            if any(m.group(0) not in taxon for m in re.finditer(pat, blob)):
+                return reason
+            continue
+        if re.search(pat, blob):
             return reason
     return None
 
@@ -138,6 +139,7 @@ def parse_traits(response, traits: list[dict]) -> list[dict]:
         ):
             rows = list_field(tool_input(block, "record_traits"), "traits", "record_traits")
             out = []
+            seen: set[str] = set()
             for r in rows:
                 if not isinstance(r, dict):
                     raise ValueError(f"record_traits: entry is {type(r).__name__}, not an object")
@@ -157,6 +159,11 @@ def parse_traits(response, traits: list[dict]) -> list[dict]:
                         f"record_traits: rationale for {key!r} is "
                         f"{type(rationale).__name__}, not a string"
                     )
+                # one verdict per trait (uq_trait_verdict): a repeated key keeps the first
+                # row, the one trait_judge.run_batch stores; D-Gen counted and inserted both
+                if key in seen:
+                    continue
+                seen.add(key)
                 out.append(
                     {
                         "trait_key": key,

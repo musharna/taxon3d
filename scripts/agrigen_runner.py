@@ -6,7 +6,7 @@ It builds a crop TraitVector from literal values (no Postgres), runs the Unified
 resolves the per-species plant descriptor — e.g. data/pd/zea_mays.yaml — by scientific name /
 growth_form), and writes a GLB. AgriGen is treated read-only — this script only imports it.
 
-Usage: python agrigen_runner.py <out.glb> [seed] [target_points] [--crop tomato|maize]
+Usage: python agrigen_runner.py <out.glb> [seed] [target_points] [--crop tomato|maize|rose]
 """
 
 import argparse
@@ -97,6 +97,14 @@ def _rose_traits():
 
 _TRAITS = {"tomato": _tomato_traits, "maize": _maize_traits, "rose": _rose_traits}
 
+# Seconds before a hung generation is aborted; the caller's own subprocess timeout is longer.
+WALLTIME_S = 300
+
+
+def _walltime_abort(signum, frame):
+    sys.stderr.write("ABORT: agrigen_runner walltime guard\n")
+    sys.exit(2)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="AgriGen crop GLB generator (run in AgriGen's venv)")
@@ -106,18 +114,20 @@ def main() -> int:
     ap.add_argument("--crop", default="tomato", choices=sorted(_TRAITS))
     args = ap.parse_args()
 
-    signal.signal(
-        signal.SIGALRM,
-        lambda *_: (sys.stderr.write("ABORT: agrigen_runner walltime guard\n"), sys.exit(2)),
-    )
-    signal.alarm(300)
+    # The guard is scoped to this call: disarmed and the previous handler restored on every exit,
+    # so an in-process caller is not hit by SystemExit(2) WALLTIME_S after main() has returned.
+    previous = signal.signal(signal.SIGALRM, _walltime_abort)
+    signal.alarm(WALLTIME_S)
+    try:
+        from agrigen.formats.gltf_writer import write_gltf
+        from agrigen.generation.unified.generator import UnifiedGenerator
 
-    from agrigen.formats.gltf_writer import write_gltf
-    from agrigen.generation.unified.generator import UnifiedGenerator
-
-    traits = _TRAITS[args.crop]()
-    geom = UnifiedGenerator().generate(traits, seed=args.seed, target_points=args.target_points)
-    path = write_gltf(geom, traits, Path(args.out))
+        traits = _TRAITS[args.crop]()
+        geom = UnifiedGenerator().generate(traits, seed=args.seed, target_points=args.target_points)
+        path = write_gltf(geom, traits, Path(args.out))
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL if previous is None else previous)
     print(f"WROTE {path} ({Path(args.out).stat().st_size} bytes)")
     return 0
 

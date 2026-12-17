@@ -129,11 +129,12 @@ def plan_sample(
 ) -> list[dict]:
     """Stratified sample. `admitted` is allocated across tasks by largest remainder so the
     false-negative cell mirrors the corpus; every other stratum is a simple random sample.
-    inclusion_prob = sampled / population for the cell the item was drawn from."""
+    inclusion_prob = sampled / population for the cell the item was drawn from. A population is
+    a set of outputs: an id listed twice is one output, drawn at most once and counted once."""
     rng = random.Random(seed)
     rows: list[dict] = []
     for stratum in STRATA:
-        pop = sorted(populations.get(stratum, []))
+        pop = sorted(set(populations.get(stratum, [])))
         target = targets.get(stratum, 0)
         if not pop or target <= 0:
             continue
@@ -183,6 +184,8 @@ def draw_calibration(
 
 
 def anonymize(ids: list[int], *, seed: int, prefix: str = "c") -> dict[int, str]:
-    order = list(ids)
+    """Seeded shuffle -> `{prefix}001, {prefix}002, ...`: a bijection onto a dense run of labels.
+    A repeated id is labelled once (first occurrence kept), so no label is skipped."""
+    order = list(dict.fromkeys(ids))
     random.Random(seed).shuffle(order)
     return {oid: f"{prefix}{i + 1:03d}" for i, oid in enumerate(order)}

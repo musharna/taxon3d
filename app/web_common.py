@@ -24,6 +24,9 @@ APP_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 _STATIC_DIR = APP_DIR / "static"
+# Resolved once: what `_asset_url` checks containment against, the same real path StaticFiles
+# (follow_symlink=False) refuses to serve outside of.
+_STATIC_ROOT = _STATIC_DIR.resolve()
 
 
 def _asset_url(path: str) -> str:
@@ -32,10 +35,14 @@ def _asset_url(path: str) -> str:
     HTML with a stale cached JS/CSS (which throws null-element errors when the
     markup and script drift apart).
 
-    A missing file raises (FileNotFoundError, with its path) rather than rendering a bare URL
-    that 404s in every visitor's browser while the page itself looks fine."""
+    A path the /static mount would not serve as a file raises (FileNotFoundError, with its path)
+    rather than rendering a bare URL that 404s in every visitor's browser while the page itself
+    looks fine: a missing file, a directory, or a path that resolves outside app/static."""
     rel = path.lstrip("/")
-    version = int((_STATIC_DIR / rel).stat().st_mtime)
+    target = (_STATIC_DIR / rel).resolve()
+    if not target.is_relative_to(_STATIC_ROOT) or not target.is_file():
+        raise FileNotFoundError(f"no static asset at {_STATIC_DIR / rel}")
+    version = int(target.stat().st_mtime)
     return f"/static/{rel}?v={version}"
 
 

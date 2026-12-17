@@ -581,6 +581,29 @@ def test_build_organism_of_a_task_with_no_category_or_tier_is_kingdomless(db, mo
     assert organisms.build_organism(db, "nope") is None
 
 
+def test_build_organism_has_no_page_for_tasks_the_index_files_under_no_organism(db, monkeypatch):
+    """A title with nothing before its em dash names no organism, so the index skips it. The
+    page builder used to match it anyway: its slug is "", and `build_organism(db, "")` returned
+    a page with an empty binomial that the hub, the sitemap and the task catalog all say does
+    not exist."""
+    monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
+    plants = _category(db, "plants")
+    gen = _gen(db, "g", "G")
+    nameless = _task(db, plants, "— untitled recon")
+    _out(db, nameless, gen)
+    _task(db, plants, "   —   also untitled")
+    rosa = _task(db, plants, "Rosa — recon")
+    _out(db, rosa, gen)
+    db.commit()
+
+    assert [r["slug"] for r in organisms.organism_index(db)] == ["rosa"]
+    assert organisms.build_organism(db, "") is None
+    # Positive control: the named organism beside them still has its page, and only its task.
+    org = organisms.build_organism(db, "rosa")
+    assert [t["id"] for t in org["tasks"]] == [rosa.id]
+    assert org["n_outputs"] == 1
+
+
 def test_build_organism_ignores_a_retired_task_even_when_it_is_the_only_one(db, monkeypatch):
     monkeypatch.setattr(service, "reference_images_for_task", lambda _db, t: [])
     plants = _category(db, "plants")

@@ -1,7 +1,9 @@
 """Pure aggregation for the CLIP/BioCLIP feasibility probe (scripts/probe_clip_bioclip.py).
 
 Only `confusion()` is unit-tested here — it is deterministic (no torch/open_clip/Anthropic
-call). The GPU/API probe run (`main()`) is a later controller step."""
+call). `main()`, with every model and API call replaced, is tested in
+tests/test_probe_clip_bioclip_main.py, and the properties in
+tests/test_probe_clip_bioclip_props.py."""
 
 from scripts.probe_clip_bioclip import confusion
 

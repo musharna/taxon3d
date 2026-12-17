@@ -62,7 +62,10 @@ def target_size(size: tuple[int, int], max_dim: int) -> tuple[int, int] | None:
 
     Aspect ratio is preserved: a squashed texture would slide across the model's UV mapping,
     which reads as a smeared or misplaced pattern rather than as a resolution change.
+
+    Raises ValueError for a cap below one pixel, which no texture can be shrunk to.
     """
+    _check_max_dim(max_dim)
     w, h = size
     longest = max(w, h)
     if longest <= max_dim:
@@ -71,13 +74,36 @@ def target_size(size: tuple[int, int], max_dim: int) -> tuple[int, int] | None:
     return (max(1, round(w * scale)), max(1, round(h * scale)))
 
 
+def _check_max_dim(max_dim) -> None:
+    # `not >=` rather than `<`, so NaN is refused too: it compares false both ways.
+    if not max_dim >= 1:
+        raise ValueError(f"max_dim must be at least 1 pixel, got {max_dim!r}")
+
+
+def _check_quality(quality) -> None:
+    # WebP's own range. Checked before any image is read: inside the per-image loop, the
+    # encoder's refusal would be caught as an unreadable texture and every image reported
+    # `skipped`, with nothing telling the caller its own argument was wrong.
+    if not 0 <= quality <= 100:
+        raise ValueError(f"quality must be between 0 and 100 for WebP, got {quality!r}")
+
+
 def _split(glb: bytes) -> tuple[dict, bytes]:
     if len(glb) < 20 or glb[:4] != b"glTF":
         raise ValueError("not a binary glTF container")
     jlen, jtype = struct.unpack("<II", glb[12:20])
     if jtype != _CHUNK_JSON:
         raise ValueError("first GLB chunk is not JSON")
-    gltf = gltf_shape.document(json.loads(glb[20 : 20 + jlen]))
+    try:
+        js = json.loads(glb[20 : 20 + jlen])
+    except RecursionError:
+        # The parser recurses once per nesting level, so a deep enough chunk exhausts the
+        # stack. RecursionError is not a ValueError, and the public export only names the
+        # asset on a ValueError.
+        raise gltf_shape.MalformedGLB(
+            "malformed GLB: glTF JSON chunk is nested too deeply to parse"
+        ) from None
+    gltf = gltf_shape.document(js)
     rest = glb[20 + jlen :]
     blob = b""
     if len(rest) >= 8:
@@ -96,11 +122,31 @@ def _assemble(gltf: dict, blob: bytes) -> bytes:
     return b"glTF" + struct.pack("<II", 2, 12 + len(chunks)) + chunks
 
 
-def _view_bytes(blob: bytes, view: dict, index: int) -> bytes:
-    """The bytes bufferView `index` names in the binary chunk. Its offset and length are the
-    file's own claims: a string or a float there sliced with TypeError, not a refusal."""
+def _view_bytes(blob: bytes, view: dict, index: int) -> bytes | None:
+    """The bytes bufferView `index` names in the binary chunk, or None when the view runs past
+    the chunk's end (a truncated file, or a length the chunk does not hold): a slice would come
+    back short without saying so. Its offset and length are the file's own claims: a string or
+    a float there sliced with TypeError, not a refusal."""
     off = gltf_shape.count(view, "byteOffset", f"bufferViews[{index}]")
-    return blob[off : off + gltf_shape.count(view, "byteLength", f"bufferViews[{index}]")]
+    end = off + gltf_shape.count(view, "byteLength", f"bufferViews[{index}]")
+    return blob[off:end] if end <= len(blob) else None
+
+
+#: The modes Pillow opens a 16-bit greyscale PNG as (`I` in releases before `I;16` was kept).
+_WIDE_GREY = frozenset({"I", "I;16", "I;16B", "I;16L", "I;16N"})
+
+
+def _eight_bit(im):
+    """`im` with its samples in 0..255. `convert("RGB")` on a 16-bit greyscale image clips each
+    0..65535 sample at 255 rather than scaling it, so a mid-grey roughness or height map would
+    ship as near-solid white. Scale it to L first (65535 / 257 = 255), keeping a tRNS
+    see-through value as an alpha band."""
+    if im.mode not in _WIDE_GREY:
+        return im
+    grey = im.convert("I").point(lambda v: v / 257 + 0.5).convert("L")
+    if im.has_transparency_data:
+        grey.putalpha(im.convert("RGBA").getchannel("A"))
+    return grey
 
 
 def downscale_glb(
@@ -114,11 +160,18 @@ def downscale_glb(
     `stats` counts the textures `resized` and the images `skipped`, and gives `bytes_saved`: how
     many bytes smaller the returned file is than `glb`, or 0 when it is not smaller.
 
+    A file with a view in its own buffer that runs past the end of the binary chunk (a
+    truncated download, say) is returned unchanged too: rewriting it would store each short
+    slice's length as the view's own and hide the damage inside a tidy container.
+
     Raises ValueError for bytes that are not a readable GLB, `gltf_shape.MalformedGLB` among
-    them for a JSON chunk the walk cannot read; the public export names the asset on it.
+    them for a JSON chunk the walk cannot read; the public export names the asset on it. Also
+    raises ValueError for a `max_dim` below 1 or a `quality` outside WebP's 0..100.
     """
     from PIL import Image
 
+    _check_max_dim(max_dim)
+    _check_quality(quality)
     gltf, blob = _split(glb)
     # A null list is read as none here, as it always was (tests/test_downscale_glb.py pins it).
     views = gltf_shape.items(gltf, "bufferViews", dict, "glTF", null_is_absent=True)
@@ -144,6 +197,9 @@ def downscale_glb(
             skipped += 1
             continue
         data = _view_bytes(blob, v, bv)
+        if data is None:
+            skipped += 1  # not all of it is in this file; the rewrite below hands the file back
+            continue
         try:
             im = Image.open(io.BytesIO(data))
             new_size = target_size(im.size, max_dim)
@@ -153,6 +209,7 @@ def downscale_glb(
             # `has_transparency_data`, not a look for an "A" band: a PNG can also keep its
             # transparency in a tRNS chunk (a palette's alpha, or one see-through colour), and
             # Pillow opens that as P, L or RGB with the transparency in `info`.
+            im = _eight_bit(im)
             im = im.convert("RGBA" if im.has_transparency_data else "RGB")
             out = io.BytesIO()
             # method=6 is the slowest/best WebP search. This runs offline at release time, so
@@ -181,6 +238,11 @@ def downscale_glb(
             data = replacement[i]
         else:
             data = _view_bytes(blob, v, i)
+            if data is None:
+                # This view's bytes are not all in the chunk. Copying the short slice would
+                # record its length as the view's and make a broken file look whole: ship the
+                # file as it came, as when there was nothing to resize.
+                return glb, {"resized": 0, "skipped": len(images), "bytes_saved": 0}
         v["byteOffset"] = len(new_blob)
         v["byteLength"] = len(data)
         new_blob.extend(data)

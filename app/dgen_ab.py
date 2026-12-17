@@ -7,10 +7,14 @@ signal. Pure image/parse/verdict/aggregate logic; the VLM call (vision_fn) is in
 from __future__ import annotations
 
 import io
+import string
 
 from PIL import Image, ImageDraw
 
 _LABEL_H = 16
+# Characters a VLM wraps a one-letter answer in: ASCII punctuation (quotes, brackets, *, `, !, ?)
+# plus the typographic quotes a chat model often emits.
+_WRAP = string.punctuation + "“”‘’«»"
 
 
 def composite_ab(sheet_left: bytes, sheet_right: bytes) -> bytes:
@@ -49,8 +53,10 @@ def _parse_ab(resp: str | None) -> str | None:
         return None
     if t[0] in ("A", "B"):
         return t[0]
-    # fall back: last standalone A/B token
+    # fall back: last standalone A/B token. A token is stripped of the quotes, brackets, markdown
+    # and punctuation around it, so the '"A"' format ab_prompt asks for (or **B**, (B), `A`) counts.
     for tok in reversed(t.replace(".", " ").replace(",", " ").split()):
+        tok = tok.strip(_WRAP)
         if tok in ("A", "B"):
             return tok
     return None

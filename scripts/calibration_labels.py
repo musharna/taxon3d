@@ -2,8 +2,8 @@
 
 Two subcommands:
 
-  export  Sample a stratified, BLIND set of (output, trait) verdicts to a CSV for a
-          human to label. "Blind" = the VLM's verdict is NOT written to the CSV, so the
+  export  Sample a stratified, BLIND set of (output, trait) verdicts of judge.JUDGE_MODEL
+          (the judge `ingest` pairs labels with) to a CSV for a human to label. "Blind" = the VLM's verdict is NOT written to the CSV, so the
           labeller is not anchored to it (which would inflate kappa). Sampling balances
           across the VLM verdict categories per trait_class so kappa is not degenerate.
 
@@ -123,18 +123,62 @@ def parse_label_rows(rows):
     return labels, skipped
 
 
+def _rubric_traits(rubric):
+    """{trait_key: trait} for one TraitRubric, plus one message per part that cannot be read
+    and the keys of traits whose `expected` is unreadable. A traits_json that does not parse,
+    or is not a list, yields no traits and `None` for the keys: every verdict on it is
+    unreadable. An entry that is not an object or has no string key is named and skipped (no
+    verdict can be traced to it); the rubric's other traits are still read."""
+    where = f"trait rubric {rubric.id} ({rubric.taxon!r})"
+    try:
+        traits = json.loads(rubric.traits_json or "[]")
+    except ValueError as e:
+        return {}, [f"{where}: traits_json is not valid JSON ({e})"], None
+    if not isinstance(traits, list):
+        return {}, [f"{where}: traits_json is not a list ({type(traits).__name__})"], None
+    meta: dict[str, dict] = {}
+    problems: list[str] = []
+    bad_keys: set[str] = set()
+    for i, t in enumerate(traits):
+        if not isinstance(t, dict):
+            problems.append(f"{where}: trait {i} is not an object ({t!r})")
+            continue
+        key = t.get("key")
+        if not isinstance(key, str):
+            problems.append(f"{where}: trait {i} has no string 'key' ({key!r})")
+            continue
+        expected = t.get("expected", "")
+        if expected is not None and not isinstance(expected, str):
+            problems.append(f"{where}: trait {key!r} has a non-string 'expected' {expected!r}")
+            bad_keys.add(key)
+            continue
+        meta[key] = t
+    return meta, problems, bad_keys
+
+
 def _verdict_rows(db):
-    """Join every stored TraitVerdict to its rubric's expected/visual/taxon for that
-    trait_key, plus the on-disk contact-sheet path. Returns export-ready dicts."""
-    rubrics = {r.id: r for r in db.execute(select(TraitRubric)).scalars()}
+    """Join every TraitVerdict of judge.JUDGE_MODEL (the one judge `ingest` pairs labels
+    with) to its rubric's expected/visual/taxon for that trait_key, plus the on-disk
+    contact-sheet path. Returns (export-ready dicts, problems, n_unreadable): a verdict whose
+    rubric or trait cannot be read is left out and counted, and each unreadable part of a
+    rubric is named once in `problems`, so one bad rubric does not stop the export."""
     trait_meta: dict[int, dict[str, dict]] = {}
+    bad_keys_of: dict[int, set[str] | None] = {}
     taxon_of: dict[int, str] = {}
-    for rid, r in rubrics.items():
-        taxon_of[rid] = r.taxon
-        trait_meta[rid] = {t["key"]: t for t in json.loads(r.traits_json)}
+    problems: list[str] = []
+    for r in db.execute(select(TraitRubric)).scalars():
+        taxon_of[r.id] = r.taxon
+        trait_meta[r.id], rubric_problems, bad_keys_of[r.id] = _rubric_traits(r)
+        problems.extend(rubric_problems)
 
     rows = []
-    for v in db.execute(select(TraitVerdict)).scalars():
+    unreadable = 0
+    stmt = select(TraitVerdict).where(TraitVerdict.judge_model == judge.JUDGE_MODEL)
+    for v in db.execute(stmt).scalars():
+        bad_keys = bad_keys_of.get(v.rubric_id, set())
+        if bad_keys is None or v.trait_key in bad_keys:
+            unreadable += 1
+            continue
         meta = trait_meta.get(v.rubric_id, {}).get(v.trait_key, {})
         sheet = Path(config.ASSET_DIR) / "renders" / f"{v.output_id}_multi4.png"
         rows.append(
@@ -149,16 +193,26 @@ def _verdict_rows(db):
                 "vlm_verdict": v.verdict,
             }
         )
-    return rows
+    return rows, problems, unreadable
 
 
 def cmd_export(args):
     db = SessionLocal()
     try:
-        all_rows = _verdict_rows(db)
+        all_rows, problems, unreadable = _verdict_rows(db)
     finally:
         db.close()
-    classes = set(args.classes.split(",")) if args.classes else None
+    for msg in problems:
+        print(f"  ERROR: {msg}", file=sys.stderr)
+    if unreadable:
+        print(
+            f"  WARNING: {unreadable} verdicts left out of sampling: their rubric trait is "
+            "unreadable (named above).",
+            file=sys.stderr,
+        )
+    # Strip each name: "color, habit" must filter on habit, not on " habit" (which matches
+    # nothing). No names at all means no filter, as an empty --classes always has.
+    classes = {c.strip() for c in (args.classes or "").split(",") if c.strip()} or None
     judgeable = [r for r in all_rows if is_judgeable(r["expected"])]
     dropped = len(all_rows) - len(judgeable)
     exclude = (
@@ -171,10 +225,21 @@ def cmd_export(args):
         before = len(judgeable)
         judgeable = [r for r in judgeable if r["output_id"] not in exclude]
         excluded_n = before - len(judgeable)
+    if classes is not None:
+        unmatched_classes = sorted(classes - {r["trait_class"] for r in judgeable})
+        if unmatched_classes:
+            n = len(unmatched_classes)
+            print(
+                f"  WARNING: --classes named {n} class{'' if n == 1 else 'es'} with no "
+                f"judgeable verdicts: {', '.join(unmatched_classes)}",
+                file=sys.stderr,
+            )
     sample = stratified_sample(judgeable, per_class=args.per_class, classes=classes, seed=args.seed)
     missing = sum(1 for r in sample if not Path(r["contact_sheet"]).exists())
     out = Path(args.out)
-    with out.open("w", newline="") as f:
+    # UTF-8 whatever the locale: taxon names and literature quotes are not ASCII, and
+    # `ingest` reads the file back as UTF-8. No BOM: the label server reads it too.
+    with out.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
         for r in sample:
@@ -201,7 +266,9 @@ def cmd_export(args):
 
 
 def cmd_ingest(args):
-    with Path(args.csv).open(newline="") as f:
+    # utf-8-sig: a sheet saved from Excel ("CSV UTF-8") or many editors starts with a BOM,
+    # which would otherwise become part of the first header and hide the output_id column.
+    with Path(args.csv).open(newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
     labels, skipped = parse_label_rows(rows)
     if not labels:
