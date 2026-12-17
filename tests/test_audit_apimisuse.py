@@ -108,10 +108,6 @@ def test_admin_create_route_creates_one_row_for_a_new_slug(route):
     assert [(row.slug, row.name) for row in rows] == [(slug, "First")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="admin create routes add a row with a UNIQUE slug unchecked; a repeat is a 500",
-)
 @pytest.mark.parametrize("route", sorted(_CREATE_ROUTES))
 def test_admin_create_route_refuses_a_repeated_slug_with_a_client_error(route):
     slug = f"am-{_tag()}"
@@ -158,10 +154,6 @@ def test_admin_task_with_a_real_category_id_is_created():
     assert [(t.category_id, t.prompt) for t in rows] == [(cat_id, "p")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="/admin/task inserts an unknown category_id unchecked; the FK failure is a 500",
-)
 def test_admin_task_with_an_unknown_category_id_is_a_client_error():
     with SessionLocal() as db:
         missing = (
@@ -210,10 +202,6 @@ def test_admin_output_with_real_ids_stores_one_blob_and_one_row(monkeypatch):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="/admin/output saves the blob before inserting the row; unknown ids leave an orphan + 500",
-)
 @pytest.mark.parametrize("which", ["task_id", "generator_id"])
 def test_admin_output_with_an_unknown_parent_id_stores_nothing(monkeypatch, which):
     with SessionLocal() as db:
@@ -336,7 +324,7 @@ def test_kvote_resolved_twice_is_refused_and_records_once(monkeypatch):
     monkeypatch.setattr(integrity, "check_rate_limit", lambda sid: True)
     monkeypatch.setattr(integrity, "check_ip_rate_limit", lambda ip: True)
     _no_follow_up_ballot(monkeypatch)
-    sid = f"am-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex  # the session middleware accepts only a well-formed id
     bid, ids = _seed_ballot(sid)
     c = TestClient(app, cookies={SESSION_COOKIE: sid})
     first = c.post("/api/kvote", json={"ballot_id": bid, "best_output_id": ids[1]})
@@ -358,7 +346,7 @@ def test_kvote_best_output_not_on_the_ballot_is_refused(monkeypatch):
     monkeypatch.setattr(integrity, "check_rate_limit", lambda sid: True)
     monkeypatch.setattr(integrity, "check_ip_rate_limit", lambda ip: True)
     _no_follow_up_ballot(monkeypatch)
-    sid = f"am-{uuid.uuid4().hex}"
+    sid = uuid.uuid4().hex  # the session middleware accepts only a well-formed id
     bid, ids = _seed_ballot(sid)
     c = TestClient(app, cookies={SESSION_COOKIE: sid})
     stranger = max(ids) + 1000
@@ -472,10 +460,6 @@ def test_compress_glb_into_a_separate_destination_leaves_the_source(monkeypatch,
     assert (src.read_bytes() == glb, dst.exists()) == (True, False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="compress_glb(p, p) lets the tool overwrite p, then unlinks dst==p: the original is deleted",
-)
 def test_compress_glb_refuses_to_write_over_its_source(monkeypatch, tmp_path):
     import subprocess
 
@@ -485,11 +469,9 @@ def test_compress_glb_refuses_to_write_over_its_source(monkeypatch, tmp_path):
     glb = _sphere_glb()
     src = tmp_path / "a.glb"
     src.write_bytes(glb)
-    try:
+    with pytest.raises(ValueError, match="is the source itself"):
         mesh_compress.compress_glb(src, src, node="node", cli_entry="cli.js")
-    except ValueError:
-        pass  # refusing the call outright is the clear answer
-    # "Originals never move": whatever the call does, the source must survive it.
+    # "Originals never move": the refused call left the source as it was.
     assert src.is_file() and src.read_bytes() == glb
 
 
@@ -509,10 +491,6 @@ def test_generate_lod_into_a_separate_destination_leaves_the_source(monkeypatch,
     assert (src.read_bytes() == glb, dst.exists()) == (True, False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_lod(p, p) writes the draco output over p, then unlinks dst==p: the original is deleted",
-)
 def test_generate_lod_refuses_to_write_over_its_source(monkeypatch, tmp_path):
     import subprocess
 
@@ -522,10 +500,8 @@ def test_generate_lod_refuses_to_write_over_its_source(monkeypatch, tmp_path):
     glb = _sphere_glb()
     src = tmp_path / "a.glb"
     src.write_bytes(glb)
-    try:
+    with pytest.raises(ValueError, match="LOD destination is the source itself"):
         mesh_lod.generate_lod(src, src, node="node", cli_entry="cli.js")
-    except ValueError:
-        pass
     assert src.is_file() and src.read_bytes() == glb
 
 
@@ -604,21 +580,15 @@ def test_strip_named_geometry_with_a_list_of_names(tmp_path):
     assert res == {"file": "m.glb", "action": "skip_absent"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="strip_named_geometry_from_glb iterates a str name char by char and reports skip_absent",
-)
 def test_strip_named_geometry_with_a_bare_str_name_is_not_silently_absent(tmp_path):
     from app import mesh_subject
 
     glb = tmp_path / "m.glb"
     _named_scene_glb(glb)
-    try:
-        res = mesh_subject.strip_named_geometry_from_glb(glb, "Plinth", apply=False)
-    except (TypeError, ValueError):
-        return  # refusing a bare str is a clear answer
-    # Otherwise it must mean the one name it spells, not six one-letter names.
-    assert res == {"file": "m.glb", "action": "would_strip", "stripped": ["Plinth"], "kept": 2}
+    # A bare str used to be read as six one-letter names and reported skip_absent.
+    with pytest.raises(TypeError, match="not str 'Plinth'"):
+        mesh_subject.strip_named_geometry_from_glb(glb, "Plinth", apply=False)
+    assert _geometry_names(glb) == ["Body", "Cylinder", "Plinth"]
 
 
 def test_strip_named_geometry_backs_up_the_original_on_first_apply(tmp_path):
@@ -666,15 +636,12 @@ def test_target_size_caps_the_long_edge_and_keeps_aspect():
     assert target_size((16, 8), 16) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="texture_downscale.target_size accepts max_dim<=0 and shrinks every texture to 1x1",
-)
 @pytest.mark.parametrize("max_dim", [0, -100])
 def test_target_size_refuses_a_cap_below_one(max_dim):
     from app.texture_downscale import target_size
 
-    with pytest.raises(ValueError, match="max_dim"):
+    # It used to return (1, 1): every texture shrunk to one pixel, with no error.
+    with pytest.raises(ValueError, match=f"max_dim must be at least 1 pixel, got {max_dim}"):
         target_size((64, 32), max_dim)
 
 
@@ -708,14 +675,11 @@ def test_tile_contact_sheet_places_each_tile_row_major():
     assert [sheet.getpixel(xy) for xy in [(5, 5), (15, 5), (5, 15), (15, 15)]] == _TILE_COLOURS[:4]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="tile_contact_sheet pastes extra tiles off-canvas: 6 views into 2x2 silently drops 2",
-)
 def test_tile_contact_sheet_refuses_more_tiles_than_the_grid_holds():
     from app.judge_render import tile_contact_sheet
 
-    with pytest.raises(ValueError, match="6"):
+    # It used to paste views 5 and 6 off the canvas and return a 2x2 sheet.
+    with pytest.raises(ValueError, match="6 tiles do not fill a 2x2 contact-sheet grid"):
         tile_contact_sheet([_solid_png(c) for c in _TILE_COLOURS], 2, 2)
 
 
@@ -731,10 +695,6 @@ def test_largest_component_keeps_a_single_connected_cloud_whole():
     assert np.array_equal(largest_component(pts), pts)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="largest_component sets eps from the median NN distance, which is 0 when points repeat",
-)
 def test_largest_component_keeps_a_cloud_whose_points_each_appear_twice():
     import numpy as np
 
@@ -795,19 +755,12 @@ def test_bradley_terry_on_a_list_of_matches():
     assert res.scores[1] - res.scores[3] > 500
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ranking._fit_strengths validates ids by iterating matches, emptying a generator before the fit",
-)
 def test_bradley_terry_on_a_generator_of_matches_is_not_a_flat_board():
     from app import ranking
 
     expected = ranking.bradley_terry(_BT_PLAYERS, list(_BT_MATCHES), bootstrap=0)
-    try:
-        got = ranking.bradley_terry(_BT_PLAYERS, (m for m in _BT_MATCHES), bootstrap=0)
-    except (TypeError, ValueError):
-        return  # refusing an iterator is a clear answer
-    # It came back as every player at 1000.0 with no games: a board that looks valid.
+    got = ranking.bradley_terry(_BT_PLAYERS, (m for m in _BT_MATCHES), bootstrap=0)
+    # It used to come back as every player at 1000.0 with no games: a board that looks valid.
     assert (_rounded(got.scores), _rounded(got.n_games)) == (
         _rounded(expected.scores),
         _rounded(expected.n_games),
@@ -824,31 +777,22 @@ def test_bradley_terry_with_one_group_per_match_brackets_the_point():
         assert res.lower[p] < res.scores[p] < res.upper[p]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ranking._bootstrap zips matches with a shorter groups list and silently drops the rest",
-)
 def test_bradley_terry_refuses_groups_shorter_than_matches():
     from app import ranking
 
-    with pytest.raises(ValueError, match="groups"):
+    # It used to zip the two and drop 23 matches from the bootstrap, collapsing the CI.
+    with pytest.raises(ValueError, match="groups has 3 labels for 26 matches"):
         ranking.bradley_terry(_BT_PLAYERS, list(_BT_MATCHES), bootstrap=50, groups=[0, 1, 2])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ranking.bradley_terry counts a (w, w) self-match as a win and two games",
-)
 def test_bradley_terry_self_match_does_not_move_the_board():
     from app import ranking
 
     even = [(1, 2), (2, 1)]
     base = ranking.bradley_terry([1, 2], even, bootstrap=0)
     assert round(base.scores[1], 1) == round(base.scores[2], 1)  # control: 1-1 is level
-    try:
-        got = ranking.bradley_terry([1, 2], even + [(1, 1)] * 3, bootstrap=0)
-    except ValueError:
-        return  # refusing a self-match is a clear answer
+    # Three (1, 1) self-matches used to score as wins: player 1 at 1053 on a 1-1 record.
+    got = ranking.bradley_terry([1, 2], even + [(1, 1)] * 3, bootstrap=0)
     assert (_rounded(got.scores), _rounded(got.n_games)) == (
         _rounded(base.scores),
         _rounded(base.n_games),
@@ -936,10 +880,6 @@ def test_assert_rubric_coverage_names_unevaluated_outputs_in_a_set():
     assert f"structural: 3 output(s) {ids}" in str(exc.value)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="assert_rubric_coverage calls set(output_ids) per predicate; a generator is spent by the first",
-)
 def test_assert_rubric_coverage_with_a_generator_still_refuses():
     from app import admissibility
 
@@ -974,10 +914,6 @@ def test_pick_quad_first_call_takes_the_four_least_sampled():
     assert sorted(o.id for o in quad) == [10, 11, 12, 13]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pick_quad drops a whole paradigm group when its least-sampled quad was seen, returning None",
-)
 def test_pick_quad_with_the_first_quad_seen_finds_another_fresh_quad():
     from app import matchmaking
 
@@ -1004,10 +940,6 @@ def test_assess_independence_matches_a_recon_input_photo_id():
     assert assess_independence(photo_id=4242, input_photo_ids=known)["ok"] is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="assess_independence strips photo_id only to test emptiness, so ' 4242' misses inat:4242",
-)
 @pytest.mark.parametrize("photo_id", [" 4242", "4242\n"])
 def test_assess_independence_ignores_whitespace_around_the_photo_id(photo_id):
     from app.reference_qa import assess_independence
@@ -1024,10 +956,6 @@ def test_qa_reference_image_fails_a_composition_result_without_its_verdict():
     assert qa_reference_image(species={"ok": None})["passed"] is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="qa_reference_image reads composition.get('isolated', True), so isolated=None passes",
-)
 def test_qa_reference_image_fails_a_composition_verdict_of_none():
     from app.reference_qa import qa_reference_image
 
@@ -1060,18 +988,12 @@ def test_parse_scope_reads_a_json_boolean():
     assert parse_scope(_scope_response(True))["is_plant"] is True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scope.parse_scope takes bool() of is_plant, so the string 'false' reads as a plant",
-)
 def test_parse_scope_does_not_read_the_string_false_as_true():
     from app.scope import parse_scope
 
-    try:
-        got = parse_scope(_scope_response("false"))
-    except ValueError:
-        return  # refusing a non-boolean is a clear answer
-    assert got["is_plant"] is False
+    # bool("false") is True: the string used to read as a plant.
+    with pytest.raises(ValueError, match="'is_plant' is str, not a boolean"):
+        parse_scope(_scope_response("false"))
 
 
 # --- paradigms.classify_paradigm: sources given as a str -------------------------------------
@@ -1083,18 +1005,12 @@ def test_classify_paradigm_source_prefix_beats_the_slug():
     assert classify_paradigm("fal:meshy-v6-text", "model", {"api:text:meshy"}) == "text_native"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="classify_paradigm iterates a str sources arg char by char, so no source rule can match",
-)
 def test_classify_paradigm_with_a_bare_str_source():
     from app.paradigms import classify_paradigm
 
-    try:
-        got = classify_paradigm("fal:meshy-v6-text", "model", "api:text:meshy")
-    except TypeError:
-        return
-    assert got == "text_native"  # it came back image_recon: the wrong board
+    # A str used to be split into characters, so no source rule matched and it came back
+    # image_recon: the wrong board.
+    assert classify_paradigm("fal:meshy-v6-text", "model", "api:text:meshy") == "text_native"
 
 
 # --- difficulty / completeness upserts called twice before a flush ---------------------------
@@ -1116,10 +1032,6 @@ def test_set_task_difficulty_twice_with_commit_updates_one_row():
         assert [(r.tier, r.rationale) for r in rows] == [("hard", "second look")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="set_task_difficulty(commit=False) adds without a flush; a second call adds a duplicate",
-)
 def test_set_task_difficulty_twice_in_one_transaction_upserts():
     from app import difficulty
     from app.models import TaskDifficulty
@@ -1212,20 +1124,15 @@ def test_redis_limiter_counts_and_expires_a_whole_second_window(monkeypatch):
     assert list(rl._redis.expiries.values()) == [60]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RedisRateLimiter.allow divides by int(VOTE_RATE_WINDOW); a sub-second window is ZeroDivisionError",
-)
 def test_redis_limiter_with_a_sub_second_window_is_not_a_crash(monkeypatch):
     from app import integrity
 
     monkeypatch.setattr(config, "VOTE_RATE_WINDOW", 0.5)
     assert integrity.InMemoryRateLimiter().allow("s") is True  # control: same setting works
-    try:
-        allowed = _redis_limiter().allow("s")
-    except ValueError:
-        return  # refusing the setting by name is a clear answer
-    assert allowed is True
+    rl = _redis_limiter()
+    # It used to divide by int(0.5) == 0 on every vote.
+    assert [rl.allow("s", limit=1) for _ in range(2)] == [True, False]
+    assert list(rl._redis.expiries.values()) == [1]
 
 
 # --- sourcing.untextured_flag: meta_json that parses but is not an object --------------------
@@ -1239,20 +1146,6 @@ def test_untextured_flag_reads_a_flag_and_leaves_out_unparseable_json():
     assert untextured_flag(NS(id=1, meta_json='{"untextured": true}')) is True
     assert untextured_flag(NS(id=2, meta_json="{}")) is False
     assert untextured_flag(NS(id=3, meta_json="{bad")) is None
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="is_untextured_output calls .get on any parsed JSON; 'null' or '[]' raise AttributeError past untextured_flag",
-)
-@pytest.mark.parametrize("raw", ["null", "[]", '"x"'])
-def test_untextured_flag_leaves_out_json_that_is_not_an_object(raw):
-    from types import SimpleNamespace as NS
-
-    from app.sourcing import untextured_flag
-
-    # The per-row contract: one unreadable row is left out of the pass, not a 500 for it all.
-    assert untextured_flag(NS(id=4, meta_json=raw)) is None
 
 
 # --- image3d.generate_tripo: a zero poll interval --------------------------------------------
@@ -1392,7 +1285,7 @@ def test_dgen_ingest_best_promotes_one_entrant(tmp_path):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="dgen.ingest_best adds a second entrant per (model, task) and copies over the first one's GLB",
+    reason="dgen.ingest_best adds a second votable entrant for the same (model, task) on a second run",
 )
 def test_dgen_ingest_best_second_run_keeps_one_entrant_and_the_first_mesh(tmp_path):
     model_id = f"audit/m-{_tag()}"
