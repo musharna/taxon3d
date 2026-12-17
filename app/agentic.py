@@ -14,11 +14,12 @@ import tempfile
 import time
 from pathlib import Path
 
+from .commission import _SECRET_ENV_EXACT as _SECRET_EXACT
+from .commission import _SECRET_ENV_MARKERS as _SECRET_MARKERS
 from .commission import build_prompt, extract_script
 from .organ_inventory import inventory_for
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-_SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 # Trusted (our own) headless render: import the GLB at IN_GLB, frame all mesh geometry with a
 # 3/4 camera + sun over a dark world, render a 512² PNG to OUT_PNG. Uses Blender's default engine.
@@ -55,7 +56,13 @@ bpy.ops.render.render(write_still=True)
 
 
 def _render_env(in_glb: str, out_png: str) -> dict:
-    env = {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in _SECRET_MARKERS)}
+    """The render child's environment: the parent's minus every name the generation sandbox drops
+    (commission._sandbox_env), since it imports a GLB a model authored, plus IN_GLB and OUT_PNG."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in _SECRET_EXACT and not any(m in k.upper() for m in _SECRET_MARKERS)
+    }
     env["IN_GLB"] = in_glb
     env["OUT_PNG"] = out_png
     return env
@@ -63,21 +70,29 @@ def _render_env(in_glb: str, out_png: str) -> dict:
 
 def render_glb_png(glb_path, *, blender_bin: str = "blender", timeout_s: int = 120) -> bytes:
     """Headless-Blender render of a GLB to PNG bytes (3/4 view, 512²). Raises RuntimeError on
-    any failure (non-zero exit, missing/empty output)."""
+    any failure (non-zero exit, missing/empty output, a Blender that hangs or cannot be started).
+    Blender's output is decoded with replacement, so a byte that is not UTF-8 cannot lose a render
+    that finished."""
     glb_path = str(glb_path)
     with tempfile.TemporaryDirectory() as td:
         script = Path(td) / "render.py"
         script.write_text(RENDER_SCRIPT)
         out_png = Path(td) / "out.png"
         cmd = [blender_bin, "--background", "--python", str(script)]
-        proc = subprocess.run(
-            cmd,
-            env=_render_env(glb_path, str(out_png)),
-            cwd=td,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                env=_render_env(glb_path, str(out_png)),
+                cwd=td,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"render failed: blender did not finish within {timeout_s}s") from e
+        except OSError as e:
+            raise RuntimeError(f"render failed: cannot execute {blender_bin!r}: {e}") from e
         if proc.returncode != 0 or not out_png.exists() or out_png.stat().st_size == 0:
             raise RuntimeError(f"render failed: rc={proc.returncode} {proc.stderr[-500:]}")
         return out_png.read_bytes()
@@ -204,63 +219,85 @@ def agentic_generate(
     render, dispatch or sandbox failure raises and records nothing, so the pair stays retryable."""
     from .models import ModelOutput
 
-    gen = get_or_create_agentic_generator(db, model_id)
-    if db.query(ModelOutput).filter_by(task_id=task_id, generator_id=gen.id).first() is not None:
-        return {"status": "skipped_exists", "model_id": model_id, "task_id": task_id}
+    # On ANY exception, roll the session back and remove the GLB this call copied. A failed
+    # flush or commit (a locked SQLite file, a Postgres column width) otherwise leaves the
+    # caller's session refusing every later statement, so generate_agentic's batch, which
+    # catches the error and goes on, failed every pair after it; the generator this call
+    # flushed would be committed by the next pair with no output; and the copied GLB would sit
+    # in the asset dir with no row.
+    copied = None
+    try:
+        gen = get_or_create_agentic_generator(db, model_id)
+        if (
+            db.query(ModelOutput).filter_by(task_id=task_id, generator_id=gen.id).first()
+            is not None
+        ):
+            return {"status": "skipped_exists", "model_id": model_id, "task_id": task_id}
 
-    with tempfile.TemporaryDirectory() as td:
-        # iteration 0
-        script = extract_script(complete_fn(build_prompt(species, common)))
-        run = run_fn(script, str(Path(td) / "iter0.glb"))
-        if run.get("status") != "ok" or not run.get("glb_path"):
-            return {"status": run.get("status", "error"), "model_id": model_id, "task_id": task_id}
-        best_path = run["glb_path"]
-        iter_vertices = [run.get("mesh_stats", {}).get("vertices", 0)]
-
-        # revise iterations. A model's bad revision comes back as a run-dict status and is
-        # handled below. An EXCEPTION here is ours: the renderer, the vision dispatch, or the
-        # sandbox (HarnessError). It propagates and nothing is recorded, as in
-        # commission.run_batch: recording the one-shot as this model's agentic result would
-        # also burn the pair, since a re-run returns `skipped_exists`.
-        for i in range(1, n_iters):
-            png = render_fn(best_path)
-            new_script = extract_script(vision_fn(critique_prompt(species, common), png))
-            run2 = run_fn(new_script, str(Path(td) / f"iter{i}.glb"))
-            if run2.get("status") == "ok" and run2.get("glb_path"):
-                best_path = run2["glb_path"]
-                iter_vertices.append(run2.get("mesh_stats", {}).get("vertices", 0))
-
-        rel = Path("agentic") / f"{gen.slug}_{task_id}.glb"
-        dst = Path(asset_dir) / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        # best_path is a run_fn output. In production run_fn is commission.run_bpy,
-        # which strips a stray scenery ground/floor plane (app.mesh_subject) before
-        # returning — so the copied artifact inherits that guard. A run_fn that does
-        # NOT strip (a test double) would let a floor reach dst; strip here too if
-        # that ever becomes a real path.
-        shutil.copyfile(best_path, dst)
-        out = ModelOutput(
-            task_id=task_id,
-            generator_id=gen.id,
-            title=f"{model_id} (agentic)",
-            asset_path=str(rel),
-            asset_format="glb",
-            source=f"agentic:{model_id}",
-            meta_json=json.dumps(
-                {
+        with tempfile.TemporaryDirectory() as td:
+            # iteration 0
+            script = extract_script(complete_fn(build_prompt(species, common)))
+            run = run_fn(script, str(Path(td) / "iter0.glb"))
+            if run.get("status") != "ok" or not run.get("glb_path"):
+                return {
+                    "status": run.get("status", "error"),
                     "model_id": model_id,
-                    "modality": "agentic",
-                    "n_iterations": len(iter_vertices),
-                    "iter_vertices": iter_vertices,
+                    "task_id": task_id,
                 }
-            ),
-        )
-        db.add(out)
-        db.commit()
-        return {
-            "status": "ok",
-            "model_id": model_id,
-            "task_id": task_id,
-            "n_iterations": len(iter_vertices),
-            "output_id": out.id,
-        }
+            best_path = run["glb_path"]
+            iter_vertices = [run.get("mesh_stats", {}).get("vertices", 0)]
+
+            # revise iterations. A model's bad revision comes back as a run-dict status and is
+            # handled below. An EXCEPTION here is ours: the renderer, the vision dispatch, or the
+            # sandbox (HarnessError). It propagates and nothing is recorded, as in
+            # commission.run_batch: recording the one-shot as this model's agentic result would
+            # also burn the pair, since a re-run returns `skipped_exists`.
+            for i in range(1, n_iters):
+                png = render_fn(best_path)
+                new_script = extract_script(vision_fn(critique_prompt(species, common), png))
+                run2 = run_fn(new_script, str(Path(td) / f"iter{i}.glb"))
+                if run2.get("status") == "ok" and run2.get("glb_path"):
+                    best_path = run2["glb_path"]
+                    iter_vertices.append(run2.get("mesh_stats", {}).get("vertices", 0))
+
+            rel = Path("agentic") / f"{gen.slug}_{task_id}.glb"
+            dst = Path(asset_dir) / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            # best_path is a run_fn output. In production run_fn is commission.run_bpy,
+            # which strips a stray scenery ground/floor plane (app.mesh_subject) before
+            # returning — so the copied artifact inherits that guard. A run_fn that does
+            # NOT strip (a test double) would let a floor reach dst; strip here too if
+            # that ever becomes a real path.
+            shutil.copyfile(best_path, dst)
+            copied = dst
+            out = ModelOutput(
+                task_id=task_id,
+                generator_id=gen.id,
+                title=f"{model_id} (agentic)",
+                asset_path=str(rel),
+                asset_format="glb",
+                source=f"agentic:{model_id}",
+                meta_json=json.dumps(
+                    {
+                        "model_id": model_id,
+                        "modality": "agentic",
+                        "n_iterations": len(iter_vertices),
+                        "iter_vertices": iter_vertices,
+                    }
+                ),
+            )
+            db.add(out)
+            db.commit()
+            copied = None  # the row now names this file: a later error must not remove it
+            return {
+                "status": "ok",
+                "model_id": model_id,
+                "task_id": task_id,
+                "n_iterations": len(iter_vertices),
+                "output_id": out.id,
+            }
+    except BaseException:
+        db.rollback()
+        if copied is not None:
+            copied.unlink(missing_ok=True)
+        raise

@@ -8,8 +8,13 @@ a backend is a config switch; the ingestion/serving code never changes.
 from __future__ import annotations
 
 import abc
+import errno
 import functools
-from pathlib import Path
+import os
+import stat
+import uuid
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 from . import config
 
@@ -36,9 +41,21 @@ _CONTENT_TYPES = {
 }
 
 
+# What Path.is_file() treats as "no such file" rather than an error (pathlib._ignore_error).
+_ABSENT_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+
+
 def content_type_for(rel_path: str) -> str:
-    ext = rel_path.rsplit(".", 1)[-1].lower()
+    # The extension of the LAST segment only. A key with no dot anywhere is extensionless:
+    # splitting the whole key would read `json` (the file name) as the extension `json`.
+    name = rel_path.rsplit("/", 1)[-1]
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     return _CONTENT_TYPES.get(ext, "application/octet-stream")
+
+
+def _url_path(key: str) -> str:
+    """A key as a URL path: `#`, `?` and `%` would otherwise end or rewrite it in the browser."""
+    return quote(key, safe="/")
 
 
 class StorageBackend(abc.ABC):
@@ -79,23 +96,75 @@ class LocalStorageBackend(StorageBackend):
         self.root = Path(root)
         self.url_prefix = url_prefix.rstrip("/")
 
+    def _path(self, rel_path: str) -> Path | None:
+        """The file a key names under the root, or None when it names nothing there.
+
+        `root / key` is not containment: an absolute key replaces the root outright and `..`
+        climbs out of it. Such a key cannot be an object of THIS store (S3 treats it as a
+        literal key it was never given), so it is refused here, lexically. `..` is refused
+        wherever it sits rather than resolved, because resolving it on paper and on disk
+        disagree once a directory on the way is a symlink.
+        """
+        p = PurePosixPath(rel_path)
+        if p.is_absolute() or not p.parts or ".." in p.parts:
+            return None
+        return self.root.joinpath(*p.parts)
+
+    def _require(self, rel_path: str) -> Path:
+        p = self._path(rel_path)
+        if p is None:
+            raise ValueError(
+                f"storage key {rel_path!r} does not name a file under {self.root}: "
+                "keys are relative, non-empty and contain no '..'"
+            )
+        return p
+
     def save(self, rel_path: str, data: bytes) -> None:
-        dest = self.root / rel_path
+        """Write the whole object or nothing.
+
+        Written to a sibling temp file and renamed over the key, so a write that fails part
+        way (disk full, a size limit, a crash) never leaves a truncated object that exists()
+        reports as present, nor destroys the version it was replacing. The temp file is
+        created 0o666 under the umask, the same mode `Path.write_bytes` gives, and its name has
+        a fixed length so a file name that fits NAME_MAX still fits with the temp name.
+        """
+        dest = self._require(rel_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        tmp = dest.with_name(f".tmp-{uuid.uuid4().hex}")
+        try:
+            with open(tmp, "xb") as f:
+                f.write(data)
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def url_for(self, rel_path: str) -> str:
-        return f"{self.url_prefix}/{rel_path}"
+        return f"{self.url_prefix}/{_url_path(rel_path)}"
 
     def read(self, rel_path: str) -> bytes:
-        return (self.root / rel_path).read_bytes()
+        return self._require(rel_path).read_bytes()
 
     def exists(self, rel_path: str) -> bool:
-        return (self.root / rel_path).is_file()
+        p = self._path(rel_path)
+        return p is not None and p.is_file()
 
     def size(self, rel_path: str) -> int | None:
-        p = self.root / rel_path
-        return p.stat().st_size if p.is_file() else None
+        # One stat, not is_file() then stat(): a delete between the two raised out of a call
+        # whose contract for an absent object is None. The errors read as absent are the ones
+        # is_file() reads as "not a file"; anything else (EACCES, EIO) still raises.
+        p = self._path(rel_path)
+        if p is None:
+            return None
+        try:
+            st = p.stat()
+        except ValueError:  # an embedded NUL: no file can have that name
+            return None
+        except OSError as e:
+            if e.errno in _ABSENT_ERRNOS:
+                return None
+            raise
+        return st.st_size if stat.S_ISREG(st.st_mode) else None
 
 
 class S3StorageBackend(StorageBackend):
@@ -137,7 +206,7 @@ class S3StorageBackend(StorageBackend):
     def url_for(self, rel_path: str) -> str:
         key = self._key(rel_path)
         if self.public_base_url:
-            return f"{self.public_base_url}/{key}"
+            return f"{self.public_base_url}/{_url_path(key)}"
         return self._s3.generate_presigned_url(
             "get_object",
             Params={"Bucket": self.bucket, "Key": key},

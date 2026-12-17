@@ -75,8 +75,10 @@ def ingest_partcrafter(
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_variant": {}}
-    for path, n_parts in list(items):
+    for item in list(items):
         try:
+            # Unpacked inside the guard: a malformed entry is that item's error, not the batch's.
+            path, n_parts = item
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
@@ -152,6 +154,7 @@ def main() -> int:
     import argparse
     import json
     import os
+    import shutil
     import subprocess
     import tempfile
 
@@ -187,82 +190,101 @@ def main() -> int:
     if not args.image:
         args.image = str(repo / crop["image"])
 
-    pc_dir, pc_py, blender = Path(args.pc_dir), Path(args.pc_python), Path(args.blender)
+    # Absolute before anything is checked: the inference runs with cwd=pc_dir, and a child resolves
+    # a relative executable, --image_path and PYTHONPATH entry against that cwd, not the directory
+    # these checks looked in. absolute(), not resolve(): a venv's bin/python is a symlink to the
+    # base interpreter, and following it would leave the env (CUDA_HOME is derived from it).
+    pc_dir, pc_py = Path(args.pc_dir).absolute(), Path(args.pc_python).absolute()
+    blender, image = Path(args.blender).absolute(), Path(args.image).absolute()
     if not pc_py.exists():
         print(f"PartCrafter env python not found: {pc_py} — set PARTCRAFTER_PYTHON")
         return 1
-    if not Path(args.image).exists():
-        print(f"reference image missing: {args.image}")
+    if not image.exists():
+        print(f"reference image missing: {image}")
         return 1
 
     work = Path(tempfile.mkdtemp(prefix="partcrafter_"))
     env = {**os.environ, "PYTHONPATH": str(pc_dir), "CUDA_HOME": str(pc_py.parent.parent)}
-    try:
-        subprocess.run(
-            [
-                str(pc_py),
-                "scripts/inference_partcrafter.py",
-                "--image_path",
-                args.image,
-                "--num_parts",
-                str(args.num_parts),
-                "--tag",
-                tag,
-                "--rmbg",
-                "--output_dir",
-                str(work),
-            ],
-            cwd=str(pc_dir),
-            check=True,
-            timeout=1200,
-            env=env,
-        )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-        print(f"  PartCrafter inference failed: {e}")
-        return 1
-    raw = work / tag / "object.glb"
-    if not raw.exists():
-        print(f"no object.glb produced at {raw}")
-        return 1
-
-    glb = work / f"{tag}_decimated.glb"
-    if blender.exists():
-        script = work / "dec.py"
-        script.write_text(_DECIMATE)
+    try:  # the work dir holds the full-res and decimated GLBs; its bytes are stored by ingest
         try:
             subprocess.run(
                 [
-                    str(blender),
-                    "-b",
-                    "-P",
-                    str(script),
-                    "--",
-                    json.dumps({"src": str(raw), "out": str(glb), "max_faces": 60000}),
+                    str(pc_py),
+                    "scripts/inference_partcrafter.py",
+                    "--image_path",
+                    str(image),
+                    "--num_parts",
+                    str(args.num_parts),
+                    "--tag",
+                    tag,
+                    "--rmbg",
+                    "--output_dir",
+                    str(work),
                 ],
+                cwd=str(pc_dir),
                 check=True,
-                timeout=300,
+                timeout=1200,
+                env=env,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-            print(f"  Blender decimate failed: {e}")
+            print(f"  PartCrafter inference failed: {e}")
             return 1
-    else:
-        print(f"  Blender not found at {blender} — ingesting full-res")
-        glb = raw  # no Blender → ingest full-res
+        raw = work / tag / "object.glb"
+        if not raw.exists():
+            print(f"no object.glb produced at {raw}")
+            return 1
 
-    db = SessionLocal()
-    try:
-        report = ingest_partcrafter(
-            db,
-            [(str(glb), args.num_parts)],
-            to_glb=lambda p: Path(p).read_bytes(),
-            score_fn=None if args.no_score else recon_service.score_and_store,
-            variant=args.crop,
-            task_title=crop["task_title"],
-        )
-        print(report)
+        glb = work / f"{tag}_decimated.glb"
+        if blender.exists():
+            script = work / "dec.py"
+            script.write_text(_DECIMATE)
+            try:
+                subprocess.run(
+                    [
+                        str(blender),
+                        "-b",
+                        # Blender exits 0 when a -P script raises unless this precedes -P, so
+                        # check=True alone never saw a failed import or export.
+                        "--python-exit-code",
+                        "1",
+                        "-P",
+                        str(script),
+                        "--",
+                        json.dumps({"src": str(raw), "out": str(glb), "max_faces": 60000}),
+                    ],
+                    check=True,
+                    timeout=300,
+                )
+            except (
+                subprocess.CalledProcessError,
+                subprocess.TimeoutExpired,
+                FileNotFoundError,
+            ) as e:
+                print(f"  Blender decimate failed: {e}")
+                return 1
+            if not glb.is_file():
+                print(f"  Blender decimate failed: no {glb.name} written")
+                return 1
+        else:
+            print(f"  Blender not found at {blender} — ingesting full-res")
+            glb = raw  # no Blender → ingest full-res
+
+        db = SessionLocal()
+        try:
+            report = ingest_partcrafter(
+                db,
+                [(str(glb), args.num_parts)],
+                to_glb=lambda p: Path(p).read_bytes(),
+                score_fn=None if args.no_score else recon_service.score_and_store,
+                variant=args.crop,
+                task_title=crop["task_title"],
+            )
+            print(report)
+        finally:
+            db.close()
+        return 0
     finally:
-        db.close()
-    return 0
+        shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":

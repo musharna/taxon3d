@@ -71,8 +71,9 @@ def ingest_agrigen(
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_variant": {}}
     for path in list(glb_paths)[:limit]:
-        asset_id = Path(path).stem
+        asset_id = path
         try:
+            asset_id = Path(path).stem
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
@@ -87,12 +88,14 @@ def ingest_agrigen(
                 task_id=task.id,
                 generator_slug="agrigen",
                 generator_name="AgriGen",
+                # Passed here, not assigned afterwards: register_output classifies the generator's
+                # paradigm from it, and the slug "agrigen" alone matches no rule.
+                source="procedural:agrigen",
                 data=glb,
                 ext="glb",
                 title=asset_id,
                 meta=meta,
             )
-            out.source = "procedural:agrigen"
             out.license = AGRIGEN_LICENSE
             out.attribution = f"{attribution} [{variant}]"
             out.external_url = None  # internal generator: hosted locally, no external link
@@ -122,12 +125,7 @@ def ingest_agrigen(
 def main() -> int:
     import argparse
     import os
-    import subprocess
     import tempfile
-
-    from app import recon_service
-    from app.database import SessionLocal
-    from scripts.agrigen_glb import recolor_leaves, reorient_upright
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -156,7 +154,19 @@ def main() -> int:
         print(f"AgriGen venv python not found: {venv_py} — install AgriGen's backend venv first")
         return 1
 
-    out_dir = tempfile.mkdtemp(prefix="agrigen_")
+    # The GLBs only live until register_output has copied them into storage.
+    with tempfile.TemporaryDirectory(prefix="agrigen_") as out_dir:
+        return _generate_and_ingest(args, crop, caveat, venv_py, runner, backend, out_dir)
+
+
+def _generate_and_ingest(args, crop, caveat, venv_py, runner, backend, out_dir) -> int:
+    import os
+    import subprocess
+
+    from app import recon_service
+    from app.database import SessionLocal
+    from scripts.agrigen_glb import recolor_leaves, reorient_upright
+
     glbs = []
     env = {**os.environ, "PYTHONPATH": str(backend)}
     for seed in range(args.n):
@@ -168,12 +178,17 @@ def main() -> int:
                 timeout=600,
                 env=env,
             )
-            if Path(glb).exists():
-                glbs.append(glb)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
+        # OSError, not just FileNotFoundError: an interpreter that exists but cannot be executed
+        # (PermissionError) is this seed's failure too, not the run's.
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
             print(f"  agrigen seed {seed} failed: {e}")
+            continue
+        if Path(glb).exists():
+            glbs.append(glb)
+        else:
+            print(f"  agrigen seed {seed} exited 0 but wrote no {glb}")
     if not glbs:
-        print(f"no .glb produced under {out_dir}")
+        print(f"no .glb produced for any of {args.n} seed(s)")
         return 1
 
     def to_glb(path: str) -> bytes:
@@ -194,6 +209,7 @@ def main() -> int:
             task_title=crop["task_title"],
             attribution=crop["attribution"],
             caveat=caveat or None,
+            limit=len(glbs),  # every seed asked for with -n, not ingest_agrigen's default 10
         )
         print(report)
     finally:

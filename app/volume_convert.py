@@ -36,7 +36,14 @@ def _load_volume(src_path: str) -> tuple[np.ndarray, tuple[float, float, float]]
         # order tifffile's own sequence reader takes them: by name, each run of digits read as a
         # number (s2 before s10). Sorted as text first, so that names which tie (s01, s1) keep
         # one order instead of whatever order the disk lists them in.
-        names = sorted(f.name for f in p.glob("*") if f.name.lower().endswith((".tif", ".tiff")))
+        # A sub-directory is never a slice, whatever its name. Anything else that is named like
+        # one is read, a broken link included: leaving a slice out would stack the rest as if it
+        # had never been taken.
+        names = sorted(
+            f.name
+            for f in p.glob("*")
+            if f.name.lower().endswith((".tif", ".tiff")) and not f.is_dir()
+        )
         slices = [p / name for name in tifffile.natural_sorted(names)]
         if not slices:
             raise VolumeConvertError(f"{src_path}: no .tif/.tiff slices in directory")
@@ -64,17 +71,36 @@ def _load_volume(src_path: str) -> tuple[np.ndarray, tuple[float, float, float]]
             raise VolumeConvertError(
                 f"{src_path}: expected a 3-D NIfTI volume, got shape {vol.shape}"
             )
-        return vol, tuple(float(z) for z in zooms)  # one zoom per axis, so three
+        spacing = tuple(float(z) for z in zooms)  # one zoom per axis, so three
+        # nibabel repairs a zero or negative voxel size as it loads the header, not a NaN or an
+        # infinite one. Marching cubes would scale the surface by it, and the GLB's JSON would
+        # carry NaN or Infinity, which is not JSON: no viewer could open it.
+        if not all(np.isfinite(spacing)):
+            raise VolumeConvertError(
+                f"{src_path}: voxel sizes {spacing} in the NIfTI header are not finite"
+            )
+        return vol, spacing
     if suffixes.endswith(".tif") or suffixes.endswith(".tiff"):
         import tifffile
 
         try:
-            vol = np.asarray(tifffile.imread(src_path), dtype=np.float32)
+            # What tifffile.imread reads (the first series), with the axes tifffile gives it.
+            with tifffile.TiffFile(src_path) as tif:
+                axes = tif.series[0].axes
+                vol = np.asarray(tif.asarray(), dtype=np.float32)
         except Exception as e:  # noqa: BLE001
             raise VolumeConvertError(f"{src_path}: unreadable TIFF: {e}") from e
         if vol.ndim != 3:
             raise VolumeConvertError(
                 f"{src_path}: expected a 3-D TIFF stack, got shape {vol.shape}"
+            )
+        if axes.endswith("S"):
+            # A 2-D colour image (rows, columns, RGB[A]) has three axes too, but its last one is
+            # the colour of each pixel, not a column of voxels. The slice-directory reader
+            # refuses colour slices the same way, by their shape.
+            raise VolumeConvertError(
+                f"{src_path}: expected a 3-D greyscale TIFF stack, "
+                f"got a colour image of shape {vol.shape}"
             )
         return vol, (1.0, 1.0, 1.0)
     raise VolumeConvertError(
@@ -98,7 +124,8 @@ def volume_to_glb(
     max_faces: quadric-decimate above this budget so the GLB stays web-viable. At least 1.
     step_size: marching-cubes downsample stride (>1 for very large volumes).
 
-    Raises VolumeConvertError on unsupported format, unreadable/flat volume, or empty surface.
+    Raises VolumeConvertError on unsupported format, unreadable/flat volume, NaN voxels or voxel
+    sizes, a 2-D colour TIFF, or empty surface.
     """
     from skimage import filters, measure
 
@@ -109,6 +136,14 @@ def volume_to_glb(
         raise VolumeConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
 
     vol, spacing = _load_volume(src_path)
+    # NaN compares false with everything, so it makes min() and max() NaN: no threshold could
+    # pass the range check below, and Otsu's histogram has no range. Said here, for what it is.
+    n_nan = int(np.count_nonzero(np.isnan(vol)))
+    if n_nan:
+        raise VolumeConvertError(
+            f"{src_path}: {n_nan} of {vol.size} voxels are NaN, "
+            "so no iso-level can be placed among them"
+        )
     if vol.size == 0 or float(vol.min()) == float(vol.max()):
         raise VolumeConvertError(f"{src_path}: flat/empty volume, no surface to extract")
 

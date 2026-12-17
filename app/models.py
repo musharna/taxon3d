@@ -26,7 +26,15 @@ from .database import Base
 
 
 def _utcnow() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    """Now, as the NAIVE UTC datetime every timestamp column here stores.
+
+    The columns are plain `DateTime` (no timezone) and every reader takes a naive value as UTC,
+    so the default must produce exactly that. An aware value made a row written in this session
+    unorderable against the same rows read back (TypeError), and on Postgres psycopg binds it
+    as `timestamptz`, which the server casts into the column in its session TimeZone, so a
+    server not set to UTC stored local wall time.
+    """
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
 
 class Category(Base):

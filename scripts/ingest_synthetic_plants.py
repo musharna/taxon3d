@@ -15,7 +15,13 @@ is stored, displayed, and then never served for voting. There is no majority cas
 to either: the docstring above says the recon bake-off GLBs are deliberately reused here
 alongside genuinely generated plants, so any default would silently file half the corpus onto
 the wrong board. Every GLB in one run is assumed to share a paradigm; ingest separate runs per
-paradigm if a directory mixes them.
+paradigm if a directory mixes them. A generator that already carries a different paradigm
+keeps it (see ingest.upsert_generator); the run names each such generator.
+
+Each GLB is registered and committed on its own. One that cannot be read or is refused
+(unparseable, no geometry, a corrupt row in its way) is reported as FAIL and the rest of the
+directory is still ingested; the run then exits 1. Names that do not parse, or name no
+synthetic-plants species, are SKIPped as before and do not change the exit code.
 """
 
 from __future__ import annotations
@@ -55,36 +61,64 @@ def main() -> int:
 
     init_db()
     db = SessionLocal()
-    seed.seed_synthetic_plants(db)  # idempotent — ensure the scope exists
-    db.commit()
+    try:
+        seed.seed_synthetic_plants(db)  # idempotent — ensure the scope exists
+        db.commit()
 
-    n = 0
-    for path in sorted(glob.glob(os.path.join(args.dir, "*.glb"))):
-        base = os.path.basename(path)[: -len(".glb")]
-        parsed = parse_bakeoff_name(base)
-        if parsed is None:
-            print(f"  SKIP {base}: expected <species>__<generator>[__<id>].glb")
-            continue
-        species, generator, _photo = parsed
-        task = seed.synth_task_for_slug(db, species)
-        if task is None:
-            print(f"  SKIP {base}: no synthetic-plants task for '{species}'")
-            continue
-        out, created = ingest.register_output(
-            db,
-            task_id=task.id,
-            generator_slug=generator,
-            data=Path(path).read_bytes(),
-            ext="glb",
-            title=f"{species} — {generator}",
-            meta={"synthetic": True},
-            paradigm=args.paradigm,
-        )
-        n += 1
-        print(f"  ingested {base} -> output #{out.id} (created={created})")
-    db.commit()
-    db.close()
+        n = 0
+        failed: list[str] = []
+        kept_paradigm: set[str] = set()
+        # The directory is a path, not a pattern: unescaped, `run[1]` would match `run1`.
+        for path in sorted(glob.glob(os.path.join(glob.escape(args.dir), "*.glb"))):
+            base = os.path.basename(path)[: -len(".glb")]
+            parsed = parse_bakeoff_name(base)
+            if parsed is None:
+                print(f"  SKIP {base}: expected <species>__<generator>[__<id>].glb")
+                continue
+            species, generator, _photo = parsed
+            task = seed.synth_task_for_slug(db, species)
+            if task is None:
+                print(f"  SKIP {base}: no synthetic-plants task for '{species}'")
+                continue
+            # One GLB per transaction, so a bad one costs only itself. register_output
+            # validates before it writes a blob and raises ValueError (IngestError included)
+            # for this item's own problems; anything else is the harness failing and stops
+            # the run, with every GLB before it already committed.
+            try:
+                data = Path(path).read_bytes()
+                out, created = ingest.register_output(
+                    db,
+                    task_id=task.id,
+                    generator_slug=generator,
+                    data=data,
+                    ext="glb",
+                    title=f"{species} — {generator}",
+                    meta={"synthetic": True},
+                    paradigm=args.paradigm,
+                )
+                db.commit()
+            except (OSError, ValueError) as e:
+                db.rollback()
+                failed.append(base)
+                reason = str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
+                print(f"  FAIL {base}: {reason}")
+                continue
+            n += 1
+            print(f"  ingested {base} -> output #{out.id} (created={created})")
+            gen = out.generator
+            if gen.paradigm != args.paradigm and gen.slug not in kept_paradigm:
+                kept_paradigm.add(gen.slug)
+                print(
+                    f"  NOTE generator '{gen.slug}' already carries paradigm '{gen.paradigm}', "
+                    f"which is kept: its entrants are filed under '{gen.paradigm}', "
+                    f"not '{args.paradigm}'"
+                )
+    finally:
+        db.close()
     print(f"ingested {n} GLB(s)")
+    if failed:
+        print(f"FAILED {len(failed)} GLB(s): {', '.join(failed)}")
+        return 1
     return 0
 
 

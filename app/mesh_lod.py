@@ -176,13 +176,21 @@ def check_lod(before: bytes, after: bytes) -> None:
     that changes what is rendered, while losing the geometry is a simplify parameter that produced
     a blob. The signature catches the first and only the first.
     """
-    diff = structural_diff(structural_signature(before), structural_signature(after))
+    before_sig, src_tris = structural_signature(before), triangle_count(before)
+    try:
+        after_sig, lod_tris = structural_signature(after), triangle_count(after)
+    except ValueError as e:
+        # Bytes the toolchain wrote that are not a readable GLB are the plainest way an LOD can
+        # change the model, and must be refused like one. Raised bare, this ValueError was no
+        # refusal to `write_best_lod` or to the export's per-mesh handler, so one broken output
+        # aborted the whole export. An unreadable SOURCE (read first, above) still raises as
+        # itself: that is not the LOD's fault.
+        raise LodChangedTheModel(f"LOD is not a readable GLB ({e}). Refusing to serve it.") from e
+    diff = structural_diff(before_sig, after_sig)
     if diff:
         raise LodChangedTheModel(
             f"LOD altered the model — {'; '.join(diff)}. Refusing to serve it."
         )
-    src_tris = triangle_count(before)
-    lod_tris = triangle_count(after)
     if src_tris >= LOD_TRIANGLE_FLOOR_EXEMPT_BELOW:
         floor = int(src_tris * LOD_MIN_TRIANGLE_FRACTION)
         if lod_tris < floor:
@@ -268,12 +276,18 @@ def generate_lod(
     The intermediates are uncompressed and can reach ~124 MB for a 5 MB source, so they live in a
     temporary directory and are discarded — only `dst` survives.
 
-    `dst` is removed when the result is not kept, so a caller cannot accidentally ship it.
+    `dst` is removed when the result is not kept, so a caller cannot accidentally ship it — and
+    on every other way out too (a failed or timed-out stage, an unreadable output), since any
+    of those can leave a partial file there.
     """
     import subprocess
     import tempfile
 
     src, dst = Path(src), Path(dst)
+    if dst.resolve() == src.resolve():
+        # `lod_path` hands a non-GLB path back unchanged, so this is one missing candidacy check
+        # away. Clearing `dst` would then delete the source mesh before the toolchain ran.
+        raise ValueError(f"LOD destination is the source itself: {src}")
     before = src.read_bytes()
 
     def run(cmd: list[str], stage: str) -> None:
@@ -286,29 +300,37 @@ def generate_lod(
                 f"{(proc.stderr or proc.stdout or '').strip()[:400]}"
             )
 
-    with tempfile.TemporaryDirectory(prefix="bio3d-lod-") as tmp:
-        welded = Path(tmp) / "welded.glb"
-        reduced = Path(tmp) / "reduced.glb"
-        run(weld_command(node, cli_entry, src, welded), "weld")
-        run(
-            simplify_command(node, cli_entry, welded, reduced, ratio=ratio, error=error), "simplify"
-        )
-        run(draco_command(node, cli_entry, reduced, dst), "draco")
-
-    after = dst.read_bytes()
-    s_bytes, d_bytes = src.stat().st_size, dst.stat().st_size
+    # `dst` usually sits in an export directory reused across runs. Clear it first so that what
+    # is there afterwards can only be this run's draco output: `run` decides a stage failed by
+    # the absence of its output file, and an earlier export's LOD would otherwise be read,
+    # gated and returned as this run's result.
+    dst.unlink(missing_ok=True)
     try:
+        with tempfile.TemporaryDirectory(prefix="bio3d-lod-") as tmp:
+            welded = Path(tmp) / "welded.glb"
+            reduced = Path(tmp) / "reduced.glb"
+            run(weld_command(node, cli_entry, src, welded), "weld")
+            run(
+                simplify_command(node, cli_entry, welded, reduced, ratio=ratio, error=error),
+                "simplify",
+            )
+            run(draco_command(node, cli_entry, reduced, dst), "draco")
+
+        after = dst.read_bytes()
+        s_bytes, d_bytes = src.stat().st_size, dst.stat().st_size
         check_lod(before, after)
-    except (LodChangedTheModel, LodCollapsed):
+        result = LodResult(
+            source_bytes=s_bytes,
+            lod_bytes=d_bytes,
+            source_triangles=triangle_count(before),
+            lod_triangles=triangle_count(after),
+            kept=worth_keeping(s_bytes, d_bytes),
+        )
+    except BaseException:
+        # Every way out that is not a vetted result: a refusal, a failed or timed-out stage
+        # (either can leave a partial file at `dst`), an unreadable output, an interrupt.
         dst.unlink(missing_ok=True)
         raise
-    result = LodResult(
-        source_bytes=s_bytes,
-        lod_bytes=d_bytes,
-        source_triangles=triangle_count(before),
-        lod_triangles=triangle_count(after),
-        kept=worth_keeping(s_bytes, d_bytes),
-    )
     if not result.kept:
         dst.unlink(missing_ok=True)
     return result

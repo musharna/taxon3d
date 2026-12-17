@@ -7,6 +7,7 @@ Idempotent: re-running is a no-op unless `force=True` (which wipes + reseeds).
 from __future__ import annotations
 
 import json
+import logging
 import zlib
 from pathlib import Path
 
@@ -50,6 +51,11 @@ from .models import (
     VoterSession,
 )
 from .storage import get_storage
+
+log = logging.getLogger(__name__)
+
+# Where the bundled, openly-licensed benchmark assets and their manifest live.
+BENCHMARK_DIR = Path(__file__).resolve().parent / "data" / "benchmarks"
 
 # All models that must be wiped, in child-before-parent order, when seed_all(force=True)
 # does a full reseed. Every model with a ForeignKey("model_output.id") MUST be listed here
@@ -122,7 +128,7 @@ RECON_GENERATORS = [
 
 def seed_recon_benchmark(db: Session) -> dict:
     """Idempotent B5-prep: a 'plants' category, the 4 species Tasks each bound to their
-    GT-bundle species slug (ReconTask), and the 2 method Generators. After this runs, the
+    GT-bundle species slug (ReconTask), and the 3 method Generators (RECON_GENERATORS). After this runs, the
     moment recon GLBs are ingested onto a species Task, /admin/rescore resolves the slug and
     scores against the live service — no further scaffolding needed."""
     cat = db.execute(select(Category).where(Category.slug == "plants")).scalars().first()
@@ -497,8 +503,57 @@ def _record_seed_admissibility(db: Session) -> dict:
     return {"structural": len(struct_todo), "semantic": len(sem_todo)}
 
 
+def _load_bundled_benchmarks(db: Session, bench_dir: Path) -> dict:
+    """Register the bundled benchmark manifest, one savepoint per entry.
+
+    Best-effort, because seeding must not fail on a bad asset: an entry that raises is rolled
+    back on its own (the category, task and generator it created included), logged at ERROR and
+    named in "failed", and the entries around it still load. An unreadable manifest loads
+    nothing and is named the same way. "tasks", "outputs" and "skipped" count only the entries
+    that loaded, as benchmarks.load_benchmarks does.
+
+    Calling load_benchmarks whole inside one `except Exception` could do none of that: the entries before a
+    bad one stayed written while the summary reported nothing loaded, the bad entry's own rows
+    stayed too, and a database refusal left the session needing a rollback, so the next
+    seeding step died with PendingRollbackError."""
+    from . import benchmarks
+
+    summary: dict = {"tasks": 0, "outputs": 0, "skipped": 0, "failed": []}
+    manifest = bench_dir / "manifest.json"
+    if not manifest.exists():
+        return summary
+    # Read whole, checked per entry: load_manifest refuses the whole file for one malformed
+    # entry, which would drop every good entry beside it.
+    try:
+        entries = benchmarks._read_manifest(manifest)
+    except Exception as exc:  # noqa: BLE001 — seeding must not fail on a bad manifest
+        log.error("benchmark manifest %s not loaded: %s: %s", manifest, type(exc).__name__, exc)
+        summary["failed"].append(f"manifest: {type(exc).__name__}: {exc}")
+        return summary
+
+    titles: set = set()
+    for i, entry in enumerate(entries):
+        try:
+            with db.begin_nested():
+                benchmarks._check_entry(i, entry)
+                _, created = benchmarks.register_benchmark_entry(db, entry, bench_dir)
+        except Exception as exc:  # noqa: BLE001 — scope a bad asset to its own entry
+            file = entry.get("file") if isinstance(entry, dict) else None
+            what = f"entry {i} ({file!r}): {type(exc).__name__}: {exc}"
+            log.error("benchmark %s not loaded", what)
+            summary["failed"].append(what)
+            continue
+        titles.add(entry["title"])
+        summary["outputs" if created else "skipped"] += 1
+    summary["tasks"] = len(titles)
+    return summary
+
+
 def seed_all(db: Session | None = None, force: bool = False) -> dict:
-    """Create demo data + assets. Returns a small summary dict."""
+    """Create demo data + assets. Returns a small summary dict.
+
+    force=True wipes and reseeds in one transaction, so a reseed that fails part-way leaves the
+    database as it was (with a caller's session, once the caller rolls back)."""
     init_db()
     own = db is None
     db = db or SessionLocal()
@@ -516,7 +571,10 @@ def seed_all(db: Session | None = None, force: bool = False) -> dict:
             # Delete children before parents to respect FKs.
             for model in _FORCE_DELETE_MODELS:
                 db.query(model).delete()
-            db.commit()
+            # Flushed, not committed: the wipe and the reseed are one transaction, committed
+            # together at the end. Committing here made a reseed that failed part-way (an
+            # unreachable storage bucket on the first upload) leave an empty database.
+            db.flush()
 
         cats = {}
         for slug, name, desc in CATEGORIES:
@@ -572,16 +630,8 @@ def seed_all(db: Session | None = None, force: bool = False) -> dict:
         # matchmaking or rankings — used only to score voter trust.
         n_gold = _seed_gold(db, task_by_slug)
 
-        # Register bundled real, openly-licensed benchmark assets (best-effort).
-        from .benchmarks import load_benchmarks
-
-        bench_dir = Path(__file__).resolve().parent / "data" / "benchmarks"
-        n_bench = {"tasks": 0, "outputs": 0, "skipped": 0}
-        if (bench_dir / "manifest.json").exists():
-            try:
-                n_bench = load_benchmarks(db, bench_dir / "manifest.json", bench_dir)
-            except Exception as exc:  # noqa: BLE001 — seeding must not fail on a bad asset
-                print(f"benchmark load skipped: {exc}")
+        # Register bundled real, openly-licensed benchmark assets (best-effort, per entry).
+        n_bench = _load_bundled_benchmarks(db, BENCHMARK_DIR)
 
         # Recon Mode-B benchmark scaffolding (species Tasks + slug mapping + method gens),
         # so ingested recon GLBs are scorable immediately.
