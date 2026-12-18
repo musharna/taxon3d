@@ -367,7 +367,9 @@ def test_a_meta_json_that_is_not_an_object_is_a_value_error_naming_the_output(me
     db = SessionLocal()
     try:
         out = _mk_output(db, f"meta-{meta}", species_slug=None, meta=meta)
-        with pytest.raises(ValueError, match=f"output {out.id}: meta_json is not a JSON object"):
+        with pytest.raises(
+            ValueError, match=rf"output {out.id}: meta_json is a \w+, not an object"
+        ):
             structure_service.resolve_record(db, out)
     finally:
         db.rollback()

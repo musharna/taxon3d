@@ -29,102 +29,81 @@ RESULTS = "docs/results/2026-07-02-dgen-firming-results.md"
 
 
 def _backfill_from_tmp(asset_dir: str) -> int:
-    """Copy dgen_tmp/<run>_<taxon>_r0.glb -> dgen_baseline/<run>_<taxon>.glb (for pre-persist runs)."""
+    """Copy dgen_tmp/<run>_<taxon>_r0.glb -> dgen_baseline/<run>_<taxon>.glb (for pre-persist runs).
+
+    Never overwrites a persisted baseline. Each copy is written under a `.part` name and renamed
+    into place, so a copy that dies part-way (disk full) leaves no truncated baseline for a later
+    backfill to skip as done and for ab_work to A/B as the real one; the error still propagates."""
     import glob
     import os.path
-    import re
     import shutil
 
     tmp = os.path.join(asset_dir, "dgen_tmp")
     base = os.path.join(asset_dir, "dgen_baseline")
     os.makedirs(base, exist_ok=True)
     n = 0
-    for p in glob.glob(os.path.join(tmp, "*_r0.glb")):
-        m = re.match(r"(.+)_r0\.glb$", os.path.basename(p))
-        if not m:
+    # escape: an asset dir such as `assets[1]` is a path, not a pattern
+    suffix = "_r0.glb"
+    for p in glob.glob(os.path.join(glob.escape(tmp), "*" + suffix)):
+        # slice, not a `(.+)_r0\.glb$` regex: `.` stops at a newline, so such a stem was skipped
+        stem = os.path.basename(p)[: -len(suffix)]
+        if not stem:
+            continue  # a bare `_r0.glb` names no run or taxon
+        dst = os.path.join(base, stem + ".glb")
+        if os.path.exists(dst):
             continue
-        dst = os.path.join(base, m.group(1) + ".glb")
-        if not os.path.exists(dst):
-            shutil.copyfile(p, dst)
-            n += 1
+        part = dst + ".part"
+        try:
+            shutil.copyfile(p, part)
+            os.replace(part, dst)
+        except BaseException:
+            if os.path.exists(part):
+                os.remove(part)
+            raise
+        n += 1
     return n
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Independent cross-judge A/B for D-Gen firming.")
-    ap.add_argument(
-        "--judge-model", default="openai/gpt-5.1", help="independent A/B judge (OpenRouter id)"
-    )
-    ap.add_argument("--run-id", type=int, default=None, help="limit to one DGenRun (default: all)")
-    ap.add_argument(
-        "--backfill-from-tmp",
-        action="store_true",
-        help="seed dgen_baseline/ from dgen_tmp round-0 GLBs first",
-    )
-    add_write_target_args(ap)
-    args = ap.parse_args()
-    confirm_write_target(args, purpose="cross-judge A/B over DGenRuns; persists verdict rows")
+def _judge_reply(vision_fn):
+    """Wrap vision_fn(prompt, image_png) -> str so an empty reply raises. A judge that returned no
+    content did not judge; parsed, it would be "no pick" and verdict_both_orders would count the
+    pair as `inconsistent` inside the A/B denominator. Raising makes it an error row instead."""
 
-    import httpx
+    def call(prompt, image_png):
+        reply = vision_fn(prompt, image_png)
+        if reply is None or (isinstance(reply, str) and not reply.strip()):
+            raise RuntimeError(f"judge returned an empty reply: {reply!r}")
+        return reply
 
-    from app.agentic import vision_complete
-    from app.config import ASSET_DIR
-    from app.dgen_ab import (
-        ab_work,
-        aggregate,
-        composite_ab,
-        judge_pair,
-        render_sheet,
-        verdict_both_orders,
-    )
-    from app.models import DGenRun
-    from app import service
-    from scripts.judge_capture import browser_capture_multi_factory
+    return call
 
-    or_key = os.environ["OPENROUTER_API_KEY"]
-    capture_multi = browser_capture_multi_factory()
-    vision_fn = functools.partial(vision_complete, httpx.post, args.judge_model, api_key=or_key)
-    # vision_complete(post, model_id, prompt, image_png, *, api_key): partial leaves (prompt, image_png).
 
-    asset_dir = str(ASSET_DIR)
-    if args.backfill_from_tmp:
-        print(f"backfilled {_backfill_from_tmp(asset_dir)} baseline GLBs from dgen_tmp", flush=True)
+def _judge_ab(w: dict, capture_multi, vision_fn) -> dict:
+    """Blind-judge one `ab` work item in both orders. Returns the row fields to set: `verdict` and
+    `picks`, or `bucket="error"` and `error` when a render or judge call failed (per-pair
+    fail-loud: recorded, excluded from the A/B denominator, counted separately)."""
+    from app.dgen_ab import composite_ab, judge_pair, render_sheet, verdict_both_orders
 
-    init_db()
-    all_rows = []
-    with SessionLocal() as db:
-        runs = [db.get(DGenRun, args.run_id)] if args.run_id else db.query(DGenRun).all()
-        runs = [r for r in runs if r is not None]
-        for run in runs:
-            for w in ab_work(db, run.id, asset_dir):
-                row = {"run_id": run.id, "model_id": run.model_id, **w}
-                if w["bucket"] == "ab":
-                    try:
-                        sheet_base = render_sheet(w["baseline_glb"], capture_multi)
-                        sheet_best = render_sheet(w["best_glb"], capture_multi)
-                        comp_ab = composite_ab(sheet_base, sheet_best)  # baseline=A
-                        comp_ba = composite_ab(sheet_best, sheet_base)  # baseline=B
-                        pick1 = judge_pair(vision_fn, comp_ab, w["taxon"], w["common"])
-                        pick2 = judge_pair(vision_fn, comp_ba, w["taxon"], w["common"])
-                        row["verdict"] = verdict_both_orders(pick1, pick2)
-                        row["picks"] = [pick1, pick2]
-                    except Exception as e:  # noqa: BLE001 — per-pair fail-loud: record + continue
-                        row["bucket"] = (
-                            "error"  # excluded from the A/B denominator, counted separately
-                        )
-                        row["error"] = repr(e)
-                all_rows.append(row)
-                print(
-                    f"{run.model_id} {w['taxon']}: {row.get('bucket')} {row.get('verdict', '')}",
-                    flush=True,
-                )
-        traj = service.dgen_trajectory(db)
+    try:
+        sheet_base = render_sheet(w["baseline_glb"], capture_multi)
+        sheet_best = render_sheet(w["best_glb"], capture_multi)
+        comp_ab = composite_ab(sheet_base, sheet_best)  # baseline=A
+        comp_ba = composite_ab(sheet_best, sheet_base)  # baseline=B
+        pick1 = judge_pair(vision_fn, comp_ab, w["taxon"], w["common"])
+        pick2 = judge_pair(vision_fn, comp_ba, w["taxon"], w["common"])
+    except Exception as e:  # noqa: BLE001 — per-pair fail-loud: record + continue
+        return {"bucket": "error", "error": repr(e)}
+    return {"verdict": verdict_both_orders(pick1, pick2), "picks": [pick1, pick2]}
+
+
+def _report_lines(judge_model: str, all_rows: list[dict], traj: list[dict]) -> list[str]:
+    from app.dgen_ab import aggregate
 
     agg = aggregate(all_rows)
     lines = [
         "# D-Gen firming — independent cross-judge A/B + multi-model results",
         "",
-        f"Independent judge: `{args.judge_model}` (different lab from the claude-sonnet-4-6 generation judge).",
+        f"Independent judge: `{judge_model}` (different lab from the claude-sonnet-4-6 generation judge).",
         "",
         "## Independent cross-judge A/B (blind, both orders)",
         f"- A/B pairs (best_round>0, valid baseline): **{agg['n_ab']}**",
@@ -153,10 +132,76 @@ def main() -> int:
         "  reported separately so the denominator is honest.",
         "- Per-taxon n is small. Chamfer is intentionally NOT the primary axis (geometry != morphology).",
     ]
+    return lines
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Independent cross-judge A/B for D-Gen firming.")
+    ap.add_argument(
+        "--judge-model", default="openai/gpt-5.1", help="independent A/B judge (OpenRouter id)"
+    )
+    ap.add_argument("--run-id", type=int, default=None, help="limit to one DGenRun (default: all)")
+    ap.add_argument(
+        "--backfill-from-tmp",
+        action="store_true",
+        help="seed dgen_baseline/ from dgen_tmp round-0 GLBs first",
+    )
+    add_write_target_args(ap)
+    args = ap.parse_args()
+    confirm_write_target(args, purpose="cross-judge A/B over DGenRuns; persists verdict rows")
+
+    or_key = os.environ.get("OPENROUTER_API_KEY", "")
+    if not or_key.strip():
+        ap.error("OPENROUTER_API_KEY is not set: the A/B judge calls OpenRouter with it")
+
+    import httpx
+
+    from app.agentic import vision_complete
+    from app.config import ASSET_DIR
+    from app.dgen_ab import ab_work, aggregate
+    from app.models import DGenRun
+    from app import service
+    from scripts.judge_capture import browser_capture_multi_factory
+
+    asset_dir = str(ASSET_DIR)
+    if args.backfill_from_tmp:
+        print(f"backfilled {_backfill_from_tmp(asset_dir)} baseline GLBs from dgen_tmp", flush=True)
+
+    init_db()
+    all_rows = []
+    with SessionLocal() as db:
+        if args.run_id is not None:  # `is not None`: 0 is an id, not "all runs"
+            run = db.get(DGenRun, args.run_id)
+            if run is None:
+                ap.error(f"--run-id {args.run_id}: no such DGenRun; nothing judged or written")
+            runs = [run]
+        else:
+            runs = db.query(DGenRun).all()
+
+        capture_multi = browser_capture_multi_factory()
+        # vision_complete(post, model_id, prompt, image_png, *, api_key): partial leaves (prompt, image_png).
+        vision_fn = _judge_reply(
+            functools.partial(vision_complete, httpx.post, args.judge_model, api_key=or_key)
+        )
+        for run in runs:
+            for w in ab_work(db, run.id, asset_dir):
+                row = {"run_id": run.id, "model_id": run.model_id, **w}
+                if w["bucket"] == "ab":
+                    row.update(_judge_ab(w, capture_multi, vision_fn))
+                all_rows.append(row)
+                print(
+                    f"{run.model_id} {w['taxon']}: {row.get('bucket')} {row.get('verdict', '')}",
+                    flush=True,
+                )
+        traj = service.dgen_trajectory(db)
+
+    lines = _report_lines(args.judge_model, all_rows, traj)
     os.makedirs(os.path.dirname(RESULTS), exist_ok=True)
-    with open(RESULTS, "w") as f:
+    # utf-8: the header carries an em dash and taxa can be non-ASCII ("Mentha × piperita"); the
+    # locale default (ASCII under LC_ALL=C) raised here, after every paid judge call.
+    with open(RESULTS, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    print(f"wrote {RESULTS}: {agg}", flush=True)
+    print(f"wrote {RESULTS}: {aggregate(all_rows)}", flush=True)
     return 0
 
 

@@ -23,11 +23,15 @@ the domain root has prefix `/`, so every URL on the site remains submittable.
 
 from __future__ import annotations
 
+import logging
+import re
 import secrets
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 from . import config
+
+log = logging.getLogger(__name__)
 
 #: Where the key file is served. Declared to the API as `keyLocation` on every request.
 KEY_PATH = "/indexnow-key.txt"
@@ -36,6 +40,10 @@ KEY_PATH = "/indexnow-key.txt"
 MAX_URLS_PER_REQUEST = 10_000
 
 ENDPOINT = "https://api.indexnow.org/indexnow"
+
+#: The documented key rule. ASCII classes on purpose: `str.isalnum()` also passes Cyrillic
+#: letters and fullwidth digits, and `$` would also match before a trailing newline.
+_KEY_RE = re.compile(r"[A-Za-z0-9-]{8,128}")
 
 
 def generate_key() -> str:
@@ -62,16 +70,40 @@ def build_payload(urls: list[str], key: str | None = None) -> dict:
     they disagree and a separately-configured host is free to drift from the URLs it describes.
     A mixed-host list is refused here for the same reason: it costs a round trip to be told,
     and repeated, it looks like the abuse the 429 exists to stop.
+
+    A URL that is not absolute http(s) with a host is logged at ERROR and left out, so one bad
+    sitemap entry does not cost the rest of its batch; a batch left with nothing is refused.
     """
     key = key if key is not None else config.INDEXNOW_KEY
     if not key:
         raise ValueError(
             "no IndexNow key configured - set BIO3D_INDEXNOW_KEY (see app/indexnow.py)"
         )
+    if not _KEY_RE.fullmatch(key):
+        # The key is public once served, but a value that fails the rule may be something
+        # else entirely (an HTML error page read as the key file), so it is not echoed.
+        raise ValueError(
+            f"IndexNow key must be 8-128 characters of [a-zA-Z0-9-], got {len(key)} characters"
+            " that do not match"
+        )
     if not urls:
         raise ValueError("no URLs to submit")
 
-    hosts = {urlsplit(u).netloc for u in urls}
+    # One URL that cannot be submitted is one item in up to 10,000, so it is named and left
+    # out rather than sinking the batch; only a batch with nothing left to send is refused.
+    good: list[tuple[str, str, str]] = []
+    bad: list[str] = []
+    for u in urls:
+        parts = _submittable(u)
+        if parts is None:
+            log.error("IndexNow: leaving out %r, not an absolute http(s) URL with a host", u)
+            bad.append(u)
+        else:
+            good.append((u, *parts))
+    if not good:
+        raise ValueError(f"no submittable URLs (absolute http(s) with a host) in {bad!r}")
+
+    hosts = {netloc for _, _, netloc in good}
     if len(hosts) != 1:
         raise ValueError(f"every URL in one submission must share a host, got {sorted(hosts)}")
     host = hosts.pop()
@@ -79,6 +111,22 @@ def build_payload(urls: list[str], key: str | None = None) -> dict:
     return {
         "host": host,
         "key": key,
-        "keyLocation": f"{urlsplit(urls[0]).scheme}://{host}{KEY_PATH}",
-        "urlList": urls,
+        "keyLocation": f"{good[0][1]}://{host}{KEY_PATH}",
+        "urlList": [u for u, _, _ in good],
     }
+
+
+def _submittable(url: str) -> tuple[str, str] | None:
+    """`(scheme, netloc)` for an absolute http(s) URL with a host, else None.
+
+    A relative or scheme-less URL has an empty netloc, which became `host: ""` and a
+    `keyLocation` of `:///indexnow-key.txt`; and `urlsplit` itself raises on some strings (an
+    unclosed IPv6 bracket) with a message that names no URL.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    return parts.scheme, parts.netloc

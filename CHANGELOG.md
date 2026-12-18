@@ -21,6 +21,1437 @@ design spec (internal).
   broke the `/benchmark` page. These answers, and fidelities outside [0, 1] (which used to be
   shown), are now recorded as that one output's error. An error row no longer keeps the
   fidelity of an earlier run, which the difficulty scorecard went on counting.
+- **An image-to-3D API key with a trailing newline was printed in full.** A
+  key that no HTTP header can carry (a trailing newline, space or CR, a
+  control character, non-ASCII) made h11 raise "Illegal header value" with
+  the whole `Authorization` value, key included. The fal and Replicate paths
+  retried that for 30 s first, and the generation scripts print every
+  provider failure. `app/image3d.py` now refuses such a key before any
+  request, and its message names no key. A key that went out before, such as
+  one with a leading space, still goes out unchanged.
+- **Reference photos went to image-to-3D providers on their side.** The
+  downscale re-encodes to a JPEG without EXIF and did not apply the EXIF
+  orientation first, so a portrait phone photo reached the provider rotated
+  and was fitted to `max_dim` on the wrong sides. The orientation is now
+  applied to the pixels before the resize.
+- **Each image-to-3D job left an HTTP client open.** `generate_tripo`,
+  `generate_fal`, `generate_replicate` and `generate_nvs` built a transport
+  per job when none was passed and never closed it, so its pooled sockets
+  stayed open until garbage collection, one pool per provider per task in a
+  batch. The transport they build is now closed when the job ends, whether
+  it succeeds or fails. A client the caller passes in is still the caller's to close.
+- **A finished fal job without a `response_url` ended in `KeyError`.** It
+  now raises `Image3DError`, as a missing `status_url` already did.
+- **The /benchmark Spearman is Spearman.** The vote↔metric agreement ranked
+  methods by chamfer across every scored method but correlated only those with
+  votes, so a vote-less method between voted ones left a gap in the ranks and
+  bent the coefficient (0.982 for two orders that agree exactly); tied BT
+  scores were broken by row order, so an all-tied vote board read +1.0 or
+  -1.0 depending on storage order. It now ranks the correlated methods among
+  themselves with ties at their average rank (no signal when every vote ties),
+  which matches `scipy.stats.spearmanr`.
+- **A scorer card value no column can hold is that output's error.** An
+  infinite chamfer was stored as scored and then made `/api/benchmark` a 500;
+  a NaN one was stored as scored with no chamfer; an object, a list, a
+  non-integral count, a count past Postgres' 4-byte `INTEGER` or a string
+  wider than its column raised from the write and stopped `/admin/rescore` at
+  that output, and an object given as the metric name was pinned as the
+  scorer version by its repr. Each now stores the output as
+  `error` naming the field, leaves the row's last good values in place, and the
+  batch goes on.
+- **Whole-value regexes end in `\Z`, not `$`.** Without MULTILINE, `$` also
+  matches before a trailing newline. The study cohort label pattern
+  (`app/study.py`) and the Batch API `custom_id` grammar in
+  `tests/test_judge_vlm_properties.py` now end in `\Z`. No input changes
+  outcome: `campaign_label` strips the label before matching, so a trailing
+  newline never reached the pattern.
+
+- **`author_morphology_rubrics.py --commit` could leave the study DB half
+  loaded.** The trait gate the database write applies (`validate_trait`) ran
+  only as each taxon was written, after the taxa before it had been
+  committed, so one Wikidata value it refuses (a flower colour of "variable",
+  say) stopped the load with some taxa on the authored rubric and the rest
+  still on the literature one. Every trait is now checked before the first
+  write: a refused Wikidata value is dropped from its taxon and named on
+  stderr, and an authored trait the gate refuses still stops the run, now
+  with nothing written.
+
+- **IndexNow refuses what the API would refuse, one URL at a time.**
+  `scripts/submit_indexnow.py` posted a batch whose URL had no scheme or host
+  as `host: ""` with `keyLocation: ":///indexnow-key.txt"`, and one sitemap
+  entry `urlsplit` cannot parse (an unclosed IPv6 bracket) stopped the run
+  with an error naming no URL. Such a URL is now logged by name and left out,
+  and the rest of its batch is still submitted. A key outside the documented
+  8-128 characters of `[a-zA-Z0-9-]` is refused before the request instead
+  of earning a 403 from the API.
+- **`scripts/archive/strip_ground_plane.py` runs again, and a re-run no longer
+  destroys a backup.** Since the script was archived one directory deeper it
+  put `scripts/` on `sys.path` instead of the repo root, so launching it as a
+  file failed with `ModuleNotFoundError: app`. A second `--apply` could strip
+  a part the first pass kept (once the floor is gone the scene is smaller) and
+  copy the already-stripped file over the backup, losing the only original; a
+  file whose backup holds different bytes is now reported as
+  `skip_backup_exists` and left alone. One unreadable GLB, or one file name the
+  console could not print, stopped the whole directory (the latter after that
+  file was rewritten); each is now reported for its file, the rest are still
+  processed, and the run exits 1 if any file failed.
+- **Hugging Face sign-in checks the provider's response before storing it.**
+  A username claim that was not a string (a number, list or object) made
+  `/auth/callback` a 500; it is now skipped for the next claim. A `null` or
+  empty `access_token` was accepted and sent on as `Bearer None`; it is now
+  a login error. A subject that was not a string or integer was stringified
+  into the account id, so every `"sub": true` was the same account; it is
+  now refused. A subject longer than the 64-character `user.hf_id` column
+  is refused rather than cut, and a username longer than 128 characters is
+  cut to its column, which Postgres enforces and SQLite does not.
+
+- **A GLB colour channel that is not a finite number no longer crashes or
+  flips the untextured flag.** `texture_audit.is_geometry_only_glb`, which
+  `scripts/flag_untextured.py` uses to keep flat grey blobs out of the Mode-A
+  vote pool, raised `OverflowError` on a `baseColorFactor` channel written as
+  an integer too large for a float, and answered a `NaN` channel by its
+  position (`[NaN, .5, .5]` coloured, `[.5, NaN, .5]` not) and an `Infinity`
+  channel as coloured. Such a channel is now read like any other unreadable
+  channel: it tints nothing.
+- **The dataset's surface-topology columns misread several kinds of mesh.**
+  `outputs.jsonl` (`watertight`, `open_edge_fraction`, `boundary_loop_count`,
+  `topology_note`) is now measured on each GLB as its nodes place it. Before,
+  each mesh was read in its own local frame, so two leaves modelled at the
+  origin and placed apart were glued into one closed solid, and a mesh used by
+  several nodes counted once. A face whose corners merge to one point (a
+  zero-area sliver) no longer reads as a hole, or hides a real one. A tiny hole
+  in a mesh of millions of edges no longer rounds to `open_edge_fraction`
+  0.0. A hole that touches two other holes at single vertices is one hole,
+  not two. A face index past its vertex buffer is recorded as
+  `unreadable: face index N out of range for M vertices` instead of aborting
+  the whole export. A GLB of only polylines is noted `lines`, not
+  `point_cloud`.
+
+- **A few `.env` lines stopped every script from starting, or loaded under the
+  wrong name.** `app.config` loads the repo's `.env` at import. A line with no
+  name (`=value`) or a NUL byte raised from `os.environ` after the lines above
+  it were already set; such a line is now skipped and the rest of the file
+  loads. A UTF-8 byte-order mark (Windows editors write one) became part of
+  the first variable's name, and `export<TAB>KEY=…` loaded as a variable named
+  `export\tKEY`; both now load as `KEY`, and the database guard now sees a
+  database variable written either way. A value holding a form feed, NEL,
+  U+2028 or another non-newline separator was cut short there; only a newline
+  ends a line now. A worktree whose `.git` file holds a relative `gitdir:`
+  (`git worktree add --relative-paths`) found the main checkout's `.env`
+  relative to the current directory instead of the worktree, and a checkout
+  directory whose name is not valid UTF-8 raised `UnicodeDecodeError`.
+- **One bad benchmark manifest entry no longer sinks the rest, or leaves rows behind.**
+  `load_benchmarks` stopped at the first entry whose file was missing or whose asset did not
+  validate. That entry's Task and Generator were already in the session, and
+  `python -m app.seed` commits after it prints "benchmark load skipped", so they were kept
+  while the seed reported zero benchmarks. Each entry now loads inside its own savepoint. A
+  bad entry is rolled back, logged at ERROR and listed in the summary's new `failed` list
+  (index, file, error), and the other entries still load. A manifest that is not a JSON list
+  still raises. The manifest is now read as bytes, so a UTF-8 BOM or a non-UTF-8 locale no
+  longer makes a valid manifest unreadable. An entry that is not an object, or whose
+  required fields are not strings, is an `IngestError` naming the entry (a string entry used
+  to pass the field check by substring match). An entry `file` that leaves the assets
+  directory (`..` or an absolute path elsewhere) is refused instead of being read and
+  registered.
+- **The dataset release builder refuses bad versions, catches more leaks and
+  never leaves half a tarball.** `scripts/build_dataset_release.py` used
+  `--version` as a path component without checking it, so `../x` wrote the
+  tarball outside the releases directory, `a/b` failed only after the whole
+  export had run, and a newline forged the `sha256:` line in `VERSION`; such a
+  version is now refused before anything is written. The tarball is written
+  under a temporary name and moved into place, so a build that fails while
+  archiving leaves no truncated `<version>.tar.gz` (and keeps the previous
+  one), and its members no longer carry the builder's login name. The leak
+  gate now finds a non-ASCII home directory in JSON that escaped it, scans the
+  reference-gallery `manifest.json` files under `assets/`, treats `.NPY` and
+  `.JSON` like their lower-case forms, and no longer refuses every release when
+  `HOME=/`. `LICENSE`, `DATASHEET.md`, `VERSION` and `preference_records.json`
+  are written as UTF-8 under any locale (an ASCII locale crashed on the em
+  dash). `--tasks "a, b"` now means tasks `a` and `b` (the space used to drop
+  `b` from the release without a word), and an empty `--tasks` or
+  `--generators` is a usage error instead of an empty release.
+- **The archived calibration-study runner runs, counts failed renders and refuses stale
+  sheets.** `scripts/archive/run_calibration_study.py` put `scripts/` rather than the repo
+  root on `sys.path`, so running it as documented died with `No module named 'app'`. Its
+  render phase counted a failed capture as rendered (`errors=0`), because
+  `render_contact_sheets` records a failure instead of raising. Both phases treated any
+  existing sheet as cached, so an empty sheet or one older than its rewritten mesh was never
+  re-rendered and was sent to the judge; they now use `judge_render.sheet_is_current`, and
+  the judge phase fails only that pair.
+- **`scripts/ingest_bakeoff.py`: one bad GLB no longer loses the batch.**
+  A GLB that was not a mesh (or a `*.glb` entry that could not be read) raised
+  out of the loop, so every recon ingested before it in the run was rolled back
+  while its blob stayed in storage, a generator row could be created for the
+  bad file, and the session was left open. Each file is now its own
+  transaction: a bad one is printed as `FAIL <name>: <error>`, only its writes
+  are rolled back, the rest are ingested and scored, and the run exits 1. A
+  `--bakeoff-dir` holding glob characters (`bake[1]`) is now read literally
+  instead of as a pattern that matched a different directory; a missing
+  `--bakeoff-dir` is a usage error (exit 2) instead of "ingested 0" plus a
+  full rescore; and `--bakeoff-dir .` records the directory's name, not `.`,
+  as the outputs' `bakeoff` provenance.
+- **The judge capture loaded the wrong mesh, or none, for some GLB paths.**
+  `scripts/judge_capture.py` put the GLB's path into the page's URL and HTML
+  as it was, so a file name holding `#`, `?`, `%`, a quote or a backslash made
+  the page fetch another file under that name's prefix (a different mesh,
+  silently) or nothing, and wait out the 120 s load timeout; a path whose `..`
+  climbed out of the asset root rendered a file of the same name inside it.
+  The path is now percent-encoded per segment, a path outside the root the
+  server serves is a `ValueError`, and a missing GLB is a `FileNotFoundError`
+  at once, not a timeout. The server answers connections in parallel, so one
+  idle connection cannot hold the page. A factory that fails to start the
+  browser stops the server and Playwright it had started, and the returned
+  `capture_multi` has a `close()` that stops all three.
+- **`scripts/archive/verify_viewer_controls.py` passes a working toolbar and
+  reports every failure.** A default local boot is the internal instance,
+  which gives each slot a third button (the curator's ⚑ flag), and the script
+  failed every such run with `expected 2 .viewer-ctl per slot, got A=3 B=3`.
+  It now finds the Reset and Fullscreen buttons by their labels and allows
+  the flag. A slot without its toolbar used to end the run in a `TypeError`
+  traceback before the failure list was printed; each check now reports what
+  it could not do and the others still run. The fullscreen checks read the
+  page 300 ms after each click, and Chromium's exit can take longer on a slow
+  machine, so a working button was reported as broken; they now wait for the
+  `fullscreenchange` event (up to 5 s), and the exit is checked only after an
+  enter. Importing the module no longer launches a browser.
+
+- **The nightly R2 backup prunes against the whole bucket, and `--dry-run`
+  plans the prune the real run makes.** `scripts/backup_to_r2.py` read one
+  ListObjectsV2 page (at most 1000 keys, oldest stamps first), so past that
+  size the seven-copy floor was counted against the oldest copies and `kept N
+  copies` reported part of the bucket; it now reads every page, and a listing
+  that claims more pages without a usable token fails instead of looping.
+  `--dry-run` planned without the copy it skipped uploading, so at the floor
+  it listed one deletion fewer than the real run made. A negative
+  `--keep-days` put the cutoff in the future and deleted every copy past the
+  floor; it is now a usage error before anything is uploaded or deleted.
+- **`scripts/score_semantic.py`: a stopped run left its renderer running, and
+  failures were counted but never named.** Each render runs in its own session
+  so a wedge can be killed as a group, which also meant the terminal's Ctrl-C
+  never reached it: stopping the script left the render and its Chromium
+  running with no parent. The group is now killed whenever the wait ends
+  without an exit code, not only on the timeout. A chunk's failed outputs are
+  now printed to stderr with their errors (`failed: output 12: RuntimeError(...)`);
+  before, a run exiting 1 said only `+1 err`. `--limit -N` scored every output
+  but the last N; a negative limit is now refused (exit 2). A
+  `BIO3D_RENDER_TIMEOUT_S` of 0 or below killed every uncached render as
+  wedged at once; it is now refused at start with an error naming the variable.
+- **`score_completeness.py` could score a stale contact sheet.** When the
+  turntable re-render of an output failed (a capture timeout, say),
+  `render_contact_sheets` logged the failure and the script read whatever sheet
+  was still on disk: the one cached from the mesh before it was rewritten, which
+  is why it was being re-rendered. That output got a completeness verdict for
+  the wrong mesh. A failed render is now that output's recorded error, naming
+  the render's own exception instead of a `FileNotFoundError`, and the rest of
+  the batch is scored as before. A `--tasks` value with a non-integer entry
+  (`1,x`) is now a usage error (exit 2) before the database is opened, rather
+  than a traceback after it. A value naming no ids (`,` or blanks), which
+  scored nothing, is also refused.
+- **`scripts/score_structure_batch.py` commits per output and refuses when scoring is off.**
+  The batch committed once at the end, so an interrupted run stored nothing (and
+  `--only-missing` had nothing to resume from) and the SQLite write lock was held from
+  the first output's write through every later scorer call. Each output's row is now
+  committed as it is written. With an empty `BIO3D_RECON_SCORER_URL` the run used to
+  store an `error` row over every procedural output's existing score; it now exits 2
+  before opening the database. `--max` counted outputs whose organ record could not be
+  read toward the scorer-call cap, though the scorer was never called for them; it now
+  counts scorer calls only, and a negative `--max` is rejected rather than scoring
+  nothing. One output whose row cannot be stored is counted under `errors` and the run
+  continues.
+- **`scripts/ingest_synthetic_plants.py`: one bad GLB no longer loses the run.**
+  The first GLB that could not be parsed (or had no geometry, or was blocked
+  by a corrupt row) stopped the script with a traceback. The GLBs it had
+  already printed as "ingested" were never committed, their blobs stayed in
+  storage with no row, and the rest of the directory was never read. Each GLB
+  is now committed on its own; one that fails is printed as `FAIL` with its
+  reason, the rest are still registered, and the run exits 1 with a
+  `FAILED n GLB(s): …` line. A `--dir` holding `[`, `]`, `*` or `?` is now
+  read as a path rather than a glob pattern (`run[1]` used to ingest nothing,
+  or the files of `run1`). When a generator already carries a different
+  paradigm, which it keeps, the run now names it instead of implying that
+  `--paradigm` was applied.
+- **One bad recon output stopped the input-photo species backfill.**
+  `input_verify.scan_and_flag` (run by `scripts/verify_input_subjects.py`)
+  raised on the first output whose `meta_json` did not parse or was not a JSON
+  object, or whose input photo Pillow could not decode (an HTML error page, a
+  truncated or empty file, a decompression bomb). The dry run printed nothing,
+  and `--apply` rolled back every flag already recorded in that sweep. Such an
+  output is now logged at ERROR, naming it, and left out of the scan. Every
+  other output is still classified and flagged. A classifier failure that is
+  not about the photo, such as CUDA running out of memory, still stops the
+  scan.
+- **A taxon listed twice in a species panel was its own runner-up.**
+  `input_verify.verify_input_subject` passed a caller's panel to the
+  classifier with its duplicates. A claimed taxon listed twice therefore got a
+  margin of 0, and any `min_margin` refused a correct, confident match. A
+  duplicate also took a second share of the probability mass. Each taxon is
+  now classified once.
+- **The hero bake can no longer publish a cloud the home page cannot load.**
+  `scripts/bake_hero_points.py` wrote each cloud with `json.dumps`'s default
+  `allow_nan=True`, so a NaN coordinate became the bare token `NaN` (and
+  `normalize` spreads one NaN to every point), which `Response.json()` in
+  `hero_points.js` refuses. It also overwrote each committed hero file in
+  place, so a write that failed partway left it truncated. A non-finite cloud
+  is now refused for that kingdom only (the run exits 1, the other kingdoms
+  still bake), each file is replaced atomically from a temp file, and a
+  reconstruction skipped as unreadable is named on stderr instead of silently
+  passed over for a lower-ranked one.
+- **Seeding completeness-scope rubrics no longer writes a task's rubric twice or
+  hides a mis-scoped one.** `scripts/seed_completeness_rubrics.py` checked for an
+  existing rubric in a session that does not autoflush, so a task id given twice,
+  or a second `seed_scope_rubrics` call before the commit, added a second rubric
+  row. A rubric of another taxon (one completeness cannot reach, or one naming
+  another organism's inventory) was reported as `existing`; it is now listed
+  under `existing_other_taxon` as (task, title taxon, rubric taxon) and still left
+  untouched. A task id too large for an integer key crashed the whole run; it is
+  reported under `missing_task`. A malformed `--tasks` value is a usage error
+  (exit 2) raised before the database is opened, where it used to fail with a
+  traceback after `init_db()` had run.
+- **`scripts/submit_indexnow.py` submits the URLs the sitemap names, and one bad entry no
+  longer stops the run.** The sitemap was read with a text match, so a URL containing `&`
+  (written as `&amp;` in the XML) was submitted in its escaped form, and a `<loc>` spread over
+  several lines or held in a CDATA section was skipped without a message. The sitemap is now
+  parsed as XML, and a URL listed twice is submitted once. A `<loc>` that is not an absolute
+  http(s) URL, a host whose key file is missing, and a network error on one batch each used to
+  end the whole run, usually with nothing submitted. Now that entry, host or batch is reported
+  and skipped, the rest is submitted, and the exit status is 1. The key file is checked on the
+  host the API will check (each URL's own host, which can differ from `--base-url`). A key file
+  that is empty, an HTML page, or not 8–128 characters of `[a-zA-Z0-9-]` is refused with a
+  message naming the file; before, the run either crashed with a `ValueError` blaming the
+  local env var or got a 403 from the API. `--dry-run` no longer shows `...` after a list of
+  five URLs or fewer. A `--base-url` without `http(s)://` is a usage error, not a traceback.
+
+- **Asset storage: keys outside the asset root, unescaped URLs and half-written
+  files.** The local backend joined a key onto `ASSET_DIR` without checking it,
+  so an absolute key or one with `..` read or wrote outside the asset
+  directory; such a key is now refused on save and read, and reads as absent
+  to `exists()` and `size()`. `url_for` put the key into the URL unescaped,
+  so a file name with `#`, `?` or `%` gave a URL that loaded a different
+  file or a 404, on local storage and on a public S3/CDN base URL. A local
+  save that failed part way (disk full) left a truncated file at the key that
+  then counted as present, and destroyed the version it was replacing; saves
+  now write a temp file and rename it into place. A key with no extension
+  and no dot anywhere (`json`) was given the content type of its own name.
+
+- **A VLM-judge verdict with a non-string rationale is refused, not stored.**
+  `judge.parse_verdict` returned whatever JSON value the `record_verdict` call
+  carried as the rationale, so a `true` was stored in `judge_vote.rationale`
+  as the text `1`, and a `null` came back as `None` against its
+  `tuple[str, str]` contract. A null rationale is now `""` (none given) and any
+  other non-string is a `ValueError`, as the trait parser already does;
+  `scripts/judge_vlm.py` counts that one vote as an error and keeps the rest of
+  the run.
+- **The input advisor no longer stops at one unreadable reference photo.**
+  `scripts/advise_inputs.py` raised out of the whole run when a subject's
+  `reference/<slug>_ref.jpg` was not an image, was truncated, was a directory
+  or was a decompression bomb, so no other subject was graded and no report
+  was written. That subject now gets an `ERROR` line naming the file and the
+  error, every other subject is graded, the report and JSON sidecar are
+  written, and the run exits 1. A whitespace-only `ANTHROPIC_API_KEY` now
+  gives a heuristics-only run with the usual note instead of a crash, and the
+  report is written as UTF-8 whatever the locale (under a non-UTF-8 locale
+  the em dash in its title raised and left an empty file).
+- **`scripts/generate_lpy.py` cleans up after itself and reports an L-Py
+  python it cannot start.** Every run left its `lpy_*` work directory (the
+  OBJ and MTL) in the system temp dir, whether it succeeded or failed; it is
+  now removed on every path. A `--lpy-python` (or `LPY_ENV_PYTHON`) that
+  exists but cannot be run, such as a directory or a file without the exec
+  bit, ended in a `PermissionError` traceback; it is now reported as
+  `lpy run failed: …` with exit code 1, as a missing one already was.
+  `ingest_lpy(limit=…)` refuses a negative limit with a `ValueError`;
+  before, `limit=-1` silently dropped the last OBJ.
+- **The judge could score a contact sheet that was truncated, stale or missing
+  views.** `judge_render.render_contact_sheets` wrote each sheet in place, so a
+  write that failed part-way (disk full, a killed render) left a truncated PNG
+  that the cache then treated as current. A mesh rewritten while it was being
+  captured got a sheet that looked newer than it but showed the old mesh. When
+  a re-render of a stale sheet failed, the stale sheet stayed on disk, and the
+  judge scripts, which treat an existing sheet as a successful render, scored
+  it. Sheets are now written to a temporary file and renamed into place,
+  stamped with the mesh's mtime from before capture, and a stale sheet is
+  removed when its re-render fails. `tile_contact_sheet` now raises
+  `ValueError` when the tiles do not exactly fill the grid or differ in size;
+  before, it dropped extra views, left grey cells, or cropped tiles without
+  any error.
+- **The Helios textured-leaf pass refuses a GLB it would have corrupted.**
+  `scripts/helios_glb.force_mask_alpha` rewrote a truncated GLB under a
+  header claiming it was whole, re-chunked a glTF 1.0 binary with the 2.0
+  layout, and wrote a NaN or infinite `alpha_cutoff` as the non-JSON tokens
+  `NaN`/`Infinity`; each is now a `ValueError`, as are short input and
+  malformed material JSON (before: `struct.error`, `AttributeError`). An
+  invalid cutoff is refused before Blender runs. A Blender binary that exists
+  but cannot be executed raises `BlenderUnavailable`, and non-UTF-8 Blender
+  stderr no longer hides Blender's error behind a `UnicodeDecodeError`.
+- **`verify_input_subjects.py`: its `--i-mean-it` override works, and its sweep can no
+  longer pass for clean.** The refusal on a non-test database told the operator to re-run
+  with `--i-mean-it`, but argparse did not declare the flag and rejected it, so the intended
+  study-DB backfill could not run at all; the same refusal printed the database URL with its
+  password. It is now a declared flag and the URL is redacted. `--margin` refuses values no
+  classification can meet (`nan`, `inf`, anything above 1), each of which made every visible
+  output a "mismatch" and, with `--apply`, a flag. An input photo the storage backend could
+  not read was skipped without a word, so a denied bucket reported "0 mismatch(es)"; it
+  still skips only its own output, and each one is now listed on stderr.
+- **The export's texture downscale no longer whitens 16-bit greyscale
+  textures or rewrites truncated GLBs.** `texture_downscale.downscale_glb`
+  converted a 16-bit greyscale PNG by clipping each sample at 255, so a
+  mid-grey map shipped as near-solid white; it is now scaled to 8 bits. A GLB
+  whose buffer views ran past the end of its binary chunk was rewritten with
+  the short lengths recorded as the views' own, turning a visibly truncated
+  file into a tidy one with broken geometry; such a file is now handed back
+  unchanged. A `max_dim` below 1 (which shrank every texture to 1x1) and a
+  `quality` outside 0..100 (which reported every texture as skipped) now
+  raise ValueError, and a JSON chunk nested too deeply to parse raises
+  `MalformedGLB` instead of RecursionError.
+- **The D-Gen cross-judge reads a quoted answer.** The A/B prompt asks the
+  judge to reply `"A"` or `"B"`, but a reply in that exact form, or one
+  wrapped in markdown or brackets (`**B**`, `(B)`), was read as no pick, so
+  one such reply made the pair "inconsistent" whatever the judge chose.
+  `scripts/run_dgen_ab.py` now reads the letter inside the wrapping.
+- **`scripts/source_volumetric.py` hosted a CT dataset as MRI and left its
+  generator unclassified.** `--dataset rose-x` without `--modality CT` (and
+  `ingest_volumetric(dataset="rose-x")` without `modality=`) hosted the scans as
+  `mri:rose-x`, a source no reference-scan or z-up rule names, so they entered
+  the perceptual vote pool unrotated. The modality now defaults to the
+  dataset's own (`CT` for rose-x, `MRI` for ipk-barley-mri, as before); a
+  modality given explicitly is used as given. The source was also assigned to
+  the output after `register_output` returned, so the generator was created
+  with no paradigm (off-roster, and shown where `capture_scan` references are
+  hidden) until a backfill ran; it is now passed in and the generator is
+  `capture_scan` from the start. Three smaller faults in the same script: a
+  directory whose volumes end in `.NII.GZ` or `.TIF` was reported as holding no
+  volumes, though the converter reads them; a gzipped NIfTI was titled
+  `... — root_07.nii`; and `--limit -1` hosted every volume but the last
+  instead of being refused (it is now a usage error, and `ingest_volumetric`
+  raises `ValueError` for a negative limit). One item of the batch that is not
+  a path no longer aborts the batch; it is counted as an error.
+
+- **The Blender procedural tomato is tagged `procedural_expert` at ingest.**
+  `scripts/generate_blender.py` set `procedural:blender` on the output after
+  registering it, so the `blender` generator was created with no paradigm and
+  escaped `APP_HIDDEN_PARADIGMS` until `backfill_paradigms` ran. The source is
+  now passed to `register_output`, and the next run heals an existing untagged
+  row. The same script also ingests every seed it asked Blender for (`-n 12`
+  used to run Blender twelve times and host ten), names a seed whose Blender
+  run exited 0 without writing a GLB, removes its temporary directory, records
+  a `None` path as one error instead of aborting the batch, and refuses a
+  negative `limit` instead of dropping the last paths.
+- **`scripts/render_thumbnails.py` loads every asset path, survives one
+  storage error and refuses a negative `--limit`.** The asset path was spliced
+  unencoded into the injected `<model-viewer>` markup, so a `#` or `?` in it
+  ended the URL early (404, then a blank "captured anyway" thumbnail), a `"`
+  added attributes to the element, and a literal `%25` fetched another file.
+  It is now percent-encoded and set as an attribute value. A storage error
+  while checking one output's existing thumbnail (an S3 403 or 5xx) aborted
+  the whole run before anything rendered; it is now that output's error and
+  the batch goes on. `--limit -1` rendered every output but the last and
+  reported success; a negative limit is now a usage error.
+- **The Python client no longer registers an output whose `meta` holds NaN or
+  Infinity.** `Taxon3DClient.register_output` serialized `meta` with Python's
+  default `json.dumps`, which writes those floats as bare `NaN`/`Infinity`,
+  text that is not JSON. `POST /api/outputs` stored the output and then
+  answered 500, and every later registration of the same asset (a dedup hit,
+  which echoes the stored `meta`) answered 500 too. The client now raises
+  `ValueError` before it uploads anything, as its JSON calls already did.
+- **`scripts/purge_orphan_judge_votes.py --apply` failed on large orphan
+  sets.** It deleted by `id IN (<every orphan id>)`, so more orphans than the
+  driver's bind-parameter limit (32,766 on SQLite, 65,535 on Postgres via
+  psycopg) raised `too many SQL variables` and nothing was purged. It now
+  deletes with one statement on the orphan predicate, and `deleted` reports
+  the rows the delete removed rather than the number found beforehand.
+- **One non-finite score took down the whole fidelity board.** The scorer's
+  card is read with `resp.json()`, which accepts a bare `NaN` or `Infinity`,
+  and Postgres stores a float NaN as NaN. One such F-score, trait accuracy or
+  completeness score made its paradigm's mean NaN, and `/api/fidelity.json`
+  answered 500 for every taxon. The value is now left out of that axis (its
+  coverage `n` does not count it), logged at ERROR naming the output, and the
+  rest of the board renders.
+- **Fidelity-board ties depended on database row order.** A paradigm's best
+  model was the first top-scoring output in the order the completeness table
+  happened to return, and paradigms tied on % complete and mean score kept that
+  order, so a rescore could change either with the same scores. A tie now goes
+  to the lowest output id, and tied paradigms are listed by name.
+- **A failed demo-asset write no longer destroys the asset it was replacing.**
+  `assets_gen.build_asset` and `build_degenerate` (used by `app.seed` and
+  `scripts/reseed_gold.py`) let trimesh open the destination for writing,
+  which truncates it first, so a write that failed part-way (a full disk, a
+  file-size quota) left a truncated GLB where the previous good asset was, and
+  a server reading `ASSET_DIR` during a reseed could serve a half-written one.
+  The bytes now go to a temporary file in the same directory that replaces the
+  destination only once complete. `build_asset` also wrote a GLB from OS
+  entropy before refusing a `None` seed (and from a seed sequence before
+  refusing a list) with `TypeError`; the seed is now checked before anything is
+  written.
+- **Text→3D generators no longer land on the Image→3D board.** A new
+  generator is classified from its slug when the caller sets the output's
+  source after `register_output`, which `scripts/generate_api_text.py` does.
+  The slug keywords read `hunyuan`, `tripo` and `meshy` as Image→3D, so
+  `fal:hunyuan3d-v3-text`, `fal:meshy-v6-text`, both Tripo text slugs and
+  `replicate:hunyuan3d-3.1-text` were tagged `image_recon`, and the two Rodin
+  text slugs were left unclassified. A slug ending in `-text` (the
+  `TEXT_PROVIDERS` naming convention) is now `text_native`. An explicit source
+  prefix still takes precedence. Existing rows keep their tag until
+  `scripts/backfill_paradigms.py --commit` is run.
+- **The multi-view recon's view cache could mix two NVS runs, or crash on a
+  stray file.** `scripts/generate_multiview_recon.py` rewrote
+  `view_0..view_<n-1>.png` over the old cache and left any higher-numbered
+  view, so a `--refresh` that got fewer views, or a write that failed partway,
+  left a cache the next run fed to the paid reconstruction as one set. The
+  cache is now staged and swapped whole: a failed write keeps the old cache
+  and leaves no temp file. Any `view_*.png` that is not `view_<digits>.png`
+  (`view_final.png` crashed the read; `view_1_0.png` was read as view 10) is
+  no longer read as a view. A subject whose task is not in the database now
+  fails before the Replicate NVS call is paid for, the recon report counts
+  the providers skipped for a missing key (it always said 0), and one
+  subject's failure is printed against that subject while the others still
+  run, with exit status 1.
+
+- **The Blender tomato generator gave a negative seed its positive twin's
+  plant, and could name a file it never wrote.** `random.seed` ignores an
+  integer's sign, so `blender/gen_tomato.py -- out.glb -3` exported a GLB
+  byte-identical to seed `3`. A negative seed now builds its own plant;
+  every seed of 0 and up builds exactly the plant it did before. When the
+  output path did not end in `.glb` (`-- plant 1`, `-- plant.gltf 1`),
+  Blender's exporter wrote `plant.glb` but the script printed
+  `EXPORTED plant`; the line now names the file on disk. Where the file is
+  written is unchanged.
+- **`scripts/prune_study_snapshots.py` could delete the only copy of a vote.**
+  It built its SQLite URI from the raw path, so a `%`, `#` or `?` in a name
+  made it read a different file (or create a stray empty one) and then delete
+  the file it had not read; with no live DB in `--study-dir` it created an
+  empty `arena-study.db`. It read the live DB without its WAL, so a vote a
+  destructive step had just deleted still counted as held and the `PRE-`
+  snapshot holding it was removed. It ignored a non-empty rollback journal
+  (a `cp` taken mid-transaction), and it recognised the live DB by name, so
+  the file behind a symlinked `arena-study.db` could be pruned as a
+  snapshot. All four now protect the snapshot or refuse. One file it cannot
+  stat or delete is reported as `FAILED` and the run goes on, exiting 1,
+  where it used to abort the run and lose the report of what it had already
+  deleted.
+- **A taxon listed twice in a species panel was its own runner-up.**
+  `species_id.classify_species` sent each copy to the softmax, so the
+  duplicated taxon's probability was split between them and its margin was 0:
+  a photo the model read as the claimed taxon by 3:1 came back with prob 0.43
+  and failed `species_matches` for any `min_margin` above 0. A taxon is now
+  classified once, and `zero_shot` scores a repeated label once, so its values
+  sum to 1. Two different taxa that the template renders as the same prompt
+  (a template with no `{}`) used to tie and rank in panel order, which passed
+  the claim whenever it came first; they now raise a `ValueError` naming both,
+  as does an empty panel, before the model runs.
+- **`scripts/run_dgen.py` checks each taxon's rubric before paying for it.**
+  A rubric whose `traits_json` did not parse stopped the whole run; one that
+  parsed but was mis-shaped (not a list, a trait without a string `key`,
+  `trait_class` or `expected`) spent every round on LLM and Blender calls
+  that were then all recorded as `render_error`, and a resume counted the
+  taxon as done; a duplicate trait key, or a rubric whose `task_id` named no
+  task, crashed the run at promotion after the paid rounds. Each is now
+  named on stderr before any call for that taxon, the other taxa still run,
+  and the run exits 1. `--run-id` refuses to resume a run under a different
+  `--model` (its rounds were attributed to the run's model but promoted
+  under the new one), and `--max-rounds` below 1 is a usage error instead of
+  a run that did nothing.
+- **One NaN point no longer loses a whole point cloud.** A scan or GT cloud
+  with a NaN or infinite point (or a coordinate past float32's range) was
+  written to a GLB whose position bounds read `NaN` or `Infinity`, which is
+  not JSON, so the viewer could not load any of the cloud; with
+  `up_axis="z"` it also turned one coordinate of every point into NaN. Those
+  points are now dropped with their colours and counted in a warning, and the
+  rest of the cloud is written; a cloud with no finite point is refused.
+- **`scripts/generate_infinigen.py` hosts every asset it generates.** `-n` above
+  10 generated that many plants and then silently ingested only the first 10,
+  because `main()` left `ingest_infinigen` at its default cap; it now ingests
+  every OBJ the run produced. One non-path entry in `ingest_infinigen`'s list
+  aborted the whole batch with a TypeError; it is now an `errors` entry for
+  that item. A negative `limit` dropped the last assets instead of capping and
+  is now a ValueError. An `--env-python` that exists but cannot be executed
+  crashed with a traceback; it now exits 1 with the "is the infinigen env
+  installed?" hint. The temporary generation directory is removed after a
+  completed ingest; when generation or ingest fails it is kept and its path
+  is printed.
+- **Moderating a community submission acts once, and approval no longer
+  renames an existing generator.** Approve and reject each checked that the
+  submission was still `pending` and wrote afterwards, so two moderators (or
+  a double-click) acting at the same moment could both succeed. Two approvals
+  then made two arena outputs from one upload. An approval plus a rejection
+  left the submission marked `rejected` while its output was in the arena.
+  The second action is now refused with "Submission already …". Approving a
+  submission whose generator slug already existed also overwrote that
+  generator's display name with the name the submitter typed. The submitted
+  name is now used only when the approval creates the generator. A
+  submission whose reserved slot had lapsed no longer leaves its upload
+  orphaned in storage: the slot is checked before anything is written.
+- **Volume ingest no longer hosts a mesh made from something that is not a scan.**
+  `volume_convert` read a single 2-D colour `.tif` (a photo or preview image,
+  shape rows × columns × 3) as a three-slice volume and turned it into a mesh;
+  it is now refused, as colour slices in a directory already were. A NIfTI
+  whose header gives a NaN or infinite voxel size came back as a GLB with NaN
+  or Infinity in its JSON chunk, which no viewer can parse; it is now refused.
+  A volume with NaN voxels is refused for those voxels instead of as
+  "threshold … outside volume range", and a sub-directory named like a slice
+  (`thumbnails.tif`) no longer makes a directory of slices unreadable. Each is
+  a `VolumeConvertError`, so `scripts/source_volumetric.py` skips that volume
+  and hosts the rest of the batch.
+- **One failed write turned the rest of an agentic batch into errors.**
+  `scripts/generate_agentic.py` runs every (model, taxon) pair on one
+  database session and counts a pair that raises as an error. A pair that
+  failed while writing its row (a stale task id under `foreign_keys=ON`, a
+  lock timeout) left that session needing a rollback, so every later pair
+  raised `PendingRollbackError` and was counted as an error without being
+  generated. The batch now rolls back the failed pair and goes on.
+- **Two input-advisor runs started together no longer crash each other.**
+  `scripts/advise_inputs.py` seeds `plant_morphology` on every run, and the
+  seed read each subject and then inserted it if missing, so when a second
+  run committed the same subject in between, the first died on the
+  `subject_slug` UNIQUE constraint and lost every row it had added. Each
+  insert now runs in its own SAVEPOINT; a subject another run created first
+  is re-read and reconciled like an existing row (notes kept, form set to the
+  seed and counted only if it differed).
+- **`scripts/archive/strip_default_cube.py` deletes only the startup cube.**
+  It measured each `Cube`/`Cube.NNN` mesh in its own local frame, so a cube
+  primitive a model had moved or scaled with its object transform (a pot, a
+  soil slab) was taken for the startup cube and deleted; it now measures every
+  instance where the scene places it. A GLB holding a point cloud crashed it,
+  and one unreadable or unverifiable file stopped the whole run: that file is
+  now reported on stderr and left as it was, the rest are processed, and the
+  exit status is 1. A failed rewrite no longer leaves a `.glb.tmp` behind, and
+  an existing backup holding a different file is no longer overwritten.
+- **One unreadable Objaverse row stopped the whole license backfill.**
+  `scripts/backfill_licenses.py` read each Objaverse row's `meta_json` with
+  `json.loads(...).get(...)`, so one row whose meta was not valid JSON, was
+  not a JSON object, or held an `objaverse_uid` that was not a string, ended
+  the run with a traceback and no row was relabelled. That row is now logged
+  at ERROR naming it, counted as `objaverse_unreadable_meta` in the
+  disposition, and its license is left as it is, like a uid that does not
+  resolve. Every other row is still relabelled. The same script also
+  reported an installed `objaverse` package that failed to import (for
+  example, one of its own dependencies missing) as "not installed". Only a
+  missing `objaverse` gets that hint now; any other import error is raised
+  unchanged.
+- **`scripts/source_scans.py`: a scan name that is not UTF-8 ended the whole
+  import, and some scan files were never found.** A dataset unpacked on Linux
+  can keep file names that are not valid UTF-8. The line naming such a file's
+  error or skip was printed from inside the handler meant to keep one bad
+  file from stopping the run, so on a UTF-8 console it raised there and ended
+  the import; with `--render points` the file was also refused by the
+  database. Such names are now stored and printed with a visible `\udcXX`
+  escape. File discovery was case-sensitive: `scan.PLY` or
+  `plant.OBJ` was left out without a word, and a directory named `plant.obj`
+  was handed to the converter as a file; extensions now match in any case and
+  only files are taken. A file name longer than 200 characters is cut to fit
+  `model_output.title` (Postgres refused the row; the full name stays in the
+  output's `scan_id`). `--limit` and `--max-faces` now refuse a negative
+  value: `--limit -1` silently left out the last file, and `--max-faces -5`
+  made every mesh fail its decimation.
+- **Reference-photo provenance gate: malformed records and rows.** A sidecar
+  whose `author`, `attribution`, `title` or `subject` was `null` (or a list,
+  object or boolean) cleared its photo, because `str(None)` is not blank; those
+  fields must now be text. A `license` that was not a string raised
+  `AttributeError` out of the whole listing, and a sidecar that could not be
+  read (dangling symlink, directory) raised `OSError`; the input-photo ballot
+  only handles the gate's own error, so either one 500'd every ballot of an
+  exempt task. A non-string license now clears nothing and the other records
+  are still read; an unreadable record raises `ReferenceProvenanceError` naming
+  it. The redistribution gates parsed every output's `meta_json` before asking
+  whether it was a recon, so one third-party mesh with a corrupt meta bag
+  aborted the export with a raw `JSONDecodeError`; non-recon rows are no longer
+  read, and a recon whose meta is not a JSON object is refused with an error
+  naming the output. The prompt/photo life-stage check matched substrings, so
+  "immature" counted as "mature" (an immature tree corroborated a prompt calling
+  it mature); it now matches whole words.
+- **`scripts/commission_arena.py` refuses arguments that billed calls for
+  nothing.** `--timeout 0` (or negative) made every sandboxed run time out
+  before Blender started, so each cell billed its unaided and repair calls and
+  was recorded as the model timing out; it is now refused at the parser, as
+  are a negative `--max` or `--max-repairs`. A model named twice in `--roster`
+  is now one contestant: the plan counted its cells twice, and a cell whose
+  first call failed to dispatch was billed again in the same run.
+  `--rerun-failed-of P` with `--protocol P` (the default `repair`) skipped
+  every cell it selected and exited 0; it is now an error asking for a fresh
+  `--protocol`.
+- **A scope reply whose `is_plant` is not a boolean is refused, not guessed.**
+  The scope pass read the classifier's `is_plant` by truthiness, so the string
+  `"false"` stored a junk model as a plant (its traits were scored) and a
+  `null` stored a plant as junk (every trait on it was dropped), and
+  `scripts/scope_judge.py` never asked about that model again. Such a reply is
+  now an error for that one output, which the next run retries; the rest of
+  the batch is written as before.
+- **`scripts/generate_helios.py` ingests every plant it generates.** `-n 12`
+  ran the Helios binary twelve times but hosted only the first ten, because
+  `ingest_helios` kept its default limit of 10. A relative `--bin tomato_gen`
+  passed the existence check against the working directory and was then looked
+  up on `PATH`, so every seed failed or a different binary ran; the checked
+  file is now the one run. A binary that cannot be executed (not executable,
+  wrong architecture) is a per-seed failure instead of a traceback. The OBJ
+  scratch directory is removed on every exit path instead of being left in the
+  temp dir. A negative `--max-faces` is refused before anything is generated,
+  rather than failing every plant afterwards. In `ingest_helios`, one item
+  that is not a path is counted as that item's error instead of aborting the
+  batch, and a negative `limit` raises instead of dropping the last items.
+- **A D-Gen run could not promote its best round when the trait judge named
+  a trait twice.** `traits.parse_traits` returned every row of the judge's
+  reply, so a repeated trait was counted twice in that round's fidelity, and
+  `dgen.ingest_best` inserted both rows and failed on the one-verdict-per-trait
+  constraint after every paid round had run. The parser now keeps the first
+  row for each trait, which is the row the trait-judge batch already stored.
+- **A rubric trait naming another taxon could pass the judgeability screen.**
+  `traits.judgeable_reason` allows an off-taxon word (such as "arabidopsis") on
+  that taxon's own rubric, but it checked only the first such word. So an
+  Arabidopsis trait that also said "as in commelina" was accepted. Every match
+  is now checked.
+- **The scope pass no longer classifies an out-of-date contact sheet.**
+  `scripts/scope_judge.py` asked the renderer for a fresh sheet and then
+  read whatever file was on disk. When a mesh had changed since its sheet
+  was drawn and the re-render failed, the old picture was sent to the VLM
+  and its scope row stored, and the resumable pass never revisits a stored
+  row. A failed render is now that output's error, named with the render's
+  own message, and the rest of the batch goes on.
+- **`scripts/add_reference_photo.py` writes a photo and its record whole or not at all.**
+  With several destinations it checked each one only as it reached it, so a
+  clash in the second refused after the first was already written, and a
+  destination named twice refused itself after writing. It now checks every
+  destination first, writes a repeated one once, and a failure part-way takes
+  back what it wrote. Without `--force` a photo or record that appears after the
+  check is refused instead of overwritten. A taxon that is empty, has edge
+  whitespace or holds a path separator is refused (it wrote outside the
+  reference folder, or a record that cleared a different file name than the
+  photo). A missing `--image` is refused before any folder is made, and
+  `--force` with `--image` pointing at the photo already ingested rewrites the
+  record instead of failing with `SameFileError`.
+- **The wave report missed a top voter just over the 20% threshold.**
+  `scripts/analyse_wave.py` compared the pre-registered 20% dominance
+  threshold against `top_voter_share` after rounding it to three places, so a
+  voter holding 81 of 404 ballots (20.05%) rounded to 0.200 and the report
+  printed no warning. The threshold is now judged on the unrounded share and
+  carried in a new `top_voter_above_threshold` field of `analyse()`'s result;
+  `top_voter_share` itself is unchanged.
+
+- **The D-Gen cross-judge A/B (`scripts/run_dgen_ab.py`) reports what it judged.**
+  `--run-id 0` judged every run, and any `--run-id` with no row wrote an
+  empty report over the results doc; both now exit 2 having judged and
+  written nothing. A judge that returned an empty reply was counted as an
+  `inconsistent` verdict inside the A/B denominator; it is now an error row,
+  excluded like any other failed judge call. The report is written as UTF-8,
+  so an ASCII locale no longer crashes the write after every judge call has
+  been paid for. An unset or blank `OPENROUTER_API_KEY` is a usage error
+  before any work. `--backfill-from-tmp` now finds round-0 GLBs under an
+  asset dir whose path holds `[`, `*` or `?`, and a copy that fails part-way
+  no longer leaves a truncated baseline that later runs treat as real.
+- **`generate_demeter.py` no longer files plants under the wrong subject or
+  drops samples.** An unsupported `--species` (Demeter also ships tobacco)
+  was attached to the Zea mays subject; it is now refused before any GPU
+  run. More than ten `--samples` were all generated but only the first ten
+  ingested; every generated sample is now ingested, and a sample named twice
+  is generated once. The Demeter generator is created with its
+  `procedural_expert` paradigm (it was left blank), a mesh with no faces is
+  skipped instead of counted as an error, an interpreter that cannot be
+  launched fails only its sample, and the temporary OBJ directory is removed.
+- **The completeness validation misread two kinds of human note.**
+  `scripts/validate_completeness.py` derives its human ground truth by finding
+  keywords in the calibration notes. Two cases went wrong. First, a keyword was
+  also found inside a longer "-less" word, so "just leafless sticks" (bare
+  stems) was labelled an isolated organ instead of a partial organism, and
+  "junk / fruitless" was labelled an isolated organ instead of a fragment.
+  Second, a note whose words were separated by a doubled space, a line break or
+  a non-breaking space matched nothing, so that output was dropped from the
+  evaluation set. Now a keyword followed by "less" is not matched, and any run
+  of whitespace is read as a single space.
+- **AgriGen generation kept every plant asked for, and stated its paradigm.**
+  `scripts/generate_agrigen.py -n N` ingested at most 10 of the N plants it
+  generated, without saying so. It set `procedural:agrigen` on the output after
+  registering it, so the generator was created with a blank paradigm and shown
+  as an unclassified method; the source now goes to `register_output`, which
+  also fills in a blank paradigm on an existing `agrigen` row. A venv
+  interpreter that exists but cannot be executed now fails that one seed
+  instead of the run, and a seed that exits 0 without writing a GLB is named.
+  The temporary GLB directory is removed after the run.
+- **`publish_hf_dataset.py` missed the stored write token when `HF_HOME` was
+  set.** It read only `~/.cache/huggingface/token`, but `hf auth login` writes
+  to `$HF_TOKEN_PATH`, `$HF_HOME/token` or `$XDG_CACHE_HOME/huggingface/token`
+  when those are set, so on such a machine a read-scoped `$HF_TOKEN` was used
+  instead and the publish was refused as "not 'write'". The stored token is
+  now looked up where `huggingface_hub` puts it. The pre-upload tree check
+  also refuses, with its own error naming `manifest.json`, a manifest that is
+  not UTF-8 JSON, not an object, or whose `counts.meshes` is not a
+  non-negative integer (a string `"2"` failed as "manifest says 2, tree holds
+  2", and `true` passed for one mesh), and no longer accepts a directory in
+  place of a required file or a `meshes/*.glb`.
+
+- **The Objaverse pull loses no objects silently.** `scripts/source_objaverse.py`
+  had several problems. It stored an object's bytes and then failed on an
+  annotation whose `user` was null, which dropped the object and left its
+  upload with no row. One malformed annotation (not an object, or a name or
+  license that is not text) stopped the whole batch. Objects that failed
+  showed up only in the printed log, so the report's counts did not add up to
+  the uids pulled. A uid listed under two LVIS categories was counted, and
+  scored, twice, and used up two places of `--limit`. A negative `--limit`
+  pulled every uid except the last ones. Now the provenance is read before
+  anything is stored, and each bad record counts as `failed` without stopping
+  the others. The report gains a `failed` count, so every distinct uid is
+  counted exactly once. Repeated uids are dropped before the limit is applied,
+  and `--limit` must be at least 1.
+- **The input grader read a 16-bit greyscale photo as a plain white background.**
+  Pillow's RGB conversion clips 16-bit samples at 255, so every level above
+  that read as white, and a busy background in a 16-bit greyscale PNG or TIFF
+  passed the background check and graded `good`. Those photos are now scaled
+  onto the 8-bit range before the corners are measured. The corner spread is
+  also measured in float64: in float32 a flat background on a large photo read
+  above 0 (0.02 at 48 MP, against the 0.12 threshold). Only the four corner
+  regions are converted to float now; the whole frame as float32 was 12 bytes
+  a pixel.
+- **`scripts/reproduce_board.py` rebuilds the board by the site's rules again.**
+  It fitted votes between two outputs of the same generator, which the site
+  drops and the public `preferences.jsonl` still ships: a generator whose
+  only votes were against itself topped the rebuilt board at about 41,000
+  and pushed every other score to about -19,000. Those votes are now
+  dropped. The file is read as UTF-8 whatever the locale (a non-ASCII task
+  title crashed the load under `LC_ALL=C`; under cp1252 a non-ASCII slug was
+  mangled). `--hub` writes the download to a temporary file and swaps it in
+  when complete, so a dropped connection no longer leaves an empty
+  `preferences.hub.jsonl`, or truncates the previous one.
+- **Draco compression no longer leaves its partial output in the public bundle, and can no
+  longer delete an original mesh.** `mesh_compress.compress_glb` removed its output only when
+  the model changed or did not shrink. When `gltf-transform` failed, timed out or wrote a file
+  that is not a binary GLB, the partial `<asset>.tmpdraco.glb` stayed in the export directory.
+  It is now removed on every failure. A stale file already at the output path is cleared first,
+  so it can no longer pass as this run's output. An output path that names the source (directly,
+  through a symlink or as a hard link) is refused before the tool runs; before this, a refusal
+  then deleted the original. `glb_json` now raises `MalformedGLB` (a `ValueError`), not a bare
+  `RecursionError`, on a deeply nested JSON chunk. `toolchain_ready` now also requires Node >=
+  20, the version the CLI needs, so the real-toolchain test skips under Node 18 instead of
+  failing with a `SyntaxError`.
+- **The A′ voter-SD script reads Bradley–Terry strengths on the right scale,
+  and its upper bound no longer reports the edge of its search as a bound.**
+  `scripts/paper/aprime_voter_sd.py` turned the leave-one-voter-out strengths
+  into predictions with `sigmoid(s_a - s_b)`, but `_fit_strengths` returns
+  multiplicative strengths, so the Bradley–Terry probability is
+  `s_a / (s_a + s_b)`; a 10:1 strength ratio (91%) was read as a coin flip
+  (52%). The point estimate and upper bound in `docs/paper/aprime-power.md`
+  came from the old formula and need a re-run against the wave-2 database.
+  `upper_bound_sd` returned the grid's largest value when that value was not
+  ruled out (a "95% upper bound" of 3.0, or of 0.2 on a short grid, below a
+  point estimate of 0.9), returned 0.0 when the whole grid was ruled out or
+  empty, and kept the last passing value rather than the largest on an
+  unsorted grid; it now returns the largest ruled-in value strictly inside the
+  grid and raises `ValueError` otherwise. `--reps 0` was a `ZeroDivisionError`;
+  `reps < 1`, an `alpha` outside (0, 1), and NaN or out-of-range `p`/`y` (which
+  came out as a NaN SD, or were silently clipped) are now `ValueError`s naming
+  the bad value.
+- **Public export: gold attention-check rows are gated on every claim to their
+  bytes.** A gold "good" row reuses a real output's GLB. When several non-gold
+  outputs shared that path, the posture filter used whichever one the database
+  returned first, so a commercial, non-commercial or hard-excluded asset could
+  ship through its gold copy if a permissive row came first. Every one of them
+  must now pass. A gold copy of a deny-listed or app-hidden generator's output
+  (Helios, retrieval, procedural_expert, …) is now left out of the include set.
+  Before, only the gold row's own calibration generator was checked. A misspelt
+  `posture` passed to the posture filters is now refused even when the
+  candidate set is empty or entirely gated. Before, it was refused only when an
+  output reached the posture check, so with nothing left to check an export
+  could run under no posture at all.
+- **One unjudgeable literature trait no longer stops a taxon's rubric build.**
+  `scripts/build_trait_rubrics.py` validates every trait and raised on the
+  first one that is not visually judgeable, so a single extraction such as
+  "unknown", "larger in shade" or a key naming Arabidopsis lost the taxon
+  every trait the same call had quoted correctly and stopped the run. The
+  literature tier now drops such a trait (logged at WARNING with its key,
+  citation and reason) before de-duplicating keys. A quote, key or expected
+  value of whitespace only is dropped too: a quote of " " passed the
+  verbatim check against any text with a space in it. A blank source text
+  no longer costs an LLM call, a blank `doi` falls through to the `pmid`,
+  and the citation gate sends a paper whose citation only mentions
+  "wikidata.org" to ghostcite instead of the URL resolver.
+- **The SQLite schema self-heal is atomic and safe to run from two processes.**
+  Rebuilding a pre-protocol `commission_attempt` table committed its rename
+  before copying the rows, so a copy that failed (for example on a legacy row
+  whose task had been deleted, which the app's foreign-key enforcement
+  refused) left every row in `commission_attempt_stale` behind an empty table
+  that later boots treated as current. The rebuild now runs in one
+  transaction with foreign-key checks suspended, as SQLite's table-rebuild
+  procedure requires: such rows are carried across, and any other failure
+  leaves the DB as it was. The table and column heal now holds the write lock
+  from its first check to its last change, so an app and a script booting on
+  one stale file no longer fail with "duplicate column name" or "table
+  already exists". A column added by the heal now gets the index its model
+  declares. A text default is written as a SQL literal rather than with
+  Python's `repr()`, which doubled backslashes and wrote newlines as `\n`.
+- **One unreadable output no longer takes down a Spotlight page.** An output
+  whose `meta_json` was not valid JSON, was JSON but not an object, or named
+  an `input_image` that is not a path made `/spotlight/<slug>` a 500. That
+  output's card is now listed with a badge naming the record and nothing read
+  from it, the error is logged, and the other cards are served as before. A
+  metric with only one side of the GT band stored also 500'd the page; the
+  band now prints `?` for the missing side.
+- **The Spotlight index badge counts the cards its page shows.** With two
+  tasks sharing a subject's title, the "N models" badge summed both while the
+  page listed one. Both now use the oldest task with that title.
+- **A NaN chamfer is unscored on the Spotlight, not "scored".** It failed
+  every band comparison, so its card was flagged ok.
+- **`scripts/archive/rerun_cube_only_agentic.py` keeps one bad target from
+  breaking the run.** It failed to start since its move into `archive/`
+  (`No module named 'scripts'`). With SQLite's foreign keys on, deleting a
+  cube-only output that something still references (a score or a vote) was
+  refused and aborted the run after earlier targets' GLBs had been moved
+  away, which left live rows pointing at missing files. One regeneration
+  that raised, or one unreadable GLB, also aborted every later target. Such
+  targets are now held untouched and reported (exit status 1), and the rest
+  go ahead. A target with no taxon is no longer deleted and sent to a model
+  as species `None`. Every row sharing a target's asset path is cleared, not
+  only the first. The Blender preflight runs before anything is deleted. The
+  pre-delete DB snapshot reads the path from the URL and opens the source
+  read-only, so a missing path or a non-SQLite URL refuses instead of
+  "backing up" an empty file. The target manifest is written atomically.
+
+- **The calibration sampler is deterministic on every engine and no longer dies on a
+  repeat.** `build_calibration_set` shuffled active tasks in whatever order the database
+  returned them, so on Postgres the same seed could draw a different set; tasks are now
+  read in id order. A negative `n_per_criterion` drew every pair but the last few (it
+  sliced from the end) and is now a `ValueError`, raised before anything is deleted. A
+  criterion listed twice, or a `replace=False` run whose draw met a pair already kept,
+  aborted the whole build on the `uq_calibration_pair` constraint. A repeated criterion is
+  now drawn once, and a pair already kept is skipped and not counted as created.
+- **A stray vote winner no longer counts as a "second".** `calibration.canonical_label`
+  read any winner other than `a`, `tie` or `bad` (for example `"A"`, `""` or `None`) as
+  slot `b`, so a corrupt vote quietly shifted the human-vs-judge kappa and the judge's flip
+  rate. It now raises `ValueError`. The kappa and the flip rate skip only the pair or swap
+  group holding such a vote, log it at ERROR, and score the rest.
+- **A commissioned GLB holding a line primitive kept its stray floor.** The
+  scenery-floor strip `commission.run_bpy` applies (`app.mesh_subject`) read
+  `.bounding_box` off every placed geometry. trimesh loads a glTF LINES
+  primitive (Blender's loose edges) as a `Path3D`, which has none. So such a
+  scene raised `AttributeError`, the run logged "scenery strip failed" and the
+  `Plane`/`Soil` slab stayed in the output humans and the judge score. A mesh
+  with no vertices crashed the same way, and so did a flat point cloud named
+  like scenery. Every geometry type is now measured, and only triangle meshes
+  can be floors. Four further fixes in the same module:
+  - A mesh in the file that no node places no longer counts as "kept", so a
+    floor under nothing else is not stripped into an empty render.
+  - The scenery-name match is exact and ASCII, so `Plane\n` and `ſoil` no
+    longer match.
+  - `strip_named_geometry_from_glb` refuses a bare string of names instead of
+    stripping single-letter geometries, and reports a repeated name once.
+  - A failed rewrite no longer leaves `<name>.glb.tmp` beside the GLB.
+- **The Study C′ export (`scripts/paper/cprime_export.py`) no longer half-writes, crashes on
+  an unplanned structural reason, or miscounts unevaluated outputs.** A missing contact sheet
+  was found while copying, after the sheets before it were written, so a failed re-run into an
+  earlier export's directory left that export's manifest beside sheets of other outputs; every
+  sheet is now checked first, nothing is written on failure, and the error names every missing
+  sheet. A visible output rejected structurally as `too_small`, `non_finite` or `unreadable`
+  raised `KeyError` and stopped the export; it is now counted under a new
+  `excluded_structural_other` key. An output the gate rejected only because a predicate never
+  scored it (no structural or no completeness row beside a semantic `ok`) was counted as a
+  completeness-only reject; it is now `excluded_unevaluated`. A negative `sensitivity_n` is
+  refused instead of selecting every main row but the last. The sampled frame is unchanged.
+- **Objaverse sourcing read some NC/ND licences as public-safe and some
+  tomato fruits as `other`.** `sourcing.public_safe` caught NonCommercial
+  and NoDerivatives only as the bare tokens `nc`/`nd`, so a long-form label
+  ("Attribution-NonCommercial", "NoDerivs") or one with the version glued on
+  ("CC-BY-NC4.0") passed the maize pull's public-safe filter.
+  `sourcing.label_depiction` excluded any name containing the letters "can"
+  from `fruit`, so "Cherry tomato 3D scan" and "American tomato" read
+  `other`; it now excludes only the words can/cans/canned/canning.
+- **The difficulty scorecards dropped outputs, and tier assignment could not
+  be repeated before a commit.** `paradigm_tier_scorecard` (the /difficulty
+  paradigm grid and `/api/difficulty.json`) listed only registered paradigms
+  and `unspecified`, so every output of a generator tagged with any other
+  paradigm vanished; it now gets its own row, labelled by its raw value,
+  after the registered ones. Both scorecards listed only the three tiers and
+  `untiered`, so an output whose task held any other stored tier vanished;
+  such a tier now gets its own block after `untiered`.
+  `materialize_task_difficulty` (`scripts/assign_difficulty.py`) raised on the
+  first task whose title yields no species slug, so no other task was
+  materialized; that task is now listed in `skipped` and logged, and the
+  script still refuses to finish quietly. `set_task_difficulty(commit=False)`
+  called twice for one task failed on the `task_id` UNIQUE constraint instead
+  of updating the row. Scorecard means are now exact: two chamfers near the
+  float maximum no longer average to `inf`, and a mean never lies outside the
+  values it averages.
+- **The agentic renderer's failures were not the `RuntimeError` it
+  promises.** `agentic.render_glb_png` raised `subprocess.TimeoutExpired`
+  for a Blender that hung, `FileNotFoundError` for one that could not be
+  started, and `UnicodeDecodeError` when Blender printed a byte that is not
+  UTF-8, which also threw away a render that had finished. A hang or a
+  missing Blender is now a `RuntimeError` naming it, and Blender's output is
+  decoded with replacement.
+- **The agentic render child was handed the database URL.**
+  `agentic._render_env` dropped names containing KEY, TOKEN, SECRET or
+  PASSWORD but passed `BIO3D_DATABASE_URL`, which carries the database
+  password and which the generation sandbox drops by name. The render imports
+  a GLB a model wrote, so it now uses the sandbox's own list.
+- **One refused write failed every later pair of an agentic batch.** When
+  the database refused `agentic.agentic_generate`'s write (a locked SQLite
+  file, or on Postgres a model id too long for `generator.slug`), the
+  session was left needing a rollback, so `scripts/generate_agentic.py`,
+  which logs the error and goes on, failed every pair after it with
+  `PendingRollbackError`; the GLB it had copied stayed in the asset dir with
+  no row. Any failure now rolls the session back and removes the file that
+  call copied, so the batch goes on. A render or vision failure also no
+  longer leaves its new generator row for the next pair's commit to store.
+- **The hero bake no longer shrinks a twinned point cloud to a few points.**
+  `hero_points.largest_component` sized its link distance from the median
+  distance to each point's nearest other point. When most points had an exact
+  twin (split mesh vertices, repeated scan returns) that median was 0, so only
+  twins were linked: one connected 1,200-point cloud was "isolated" to 4
+  points. The spacing is now measured between distinct positions, and a cloud
+  with no twins is isolated exactly as before. In the same module, a POSITION
+  accessor narrower than VEC3 and a JSON chunk nested past the parser's depth
+  are now a `MalformedGLB` naming the fault, not a two-column "positions"
+  array or a `RecursionError`.
+- **One unjudgeable Wikidata value no longer stops the morphology rubric load.**
+  `build_morphology_rubric` checked only the authored traits for judgeability,
+  so a Wikidata value such as "variable" or a blank label came back in the
+  rubric (and could take the dedup slot of an authored trait).
+  `scripts/author_morphology_rubrics.py --commit` then raised in
+  `upsert_rubric` partway through its per-taxon loop, after earlier taxa had
+  been written. That one db-tier trait is now logged at ERROR and dropped; the
+  rest of the taxon's rubric is kept.
+- **Semantic scoring kept paying for renders and VLM calls after losing its
+  database.** When the database connection dropped part-way through a
+  `scripts/score_semantic.py` chunk, `semantic.evaluate_outputs` recorded the
+  dead session as one more output's error, so every output left in the chunk
+  still cost a headless render and a VLM call before failing the same way, and
+  the script's commit then raised anyway. The batch now stops at the first
+  output that finds the session unwritable, raising the database error with a
+  note naming that output and how many were left. A per-output write failure
+  on a live connection is still that output's error only. A judge answer whose
+  `verdict` is a JSON array or object is now a `ValueError` naming
+  `record_admissibility`, as every other malformed tool call is, instead of a
+  bare `TypeError: unhashable type`.
+- **The live-vote harvest reads the study it is pointed at, at any size.**
+  `scripts/harvest_live_votes.py` put the study path straight into a SQLite
+  URI. A path containing `#`, `?` or `%` therefore opened a different file,
+  and created it empty if it did not exist. The harvest then failed with
+  "no such table: vote" and left that stray file behind. A backlog of more
+  than 32,766 votes or sessions failed with "too many SQL variables", because
+  every id went into one `IN (...)`. Two `--apply` runs in the same second
+  gave both snapshots the same name, so the second overwrote the first. A
+  backup that failed part-way left a partial file under a `PRE-HARVEST` name.
+  A vote that landed in the study between the plan and the write raised a
+  bare `IntegrityError` rather than the documented `HarvestConflict`. The
+  dry-run's "gold among them" also counted comparisons the study already
+  held. Each run also left its connection to the public database open.
+- **A seen 4-up ballot no longer retires a task that still has fresh ones.**
+  When a session had already been shown a task's least-sampled 4-up ballot,
+  the k-wise picker gave up on that paradigm group even if it held a fifth
+  model, or another output of one of the four, that made a ballot the session
+  had not seen, so the voter was moved to another task or dropped to a
+  pairwise ballot. It now serves the next least-sampled unseen 4-up ballot from
+  the same group first.
+- **A line break in an asset's attribution added a line to the release
+  LICENSE.** `dataset.render_license` writes one `license | attribution |
+  source` line per tuple, and wrote the fields verbatim, so an attribution
+  copied from upstream metadata with a newline in it split its tuple, and the
+  tail read as a provenance line of its own (an unlabeled third-party asset
+  could print a line claiming CC0). Each run of line breaks in a field is now
+  folded to one space; a field without one is written exactly as before.
+- **`scripts/generate_partcrafter.py` failed on relative paths and missed a
+  failed decimate.** A relative `--image`, `--pc-python` or `--pc-dir` passed
+  the script's existence checks, then reached PartCrafter, which runs from
+  `--pc-dir`, so the photo, the interpreter or PartCrafter's own `src`
+  package was looked for in the wrong directory and the run failed after
+  setup. Paths are now made absolute first (symlinks are not followed, so a
+  venv's `bin/python` stays in its env). Blender exits 0 when its `-P` script
+  raises, so a decimate whose glTF import or export failed went on to an
+  ingest of a file that was never written, logged an ingest error and exited
+  0. Blender now gets `--python-exit-code 1`, and a missing decimated GLB
+  exits 1 before anything is ingested. The temporary work directory, which
+  holds the full-resolution and decimated GLBs, is now removed on every exit.
+  In `ingest_partcrafter`, an item that is not a `(path, n_parts)` pair is
+  now that item's error instead of aborting the rest of the batch.
+- **Text→3D generators were filed on the image-reconstruction board.**
+  `scripts/generate_api_text.py` set an output's `api:text:` source after
+  registering it, so the generator's paradigm was chosen from its slug alone,
+  and the Hunyuan3D, Tripo and Meshy text slugs read as `image_recon`. A
+  paradigm that is not blank is never healed later, so those generators stayed
+  on the wrong board. The source is now passed at registration and they are
+  `text_native`. Generators created before this fix keep their paradigm until
+  `scripts/backfill_paradigms.py --commit` is run. In the same script, one
+  taxon whose subject task is missing no longer stops the run for the
+  others: it is skipped and named, and the run exits 1.
+- **The CLIP/BioCLIP probe reads each domain's verdict off that domain's items.**
+  `scripts/probe_clip_bioclip.py` scored the render GO/NO-GO over photo items
+  too: photo BioCLIP never predicts `wrong_species`, so every photo labelled
+  `wrong_species` was a render false negative (a perfect render result read as
+  recall 0.50 and NO-GO, and a run with no renders printed a NO-GO instead of
+  NO DATA), and render hits counted as in-domain photo results. One unreadable
+  asset or VLM error now fails only that item, which is named and listed in the
+  report, and the run exits 1 after writing it, where it used to abort with no
+  report after the paid calls. A `--runid` that cannot name one file (a `/`, a
+  NUL, over 255 bytes, or not UTF-8) is refused before any model loads, and a
+  render item with `"shown_as": null` is checked against its own taxon, not
+  "None".
+- **`generate_xfrog.py` reported a failed Blender conversion as nothing at all.**
+  Blender exits 0 when its `-P` script raises unless `--python-exit-code` is
+  set, so a stage whose FBX→GLB conversion crashed wrote no GLB and was
+  dropped without a message. Blender is now told to exit 1, and a stage that
+  exits 0 with no GLB is named. An `OSError` on one stage (such as a binary
+  that cannot be executed) no longer aborts the rest of the run, a repeated
+  `--stages` entry is converted once, and the `xfrog_*` work directory of
+  converted GLBs is removed when the run ends instead of being left in the
+  temp dir. Xfrog generators are now created with the `retrieval` paradigm
+  their `found:xfrog` source classifies as, instead of none.
+- **One unwritable completeness row no longer loses the whole scoring batch.**
+  `scripts/score_completeness.py` and `score_completeness_from_sheets.py`
+  wrote no row until the final commit, so an output deleted while the batch
+  ran was reported as scored, and then the commit failed and discarded every
+  row in the batch (each one a paid VLM call). Each output's row is now written
+  as it is scored; that output is reported as an error and the rest are kept.
+- **The recon-reliability flag now fires at exactly its threshold.** A taxon
+  whose text→3D and recon means differ by exactly the threshold (0.7 against
+  0.3 at the default 0.4) was not flagged on `/difficulty`,
+  `/api/difficulty.json`, `scripts/flag_recon_reliability.py` or the export
+  advisory, because of floating-point rounding. Taxa with equal gaps are now
+  listed by name rather than in an order that changed between processes.
+- **A flaky link could still end a bundle upload on the HEAD.**
+  `scripts/import_public.py` retried each PUT up to four times, but the
+  `size()` HEAD that decides whether to upload ran once, and the S3 backend
+  re-raises every fault that is not a 404. One bad TLS record on a HEAD ended
+  the release. The HEAD now gets the same retries and backoff as the PUT.
+  The import also closes the database engine it opens, including when the
+  row phase fails.
+- **The Study A′ power script refuses inputs it used to answer wrongly.**
+  `scripts/paper/aprime_power.py` turned a positive effect into a negative
+  one when the baseline rate was above its 0.999 ceiling, and returned NaN
+  for a baseline outside (0, 1) or a visual-arm rate at or below 0 (or raised
+  `ZeroDivisionError` at a baseline of exactly 1). These are now a
+  `ValueError` naming the input. A simulated wave with both arms constant at
+  the same value returned a NaN p-value; it is now 1.0. `power` with
+  `n_sims < 1` divided by zero or returned -0.0, and `--sims 0` crashed
+  mid-run; both are now refused up front. `solve_voters` returned the first
+  grid point reaching the target rather than the smallest when the grid was
+  not sorted. The module docstring no longer documents a `--check-glmm`
+  option that never existed. Results for valid inputs are unchanged, bit for
+  bit.
+- **The Study C′ ingest reads rater sheets as spreadsheets save them, and reports the
+  frame it sampled.** `scripts/paper/cprime_ingest.py` crashed with `KeyError: 'anon_id'`
+  on a CSV that starts with a UTF-8 BOM, which Excel's and Google Sheets' CSV exports
+  write. If one item had two different labels, the last one was kept without a warning.
+  A label with an empty id was silently dropped, and an id with whitespace around it left
+  its item unresolved. The file is now read as UTF-8 with an optional BOM and ids are
+  stripped. A missing column, a label with no id or a conflicting second label raises
+  `ValueError` naming the file and line. `population_est` rounded each item's weight
+  before summing, so `sem_also_completeness` (30 of 91) read 90 and `sem_only_other`
+  (13 of 18) read 13. It is now the Horvitz–Thompson sum of 1/π. `--structural` applied
+  every label in its file, though its help says it overrides only the struct_* items. It
+  now overrides only those. Any other id it holds is listed on stderr and in
+  `results.json` as `structural_ignored`.
+- **`promote_generators.py` no longer misfiles or drops rows when ids
+  disagree.** A generator the target already held under another id had its
+  outputs written with the source id, credited to whatever generator the target
+  keeps there; a source id the target uses for another slug passed the dry-run
+  and then died on a raw `IntegrityError`. A target commission attempt with the
+  same id but another generator made the source's attempt be skipped as
+  "already promoted", so a failed attempt could vanish and inflate pass@1, and a
+  failed attempt on a task the target lacks was written as an orphan. Each case
+  now stops the run, dry-run included, with a `PromoteError` naming the
+  generator, row or task. A missing `--source` or `--target` path is an error
+  instead of a new empty database file; the source is opened read-only, and an
+  apply holds the target's write lock from its checks to its commit. An
+  unclassified output-referencing table whose key is not called `output_id`, or
+  any table whose name needs quoting, no longer crashes the run.
+- **The Mode-C calibration CSV round-trip (`scripts/calibration_labels.py`).**
+  `ingest` read a labelled sheet saved with a byte-order mark (Excel's "CSV
+  UTF-8", many editors) as a sheet with no `output_id` column and died with
+  `KeyError`; it now reads UTF-8 with or without the mark. `export` wrote the
+  CSV in the locale's encoding, so under an ASCII locale a taxon such as
+  `Musa × paradisiaca` crashed it mid-file; it now always writes UTF-8.
+  `export` sampled every judge's verdicts, so one trait two judges had seen
+  could be shown to the labeller twice and counted twice against the one
+  verdict `ingest` pairs with; it now samples only `judge.JUDGE_MODEL`'s.
+  `--classes "color, habit"` silently sampled no habit rows; names are now
+  stripped, and a name that matches nothing is warned about. One rubric whose
+  `traits_json` did not parse, or held an entry with no key or a non-string
+  `expected`, aborted the whole export; that rubric's part is now named on
+  stderr, its verdicts are left out and counted, and the rest is sampled.
+
+- **Rubric authoring's Wikidata tier found nothing, and one bad trait stopped
+  the run.** `scripts/build_trait_rubrics.py` looked the taxon up as
+  `'Zea mays'@en`, but Wikidata stores taxon names (P225) as plain strings,
+  which a language-tagged literal never matches, so every `--live` run (and
+  `scripts/author_morphology_rubrics.py --commit`) got an empty db tier
+  without a word. The name is now a plain, escaped literal, and when two items
+  share the name only the cited item's properties are read. A source trait
+  that fails validation (an unjudgeable quote such as "glandular trichomes",
+  a missing field, a value of the wrong type) is now dropped and named on
+  stderr; before, it raised out of the build and stopped the run with every
+  later taxon unwritten. A taxon may name itself in its own rubric
+  ("arabidopsis" for *Arabidopsis thaliana*), as `build_morphology_rubric`
+  already allowed. `upsert_rubric` refuses a rubric that repeats a trait key.
+  ghostcite output of the wrong shape (no findings list, `with_doi` sent as
+  text) is a tool error, no longer a verified citation, and a ghostcite
+  timeout fails that one citation instead of the run. `--dry-run`'s
+  `est. LLM calls` no longer counts a result with nothing to cite. A citation
+  URL that cannot be probed is named on stderr.
+- **A model's share card no longer fails on a line break in its name, and no
+  longer denies votes the model has.** `GET /og/models/{slug}.png` answered
+  500 when the model name or method held a line feed (PIL refuses to measure
+  it) or another paragraph separator such as a CR (raqm's layout fails); the
+  leaderboard card did the same for its scope label. Each card line is now
+  drawn with its whitespace collapsed to single spaces. A model whose votes
+  had produced no rank yet (a "both bad" vote counts as a vote but never
+  enters the Bradley–Terry fit) read "No blind votes yet" on its card and in
+  its og:description; it now states the vote count and that there is no rank
+  yet. One vote or one model now reads "1 blind human vote" and "1 model
+  ranked", the unrated card's evidence line is cut to the card's width like
+  every other line, `og.fit_font` no longer returns a size below its floor
+  when the size span is odd, and with no DejaVu font installed the cards keep
+  their font sizes (PIL's default face at the requested size, with a logged
+  warning) instead of drawing every line at 10px.
+
+- **Concurrent arena requests no longer 500 in the vote-integrity layer.**
+  The in-process rate limiter's periodic sweep iterated its key map while
+  other request threads added to it, so a vote could fail with "dictionary
+  changed size during iteration"; the captcha cache could raise `KeyError`
+  when a full cache evicted a session between two steps of one lookup; and
+  two concurrent first requests from one new session could both insert its
+  `voter_session` row, failing the second with an integrity error and losing
+  its vote. The limiter and the cache now hold a lock, and the row insert
+  runs in a savepoint that reads back the row the other request created.
+- **A session cookie can no longer spend another client's per-IP budget.**
+  The per-session vote limit used the session cookie verbatim as its key, so
+  a cookie set to `ip:<address>` drew down that address's vote, ballot or
+  submission budget. Session keys now carry their own `vote:sid:` namespace.
+- **A sub-second `BIO3D_VOTE_RATE_WINDOW` no longer breaks the Redis limiter.**
+  It truncated the window to 0 seconds and divided by zero on every request
+  (a negative window set a negative TTL, which deletes the counter). Redis
+  windows are now at least one second.
+- **`scripts/reproduce_board.py` rebuilt a different board when the export held
+  same-generator votes.** The site never fits a vote between two outputs of
+  one generator, but the public `preferences.jsonl` keeps them, and the
+  Bradley-Terry fit counted each as a free win (three such votes moved a
+  1090/910 pair to 1028/972) and as two games. The fit now drops a
+  self-match from the scores, the game counts and the bootstrap. A ballot
+  `groups` list that does not have one label per match is now refused with a
+  `ValueError` instead of silently bootstrapping only the matches it covers.
+- **Admin forms refuse bad input instead of answering 500.** On `/admin`,
+  creating a category, criterion or generator with a slug that already exists
+  is now a 409 naming the slug. A task with an unknown `category_id`, or an
+  output upload with an unknown `task_id` or `generator_id`, is now a 400
+  naming the field. An id outside the database's integer range on any admin
+  form or `/admin/outputs/…` / `/admin/submissions/…` URL is now a 422 (SQLite
+  raised OverflowError past 64 bits). An upload the database refuses no longer
+  leaves an orphan file under `uploads/`: the row is inserted before the file
+  is written.
+- **An LOD the export could not vouch for no longer survives, or aborts the
+  export.** `mesh_lod.generate_lod` removed `dst` only on its two integrity
+  refusals. A draco stage that failed or timed out after writing, or wrote
+  bytes that were not a GLB, left that file at `x.lod.glb` in the reused
+  export directory. An unreadable LOD also raised a bare `ValueError`,
+  which neither `write_best_lod` nor the export's per-mesh handler treats as
+  a refusal, so one broken toolchain output stopped the whole export. A
+  draco stage that exited 0 without writing was read as success whenever an
+  earlier export's LOD already sat at `dst`. `dst` is now cleared before the
+  pipeline and on every failure, an unreadable LOD is refused as
+  `LodChangedTheModel` (the texture tier is tried, and the export counts it and
+  ships the full mesh), and a destination equal to the source raises before
+  anything is touched.
+- **The Mode-C labeler no longer loses saved labels when a save fails.**
+  `scripts/label_server.py` truncated its label store and then rewrote it row by
+  row, so an error partway through (a full disk, or a note like "café" under an
+  ASCII locale) left only the rows written so far and every earlier label was
+  gone. The store is now written to a temp file and renamed into place, so a
+  failed save keeps the previous file. That save now answers with a JSON error
+  the page shows; before, it was a plain-text 500 the page ignored, and the
+  label still counted as done although it never reached disk. A malformed
+  `/api/save` body is a 400 instead of a 500, a fractional or boolean
+  `output_id` (e.g. `1.9`, which was truncated to 1) is refused rather than
+  labelling another row, and a `--seed` path that does not exist is reported
+  instead of skipped in silence.
+- **Image-to-3D outputs from SAM 3D and Pixal3D reach the arena vote pool.**
+  `scripts/generate_api_recon.py` set each output's `api:` source after
+  registering it, so the generator was classified from its slug alone, and a
+  slug with no model keyword (`fal:sam-3d`, `fal:pixal3d`) got no paradigm:
+  its outputs were hosted but never served for voting. The source is now
+  passed to registration, and an existing blank generator is tagged
+  `image_recon` on its next run. In the same script, `--only ","` (a
+  selection naming no slug) now stops with an error instead of a silent
+  zero-generated run, and a scorer failure that broke the database session
+  is no longer also counted as a provider error.
+- **A failed `--force` re-source could show new photos under old credits.**
+  `scripts/source_reference_gallery.py` downloaded new photos over
+  `1.jpg`, `2.jpg`, … in place. If a download failed part-way, the old
+  manifest stayed, with its `passed_qa: true` verdicts and the old
+  photographers' credit, so photos nobody had checked were shown to voters
+  credited to someone else. Photos are now downloaded into a staging
+  directory and moved in only when all of them have arrived. Numbered photos
+  the new manifest no longer lists are removed, and a failed run leaves no
+  files behind. The same script also:
+  - filled a gallery short when iNaturalist's observation pool repeated the
+    curated photos, although the pool held enough;
+  - returned one photo when asked for none (`--n 0` and negative counts are
+    now refused);
+  - applied its per-taxon pool rules only to the exact roster spelling, so
+    `--taxa rosa` filled the rose gallery from iNaturalist's wild pool
+    instead of Wikimedia Commons, and `danaus plexippus` let caterpillars in.
+
+- **A second D-Gen run no longer overwrites the first run's promoted GLB.**
+  `ingest_best` saved every promoted round as `dgen/<generator>_<task>.glb`, so
+  running `run_dgen.py` again for the same model replaced the file an earlier
+  run's arena output still served: that output then showed the new plant under
+  the old trait verdicts. The file is now named per run
+  (`dgen/<generator>_<task>_run<run_id>.glb`); existing outputs keep their
+  paths. A task with no trait rubric is now refused before the GLB is copied
+  or an output is written, rather than after.
+- **The D-Gen critique keeps the error the script died on.** A failed round's
+  error was cut to its first 1500 characters before it went back to the model,
+  and Blender's stderr opens with start-up output and ends with the exception,
+  so a long log reached the model without the line it had to fix. The critique
+  now keeps the last 1500 characters, as the commission repair prompt does.
+- **Ingestion `meta` the app could not serve back is a 400, not a stored row
+  and a 500.** `POST /api/outputs` and `POST /api/submit` parsed `meta` with
+  `json.loads`, which accepts `NaN`, `Infinity`, `1e999` and a lone-surrogate
+  escape (`"\ud800"`) that no JSON reply can render. `/api/outputs` committed
+  the output and then answered 500, and so did every retry, since the
+  duplicate check serves the same meta back; `/api/submit` queued it. An
+  integer over 4,300 digits was a 500 on both, and so was JSON nested more
+  than about 1,000 levels deep, which parses but overflows FastAPI's encoder
+  when served back. All of these are now a 400 and nothing is stored; `meta`
+  may nest at most 500 levels (`MAX_JSON_DEPTH`). `/api/traits.json` likewise
+  names a rubric holding such JSON in its own entry instead of failing the
+  whole listing.
+- **`/api/submissions` listed in-flight upload reservations.** With no
+  `status` filter it served the `reserved` rows the submit route holds while
+  an upload is read (or that a worker left behind if it died mid-upload), as
+  submissions with no slug and an `asset_url` of the bare prefix. They are now
+  listed only with `?status=reserved`.
+- **The `/benchmark` default task and the task pickers had no defined order.**
+  `/benchmark` defaults to "the first scored task, else the first task", and
+  that list, `/api/tasks` and the `/submit` picker were read with no
+  `ORDER BY`. SQLite returns those rows by id; Postgres need not, so the
+  default could change between requests. They are now ordered by task id.
+- **Reference-gallery QA no longer misreads photo identities.** The check
+  that keeps a reconstruction's own input photo out of its reference gallery
+  read a Commons photo's page id as an iNaturalist photo id, so a Commons
+  photo could be hidden as the input it is not. It also read a Commons URL's
+  query string as part of the file name, so an input fetched with `?...` was
+  never matched to its gallery copy, and it read the digits of a Flickr
+  account or a query parameter as an iNaturalist photo. A gallery entry with a
+  non-text `url` stopped QA for its whole gallery; it is now judged by its
+  `photo_id`. A padded `photo_id` now matches, a repeated taxon in the BioCLIP
+  panel no longer zeroes the species margin, and a composition check that
+  returned no verdict now fails the photo as the other checks already did.
+- **A public bundle with 4-up ballot votes could not be imported.** Each
+  comparison resolved from a 4-up ballot carries `ballot_id`, a foreign key to
+  `kballot`, and `scripts/export_public.py` never shipped that table. An import
+  into a database that enforces foreign keys, which the public Postgres
+  instance does, refused the whole bundle. The bundle now carries the ballots
+  behind the comparisons it ships, and no others.
+- **The export's reference-gallery copy follows the manifest the app reads.** A
+  gallery `manifest.json` that parsed but was not a list either crashed the
+  export with a bare `TypeError` (`null`) or shipped an empty gallery without a
+  word (an object). It now fails as an unreadable manifest that names the
+  taxon. A `file` entry that is absolute or climbs out with `..` could copy
+  another taxon's photo, one its own manifest withholds, into the bundle. It is
+  now skipped with a warning. A `file` in a subfolder, a key the app already
+  serves, crashed the export and now ships.
+- **The export no longer dies or leaves partial files while staging meshes.**
+  Stamping the LOD flag on a `meta_json` that was valid JSON but not an object
+  raised `TypeError` partway through the asset loop. When gltf-transform failed
+  after writing part of its output, the half-written `*.tmpdraco.glb` or
+  `*.lod.glb` stayed under `assets/`, which the importer uploads in full. The
+  export still stops on that failure, but it now removes the partial file.
+
+- **Sketchfab ingest (`scripts/generate_sketchfab.py`) no longer leaks its work
+  dir or can print the token.** Every run left its temp dir of archives,
+  extracted textures and GLBs behind (about 100 MB per heavy scan); it is now
+  removed when the run ends, including on failure. `SKETCHFAB_TOKEN` was not
+  stripped, unlike the token file, so a trailing newline made every request
+  fail with an error that quoted the token; it is now stripped, and a token
+  that still contains control characters is refused without being printed.
+  A negative `--max-faces` or `--max-tex` decimated every mesh to 2% (or every
+  texture to 1 px) and is now a usage error. An unknown `--only` slug, and an
+  asset Blender converted without writing a GLB, are now named in the output
+  instead of dropped silently. In `ingest_sketchfab`, a malformed record is
+  counted under `errors` instead of aborting the batch, a record missing a
+  field no longer leaves its upload orphaned in storage, and a negative
+  `limit` is a `ValueError` instead of dropping the last item.
+
+- **The VLM judge's batch run no longer repeats a comparison or judges a stale sheet.**
+  `scripts/judge_vlm.py --batch` queued every unjudged work row, so the calibration
+  ladder's multi4 rows, which the full grid also emits, went into a batch twice: in
+  one batch the Message Batches API refuses the repeated `custom_id` and the whole run
+  stops, and across batches the vote was written twice. A task id given twice to
+  `--tasks` was also walked twice. Each ordered comparison is now queued and written
+  once. A contact sheet whose re-render failed was read from the stale file still on
+  disk and judged; the run now counts it as that pair's render error. A missing task
+  or criterion in a batch run is that row's error instead of stopping the run.
+  `--dry-run` without `--sample` was ignored and the paid run went ahead; it is now
+  refused before any client is built.
+- **A public deploy booted with an empty base URL.** The start-up guard
+  refused only the localhost default, so `BIO3D_PUBLIC_BASE_URL` set to
+  `""`, whitespace or `/` started a public instance whose canonical links,
+  share cards, sitemap and OAuth `redirect_uri` were all relative. Such a
+  value is now refused like an unset one, and surrounding whitespace is
+  trimmed from the base URL.
+- **A password or query string could pass a real database as a test copy.**
+  `config.is_safe_test_db_target`, which the write scripts use to refuse a
+  non-copy database, looked for its `test`, `/tmp/`, `:memory:` and
+  `bio3d_test_` markers anywhere in the URL, so a password such as
+  `my_test_pw` or a parameter such as `?sslrootcert=/tmp/ca.pem` marked a
+  production database as disposable. It now reads the URL without its
+  password and query string.
+- **The Hugging Face export no longer drops a task over a space, or leaves a half-written tree.**
+  `scripts/export_hf_dataset.py --tasks "Fern, Moss"` asked for the task `" Moss"`, which
+  matched nothing, so Moss silently fell out of the dataset and the export reported success.
+  Names in `--tasks` and `--generators` are now trimmed and empty ones dropped. A `--dry-run`
+  now refuses a cleared output whose mesh file is missing, as the real run always did, and one
+  refusal names every missing mesh. A real run that fails partway (a missing mesh, a full disk)
+  now removes the files it wrote, so a retry no longer hits the "non-empty directory" refusal.
+  The dataset card quotes each viewer config name, so YAML cannot read a table name as a
+  boolean or null.
+- **Default timestamps are stored as UTC on every database.** The default
+  behind every `created`, `updated`, `computed` and auto-hide `hidden_at`
+  column produced a timezone-aware value, while the columns store naive UTC.
+  On a Postgres server whose `TimeZone` is not UTC, each such timestamp was
+  stored as the server's local wall time and read back hours off. On any
+  database, a row written in the current session could not be ordered against
+  the same rows read back, so the leaderboard trend series raised
+  `TypeError` on a session holding a freshly written vote. The default now
+  produces naive UTC. Rows already written on a non-UTC Postgres keep their
+  shifted values.
+- **A failed `python -m app.seed --force` left an empty database.** The
+  wipe was committed before the reseed began, so a reseed that failed
+  part-way (for example, an unreachable remote storage bucket on the first
+  upload) left the database with neither the old rows nor the demo data. The
+  wipe and the reseed are now one transaction, so a failed reseed leaves
+  the database as it was.
+- **One bad bundled benchmark entry could break the seed or misreport it.**
+  `seed_all` loaded `app/data/benchmarks/manifest.json` in one call inside one
+  `except`. The entries before a bad one stayed written while the summary
+  said nothing loaded, and the bad entry's own category, task and generator
+  were kept. If the database refused the bad entry (a null title), the seed
+  then failed with `PendingRollbackError`. Each entry now loads in its own
+  savepoint. A bad entry is rolled back alone and logged at ERROR, and the
+  summary's new `failed` list names it. The manifest shipped today is empty,
+  so no shipped seed was affected.
+- **A shared cache could serve the AI-judge board as a bare fragment.**
+  `/leaderboard/judge` answers with its unstyled fragment when a request
+  carries `X-Requested-With`, but that answer had the page's
+  `Cache-Control: public` and no `Vary` naming the header. An edge cache
+  could therefore store the fragment under the page's own URL and serve it
+  to every visitor. Both answers now send `Vary: X-Requested-With`, and a
+  fragment chosen by the header alone is `private, no-store`. A fragment
+  chosen by `?fragment=1`, which is the URL leaderboard.js fetches, is still
+  cached.
+- **`/leaderboard?paradigm=` rendered boards for internal modalities.** The
+  query form rendered a public, cacheable board for an app-hidden or unknown
+  modality. `/leaderboard/{modality}` and `/api/leaderboard?paradigm=` both
+  answer 404 for those, and the query form now does too.
+- **A session cookie the site never issued was used as the session.** Any
+  `bio3d_session` value was taken as the voter's session id. An empty value
+  put every client that sent it in one shared session. A value longer than 64
+  characters failed every write on Postgres, which enforces the column width.
+  A value that is not the 32-hex id the site issues is now replaced with a
+  new one.
+- **A trait rubric of the wrong JSON shape gave an anonymous 500.**
+  `/trait/{id}` raised a bare `TypeError` or `AttributeError` when a rubric's
+  `traits_json` parsed but was not a list, or was a list holding an item that
+  is not an object (a string or `null`). It now raises a `ValueError` naming
+  the rubric, and the item, as it already did for JSON that does not parse.
+- **The dataset page listed release `v10` below `v9`.** Release directories
+  were sorted as plain strings, so the JSON-LD `version` could name an older
+  release. Numbers in release names are now compared as numbers.
+- **Avatar initials could be three or four letters.** A name starting with a
+  letter that upper-cases to two (`ß`, `ﬁ`) gave a three- or four-letter
+  model tile. Names are now upper-cased before the initials are taken.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a
@@ -59,6 +1490,21 @@ design spec (internal).
   one bad file aborted the export without saying which. The readers now share
   `app/gltf_shape.py` (the walk `hero_points` already used since #194), which
   raises `MalformedGLB`, a `ValueError` naming the field.
+- **`scripts/shoot_spotlight.py` failed on every run, and passed under
+  `python -O`.** It checked the `/spotlight` index for "Subject Spotlight",
+  which the page now renders as "Subject spotlight", so the check never
+  passed. Its checks were `assert`s, which `python -O` removes: it then
+  reported "All real-execution checks passed." for any server. The index
+  check now also requires a link to the seeded subject, and the checks raise
+  explicitly. Other fixes: the server is started with internal pages on, so a
+  shell with `BIO3D_INTERNAL_PAGES=false` no longer 404s every route. A
+  server that exits at startup is reported straight away, and once it has
+  exited, another process answering on its port no longer counts as ready.
+  A server that ignores
+  the terminate signal is killed, and its timeout no longer hides the check
+  failure. A page answered with a 2xx other than 200 fails, as the docstring
+  says. Probe responses are closed. The temp DB and the GLB scratch
+  directory are removed (the screenshot is kept).
 - **Reference-gallery QA stopped with a bare `StopIteration`.**
   `reference_qa.assess_composition` and `assess_subject` took the first
   tool_use block with `next()`, so a response with no tool call (a refusal,
@@ -128,7 +1574,11 @@ design spec (internal).
   median). An unreadable scope is logged at ERROR naming the output, which
   then reads as not scoped yet; an unreadable attempt makes that model's
   `/procedural` median an error naming the attempt, logged, while the other
-  rows are unaffected.
+  rows are unaffected. A value that parses but has the wrong shape (`null`,
+  a number, an object where a list belongs) is treated as unreadable in the
+  same way; before, it raised a bare `AttributeError`/`TypeError` or passed
+  through as data. That includes the exempt-task ballot's `meta_json` skip,
+  which caught a row that did not parse but not one that parsed to a list.
 - **A storage error on a structure sidecar scored the output against the
   wrong record.** `structure_records.load_sidecar` read the sidecar under
   `except Exception: return None`, so a 403 or 5xx on a sidecar that exists
@@ -143,7 +1593,8 @@ design spec (internal).
   stored as `error`, naming the keys it did carry. An output whose
   `meta_json` did not parse was likewise read as having no species and left
   N/A on the organ axis; it is now recorded as that output's `error`, naming
-  it, and logged at ERROR, while `rescore_all` goes on with the rest.
+  it, and logged at ERROR, while `rescore_all` goes on with the rest. A
+  `meta_json` that parses to a non-object gets the same named error.
 - **A recon-scorer card with no measurement was stored as scored.**
   `recon_service.score_and_store` read a card's `metrics` block as `{}` when
   it was missing or null, so an error body was stored as `ok` with every
@@ -152,7 +1603,8 @@ design spec (internal).
   card is now stored as `error`, naming the keys it carried. The method
   board's organ detail likewise read unparseable `OrganMetric.attributes`
   as empty; that method's organ note now names the output, logged at ERROR,
-  and the rest of the board renders.
+  and the rest of the board renders. Detail that parses to something other
+  than an object is named the same way instead of reaching the board as-is.
 - **A broken open_clip install was reported as not installed.**
   `species_id.available` caught any exception from `import open_clip`, so an
   install that failed to load (torch unable to open a CUDA library raises
@@ -163,8 +1615,10 @@ design spec (internal).
 - **An unreadable untextured flag kept a grey blob in the vote pool.**
   `sourcing.is_untextured_output` read a `meta_json` that did not parse as
   "not flagged", so a flagged geometry-only output stayed in matchmaking and
-  in the judges' work lists. A single-output read now raises, naming the
-  output. Passes over every output (the Mode-A leaderboards, the vote pool,
+  in the judges' work lists, and one that parsed to something other than an
+  object (`null`, `[]`, a number) raised a bare `AttributeError`. A
+  single-output read now raises, naming the output, for either shape.
+  Passes over every output (the Mode-A leaderboards, the vote pool,
   the completeness and semantic work lists, the judge scripts) log the row at
   ERROR naming it and leave it out, so one bad row cannot 500 every
   leaderboard or serve the blob to a voter.
@@ -593,6 +2047,34 @@ design spec (internal).
   0.3 MB of mutation results, so the nightly of 2026-11-16 checked every mutant
   from scratch. No job caches pip downloads now (the install takes 20 s to
   5 min longer, by download speed), and a test fails if one turns it back on.
+- **The trait judge (`scripts/trait_judge.py`) judged stale sheets, ignored
+  `--max` and ended on one bad rubric.** When a contact sheet's re-render
+  failed, the old sheet (a picture of the mesh before its last rewrite) was
+  still sent to the VLM and verdicts were stored on it; the render failure now
+  fails that output. `--max N` counted only outputs that wrote a verdict, so a
+  judge that answered with nothing new, or whose answer failed to parse, let
+  every queued output through to the paid API; it now caps the outputs sent to
+  the judge. A rubric whose `traits_json` parsed but was not a list of traits
+  with string `key` and `trait_class` stopped the whole run (and `--dry-run`)
+  with a `KeyError`/`TypeError`; that rubric is now logged at ERROR and its
+  task left out, and a rubric that does not parse is logged instead of being
+  skipped silently. A task named twice (`--tasks 7,7`, or two rubrics on one
+  task) was queued twice and doubled the dry-run estimate. The summary's
+  `written` count included rows rolled back when an output failed part-way or
+  lost a race with a concurrent run.
+- **A failed spotlight render no longer replaces the model's critic note.**
+  `scripts/render_spotlight.py` recorded a failed render by writing
+  `render failed: <exception>` into `Critique.critic_note`, which the public
+  spotlight page shows as the critique, and a later good render left it there.
+  The failure now sets `status="error"` and is printed to stderr with the
+  output id; a good render clears a note this script stored that way. One bad
+  output no longer stops the batch: an id with no output (the foreign key
+  refused the error row), a locked database, or a `Critique` row inserted at
+  the same moment by `render_thumbnails.py` each raised out of the loop. The
+  capture now finds GLBs whose file names hold `#`, `?`, `%`, `"` or `\`,
+  refuses a path outside the asset directory instead of rendering a different
+  file, and closes its page on a timeout and its browser, Playwright driver
+  and local server when the run ends.
 
 ## [0.2.0] - 2026-09-06
 

@@ -74,9 +74,10 @@ def resolve_record(db: Session, output: ModelOutput) -> tuple[dict | None, str]:
             meta = json.loads(output.meta_json or "{}")
         except ValueError as e:
             raise ValueError(f"output {output.id}: meta_json is not valid JSON ({e})") from e
+        # "null", "[]" and the like parse, then `.get` raised an AttributeError naming nothing.
         if not isinstance(meta, dict):
             raise ValueError(
-                f"output {output.id}: meta_json is not a JSON object ({type(meta).__name__})"
+                f"output {output.id}: meta_json is a {type(meta).__name__}, not an object"
             )
         variant = meta.get("variant")
         if isinstance(variant, (list, dict)):  # unhashable: VARIANT_SPECIES.get raised TypeError

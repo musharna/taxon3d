@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 
 from sqlalchemy import or_, select
+from sqlalchemy.exc import PendingRollbackError
 from sqlalchemy.orm import Session
 
 from . import flags
@@ -108,7 +109,15 @@ def _parse(response) -> dict:
             and getattr(block, "name", "") == "record_admissibility"
         ):
             inp = tool_input(block, "record_admissibility")
-            return {"verdict": inp.get("verdict", "uncertain"), "note": inp.get("note", "")}
+            verdict = inp.get("verdict", "uncertain")
+            # An array or object is no code at all, and verdict_from_code's set lookup crashed on
+            # it with a bare "unhashable type". A scalar that is not a code still falls through
+            # to admit there (precision-first).
+            if isinstance(verdict, (list, dict)):
+                raise ValueError(
+                    f"record_admissibility: 'verdict' is {type(verdict).__name__}, not a string"
+                )
+            return {"verdict": verdict, "note": inp.get("note", "")}
     raise ValueError("no record_admissibility tool_use block in response")
 
 
@@ -203,13 +212,19 @@ def evaluate_outputs(db: Session, work, *, client, sheet_for, emit_flags: bool) 
     output's rows only and is one error like the others. Caller commits. On SQLite, when nothing
     was written earlier in the caller's transaction, pysqlite opens the transaction at the first
     SAVEPOINT, so releasing it commits: those writes are then durable per output, and a caller's
-    rollback does not undo them."""
+    rollback does not undo them.
+
+    A lost database is not one output's failure: once the session's connection is gone (or its
+    transaction needs the caller's rollback) nothing more can be written, so the error is raised,
+    with a note naming the output and how many were left, instead of rendering and judging the
+    rest of the batch for nothing. The caller rolls back and runs again."""
     from .structural import upsert_verdict  # function-local: avoids importing numpy in Task-1 core
 
+    work = list(work)
     scored = errors = flagged = 0
     failures: list[dict] = []
     seen: set[int] = set()
-    for item in work:
+    for i, item in enumerate(work):
         oid = item["output_id"]
         if oid in seen:
             continue
@@ -230,7 +245,14 @@ def evaluate_outputs(db: Session, work, *, client, sheet_for, emit_flags: bool) 
                     flags.record_flag(
                         db, oid, SEMANTIC_FLAG_SESSION, verdict.reason, ADVISORY_NO_HIDE_THRESHOLD
                     )
-        except Exception as e:  # noqa: BLE001 — fail-loud per output, never abort the batch
+        except Exception as e:  # noqa: BLE001 — fail-loud per output; only a lost DB aborts
+            if _session_unwritable(db):
+                left = len({w["output_id"] for w in work[i + 1 :]} - seen)
+                e.add_note(
+                    f"semantic: the database session was lost at output {oid}; stopped with "
+                    f"{left} output(s) left unscored. Roll back and run again."
+                )
+                raise
             errors += 1
             failures.append({"output_id": oid, "error": repr(e)})
             continue
@@ -238,6 +260,17 @@ def evaluate_outputs(db: Session, work, *, client, sheet_for, emit_flags: bool) 
         if flag:
             flagged += 1
     return {"scored": scored, "errors": errors, "flagged": flagged, "failures": failures}
+
+
+def _session_unwritable(db: Session) -> bool:
+    """True when `db` can write nothing more until its caller rolls back: SQLAlchemy invalidated
+    the connection under its transaction (the database went away), or the transaction itself
+    awaits a rollback. Neither is evaluate_outputs' to repair: the caller owns the transaction
+    and every write made earlier in it."""
+    try:
+        return db.connection().invalidated
+    except PendingRollbackError:
+        return True
 
 
 class SemanticPredicate:
