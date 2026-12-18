@@ -2,9 +2,9 @@
 
 Its tests rendered a kingdom board and looked for a row, so the kingdom's players and matches
 handed to the fit with its bootstrap and priors, the skip (not stop) of a player with no game,
-each key of a row, the 0.0 default and the rounding of each score, `n_games` as the fit returned
-it, and the fallbacks for an output whose generator row is gone could change unseen. The fit is
-a recorder returning chosen numbers; the whole list is compared with a literal.
+each key of a row, the 0.0 default and the rounding of each score, `n_games` as the count the
+cache stores, and the fallbacks for an output whose generator row is gone could change unseen.
+The fit is a recorder returning chosen numbers; the whole list is compared with a literal.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def test_the_whole_board_and_the_fit_it_comes_from(db, monkeypatch):
             scores={2: 1100.44, 3: 899.96},
             lower={2: 1050.06, 3: 849.94},
             upper={2: 1150.75, 3: 949.05},
-            n_games={1: 0, 2: 0.5, 3: 2.0},
+            n_games={1: 0, 2: 1.0, 3: 2.0},
         ),
     )
     got = service.kingdom_judge_leaderboard_rows(db, "overall", "multi4", {plants.id})
@@ -81,7 +81,7 @@ def test_the_whole_board_and_the_fit_it_comes_from(db, monkeypatch):
             "bt_score": 1100.4,
             "bt_lower": 1050.1,
             "bt_upper": 1150.8,
-            "n_games": 0.5,
+            "n_games": 1,
         },
         {
             "generator": "Three",
@@ -90,7 +90,7 @@ def test_the_whole_board_and_the_fit_it_comes_from(db, monkeypatch):
             "bt_score": 900.0,
             "bt_lower": 849.9,
             "bt_upper": 949.0,
-            "n_games": 2.0,
+            "n_games": 2,
         },
     ]
 

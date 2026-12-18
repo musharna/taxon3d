@@ -577,11 +577,6 @@ def _approved(db_session, task: Task, meta: dict) -> ModelOutput:
     return submissions.approve(db_session, sub.id)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="reference_images_for_task: a non-string meta input_image raises TypeError (ballot 500)",
-)
 @pytest.mark.parametrize("img", [["reference/rose_ref.jpg"], {"p": "reference/rose_ref.jpg"}])
 def test_submitted_input_image_of_the_wrong_type_does_not_break_the_ballot(
     img, monkeypatch, db_session

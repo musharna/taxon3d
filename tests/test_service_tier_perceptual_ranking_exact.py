@@ -200,12 +200,16 @@ def test_an_unknown_criterion_is_three_empty_tiers(db, monkeypatch):
     assert service.tier_perceptual_ranking(db, "overall", "multi4") == _EXPECTED
 
 
+#: The tier map `_seed` writes, as the memo signature carries it: (task_id, tier), by task id.
+_TIER_SIG = ((1, "easy"), (2, "moderate"), (3, "hard"))
+
+
 def test_a_repeat_is_served_from_the_memo_until_a_vote_lands(db, monkeypatch):
     c = _seed(db)
     calls = record_bt(monkeypatch, _FIT)
     first = service.tier_perceptual_ranking(db, "overall", "multi4")
     assert len(calls) == 2
-    assert service._perceptual_cache == {("overall", "multi4"): ((10, 10), first)}
+    assert service._perceptual_cache == {("overall", "multi4"): ((10, 10, _TIER_SIG), first)}
     assert service.tier_perceptual_ranking(db, "overall", "multi4") is first
     assert len(calls) == 2
     # Another view is its own entry.
@@ -225,10 +229,12 @@ def test_a_repeat_is_served_from_the_memo_until_a_vote_lands(db, monkeypatch):
 def test_a_memo_entry_with_another_signature_is_not_served(db, monkeypatch):
     _seed(db)
     stale = [{"tier": "stale"}]
-    service._perceptual_cache[("overall", "multi4")] = ((10, 9), stale)
+    service._perceptual_cache[("overall", "multi4")] = ((10, 9, _TIER_SIG), stale)
     record_bt(monkeypatch, _FIT)
     assert service.tier_perceptual_ranking(db, "overall", "multi4") == _EXPECTED
-    service._perceptual_cache[("overall", "multi4")] = ((10, 10), stale)
+    service._perceptual_cache[("overall", "multi4")] = ((10, 10, ()), stale)
+    assert service.tier_perceptual_ranking(db, "overall", "multi4") == _EXPECTED
+    service._perceptual_cache[("overall", "multi4")] = ((10, 10, _TIER_SIG), stale)
     assert service.tier_perceptual_ranking(db, "overall", "multi4") is stale
 
 

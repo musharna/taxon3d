@@ -1441,6 +1441,27 @@ design spec (internal).
 - **Avatar initials could be three or four letters.** A name starting with a
   letter that upper-cases to two (`ß`, `ﬁ`) gave a three- or four-letter
   model tile. Names are now upper-cased before the initials are taken.
+- **Two more stored-JSON shapes no longer fail a whole caller or ballot.**
+  A scope row whose `parts_json` is a list holding something other than a
+  part name (`["foliage", 3]`, `[["fruit"]]`) reached `is_assessable`, where
+  a nested list raised in every trait-scoring caller; it is now logged and
+  that output reads as not scoped yet, as a non-list already does. On a
+  taxon that shows its input photo, an output whose `input_image` was a list
+  or object answered 500 on every ballot of the taxon; that output's photo is
+  now skipped and the ballot is served.
+- **Kingdom boards printed vote counts as decimals before the first
+  recompute.** The live kingdom board showed "3.0" in the Votes column and
+  "27.0 more votes → firm", where the cached board shows 3. Both paths now
+  give the count.
+- **Two generators could share one display label.** Same-named generators
+  are told apart by the end of their slug, and two slugs can share that end
+  (`xfrog-rose`, `sketchfab-rose`). Both read "Rose · rose", and `/models`,
+  which matches rows by this label, showed one generator's numbers on the
+  other's card. Such pairs now show their full slugs.
+- **`/difficulty` kept a re-tiered task's votes in its old tier.** The
+  per-tier judge ranking was memoised on the judge votes alone, so after a
+  task's difficulty tier changed it stayed in the old tier until a judge vote
+  landed or the process restarted. The tier map is now part of the memo key.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a

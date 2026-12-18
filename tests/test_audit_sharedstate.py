@@ -261,11 +261,6 @@ def test_perceptual_memo_refits_when_a_judge_vote_lands(db, monkeypatch):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.tier_perceptual_ranking memo is keyed on judge-vote count/max id only, so a "
-    "task re-tiered by difficulty.set_task_difficulty stays in its old tier on /difficulty",
-)
 def test_perceptual_memo_sees_a_task_retiered(db, monkeypatch):
     monkeypatch.setattr(service, "_perceptual_cache", {})
     t, _o1, _o2, _c = _one_judged_pair(db)

@@ -971,15 +971,10 @@ def test_the_verified_board_prints_whole_vote_counts_9f57eaf(mem_db):
     assert service.firm_status(rows[0]["n_games"])["label"] == "27 more votes → firm"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.kingdom_leaderboard_rows passes the fit's float n_games through, so the "
-    "live kingdom board prints '3.0' votes (sibling of 9f57eaf)",
-)
 def test_the_live_kingdom_board_prints_whole_vote_counts(mem_db):
-    """Sibling of 9f57eaf, still open: service.py:785. `main._leaderboard_rows` calls this on
+    """Sibling of 9f57eaf, fixed in #318. `main._leaderboard_rows` calls this on
     a kingdom cache miss and whenever a `?category=` narrows a kingdom, and leaderboard.html
-    prints `{{ r.n_games }}` as it comes: "3.0" in the Votes column and "27.0 more votes →
+    printed `{{ r.n_games }}` as it came: "3.0" in the Votes column and "27.0 more votes →
     firm" in Status, where the cached kingdom board prints 3 and 27."""
     from app import service
 
@@ -991,15 +986,10 @@ def test_the_live_kingdom_board_prints_whole_vote_counts(mem_db):
     assert service.firm_status(rows[0]["n_games"])["label"] == "27 more votes → firm"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.kingdom_judge_leaderboard_rows passes the fit's float n_games through, so "
-    "the live kingdom judge board prints '2.0' (sibling of 9f57eaf)",
-)
 def test_the_live_kingdom_judge_board_prints_whole_vote_counts(mem_db):
-    """Sibling of 9f57eaf, still open: service.py:1348. `main._kingdom_judge_leaderboard_rows`
+    """Sibling of 9f57eaf, fixed in #318. `main._kingdom_judge_leaderboard_rows`
     falls back to it on a cache miss or a `?category=` within the kingdom, and
-    _leaderboard_judge.html prints `{{ r.n_games }}` as it comes."""
+    _leaderboard_judge.html prints `{{ r.n_games }}` as it comes, so a float printed "2.0"."""
     from app import service
     from tests._service_db import cat, crit, gen, judge_vote, out, task
 

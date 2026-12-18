@@ -571,7 +571,9 @@ def test_perceptual_tier_ranking_is_flat_and_memoised(db_session, monkeypatch):
     assert {r["generator"] for r in easy["rows"]} == names_s
 
     _, hit = _count(db, lambda: service.tier_perceptual_ranking(db, "overall", "wc-cond"))
-    assert hit.n == 2  # criterion + (count, max id) signature; nothing else on a memo hit
+    # criterion + (count, max id) + the tier map, which is part of the signature so a re-tiered
+    # task moves (#318); nothing else on a memo hit, and no more as the corpus grows
+    assert hit.n == 3
 
     seed(BIG)
     blocks_b, big = _count(db, lambda: service.tier_perceptual_ranking(db, "overall", "wc-cond"))
