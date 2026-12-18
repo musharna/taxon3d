@@ -5,6 +5,12 @@ with literals, so a test can only fail on the defect it names. Each confirmed de
 ``strict`` xfail that reproduces it; it turns into an XPASS failure the day the code is fixed, at
 which point the marker comes off and the test becomes the regression guard.
 
+Every xfail names what it expects with ``raises=`` (``AssertionError`` for a wrong value), and
+the positive controls inside an xfail test go through ``_control``, which raises
+``_ControlBroken`` instead. A broken control is therefore never absorbed into the expected
+xfail: it fails the run as a fresh error. Defects master has fixed since this file was written
+have lost their markers and are plain regression tests.
+
 Nothing here touches the network, Blender, a GPU, a paid API or a subprocess: databases are
 private in-memory SQLite (``tests._service_db``), Redis is a stand-in module, and the volume
 loader is replaced by an in-memory array.
@@ -25,6 +31,15 @@ from app import ranking
 from app.calibration import cohens_kappa
 from tests import _service_db as S
 from tests._recon_db import metric, rating
+
+
+class _ControlBroken(Exception):
+    """A positive control inside an xfail test failed: not the defect the test is waiting on."""
+
+
+def _control(ok: bool, what: str) -> None:
+    if not ok:
+        raise _ControlBroken(what)
 
 
 @pytest.fixture
@@ -119,6 +134,7 @@ def test_board_counts_a_decisive_vote_as_one_game(db):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="a single tie vote is stored as n_games=2 per generator (split tie counted twice)",
 )
 def test_board_counts_a_tie_vote_as_one_game(db):
@@ -164,6 +180,7 @@ def test_apply_vote_moves_elo_by_half_k_between_two_generators(db):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="apply_vote on a same-generator pair moves that generator's Elo by -K/2 on an 'a' win",
 )
 def test_apply_vote_same_generator_pair_leaves_elo_alone(db):
@@ -189,13 +206,14 @@ def test_momentum_dead_band_documented_cases():
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="_momentum compares a float difference with 0.03, so an exact 3-point move is "
     "'up' or 'flat' depending on where it starts",
 )
 def test_momentum_exact_three_point_move_is_flat_everywhere():
     from app.main import _momentum
 
-    assert _momentum([0.0, 0.03]) == "flat"  # control
+    _control(_momentum([0.0, 0.03]) == "flat", "documented dead-band case")
     # Trend values are win rates rounded to 3 decimals, so exact 0.030 moves are common.
     # 0.533 - 0.503 == 0.030000000000000027 > 0.03.
     assert [_momentum([a, round(a + 0.03, 3)]) for a in (0.0, 0.1, 0.5, 0.503)] == ["flat"] * 4
@@ -245,6 +263,7 @@ def test_method_leaderboard_orders_distinct_means(db):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="recon_method_leaderboard sorts on the 4-dp rounded mean, so a worse method can "
     "outrank a better one that rounds to the same value",
 )
@@ -257,7 +276,10 @@ def test_method_leaderboard_sorts_on_the_unrounded_mean(db):
         metric(db, S.out(db, t, S.gen(db, slug)), status="ok", chamfer=ch, gt_band_hi=0.01234)
     rows = recon_service.recon_method_leaderboard(db, t.id)
     # Control: the verdict reads the raw mean and is right.
-    assert {r["generator"]: r["species_verdict"] for r in rows} == {"A": "FAIL", "B": "PASS"}
+    _control(
+        {r["generator"]: r["species_verdict"] for r in rows} == {"A": "FAIL", "B": "PASS"},
+        "verdicts on the raw mean",
+    )
     assert [r["generator"] for r in rows] == ["B", "A"]
 
 
@@ -281,35 +303,51 @@ def test_agreement_perfect_order_is_one(db):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="agreement() correlates metric ranks over ALL scored methods with vote ranks over "
-    "the voted subset; an unvoted method leaves a rank gap (0.982 and a false 'disagree')",
+    raises=AssertionError,
+    reason="agreement() sets 'disagree' by comparing a metric rank over ALL scored methods with "
+    "a vote rank over the voted subset; an unvoted method shifts every later metric rank",
 )
-def test_agreement_reranks_metric_over_the_voted_subset(db):
-    # c has no votes. Over the three voted methods, chamfer order == vote order exactly.
+def test_agreement_disagree_badge_ignores_unvoted_methods(db):
+    # c has no votes. Over the three voted methods, chamfer order == vote order exactly, yet d
+    # is metric rank 4 and vote rank 3, so it is badged as a disagreement.
     r = _agreement(
         db, [("a", 0.1, 1300.0), ("b", 0.2, 1200.0), ("c", 0.3, None), ("d", 0.4, 1100.0)]
     )
-    assert (r["status"], r["n"]) == ("ok", 3)  # control
-    assert r["spearman"] == 1.0
+    # Controls: master now ranks the correlated set among itself, so Spearman is exact.
+    _control((r["status"], r["n"]) == ("ok", 3), "three voted methods")
+    _control(r["spearman"] == 1.0, "Spearman over the voted subset")
     assert [x["disagree"] for x in r["rows"]] == [False, False, False, False]
+
+
+_TIED = {"a": (0.1, 1000.0), "b": (0.2, 1000.0), "c": (0.3, 900.0)}
+
+
+def _tied_agreement(order) -> dict:
+    session = S.new_db()
+    try:
+        return _agreement(session, [(s, *_TIED[s]) for s in order])
+    finally:
+        S.close_db(session)
+
+
+def test_agreement_is_independent_of_row_order_on_ties():
+    # Was 1.0 or 0.5 by insertion order. Tied BT scores now take their average rank:
+    # metric ranks [1, 2, 3] against vote ranks [1.5, 1.5, 3] correlate at sqrt(3)/2 = 0.866.
+    results = [_tied_agreement(o)["spearman"] for o in (("a", "b", "c"), ("b", "a", "c"))]
+    assert results == [0.866, 0.866]
 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="agreement() breaks tied BT scores by row order, so Spearman depends on insertion "
-    "order (1.0 vs 0.5 for the same data)",
+    raises=AssertionError,
+    reason="agreement() breaks tied BT scores by row order for the 'disagree' badge, so the "
+    "same data badges a and b as disagreeing or not depending on insertion order",
 )
-def test_agreement_is_independent_of_row_order_on_ties():
-    data = {"a": (0.1, 1000.0), "b": (0.2, 1000.0), "c": (0.3, 900.0)}
-    results = []
-    for order in (("a", "b", "c"), ("b", "a", "c")):
-        session = S.new_db()
-        try:
-            results.append(_agreement(session, [(s, *data[s]) for s in order])["spearman"])
-        finally:
-            S.close_db(session)
-    assert results[0] is not None  # control: both signals are present
-    assert results[0] == results[1]
+def test_agreement_disagree_badge_is_independent_of_row_order_on_ties():
+    first, second = (_tied_agreement(o) for o in (("a", "b", "c"), ("b", "a", "c")))
+    _control(first["spearman"] == second["spearman"] == 0.866, "order-free Spearman")
+    _control([x["disagree"] for x in first["rows"]] == [False] * 3, "first order")
+    assert [x["disagree"] for x in second["rows"]] == [False] * 3
 
 
 # --------------------------------------------------------------------------- completeness
@@ -336,11 +374,6 @@ def test_reliability_flag_threshold_control(db):
     assert (row["text_mean"], row["recon_mean"], row["gap"], row["flag"]) == (1.0, 0.0, 1.0, True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_reliability_flags: 0.6 - 0.2 == 0.39999999999999997, so a gap of exactly "
-    "the 0.4 threshold is not flagged",
-)
 def test_reliability_flag_is_inclusive_at_the_threshold(db):
     # Scores are k/5 coverage fractions from completeness.derive (5 required parts).
     row = _reliability(db, [0.6, 0.6], [0.0, 0.4])
@@ -385,12 +418,6 @@ def test_redis_limiter_fixed_window_control(monkeypatch):
     assert fake.expiries == {"bio3d:rl:s:16666": 60}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ZeroDivisionError,
-    reason="RedisRateLimiter truncates the float VOTE_RATE_WINDOW with int(); a sub-second "
-    "window divides by zero on every vote",
-)
 def test_redis_limiter_sub_second_window(monkeypatch):
     from app import integrity
 
@@ -414,11 +441,6 @@ def test_largest_component_keeps_a_connected_cloud():
     assert len(largest_component(np.vstack([b, far]))) == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="largest_component: when most points have an exact duplicate the median NN spacing "
-    "is 0, eps is 0, and the 'largest component' is one pair of identical points",
-)
 def test_largest_component_with_duplicated_points():
     from app.hero_points import largest_component
 
@@ -454,6 +476,7 @@ def test_mesh_arrays_reads_an_untransformed_box():
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="hero_points.mesh_arrays ignores glTF node transforms, so parts placed apart in the "
     "scene are stacked at the origin",
 )
@@ -461,7 +484,7 @@ def test_mesh_arrays_applies_node_translation():
     from app.hero_points import mesh_arrays
 
     p, _ = mesh_arrays(_two_box_glb(10.0))
-    assert len(p) == 16  # control: both boxes are read
+    _control(len(p) == 16, "both boxes are read")
     assert (p[:, 0].min(), p[:, 0].max()) == (-0.5, 10.5)
 
 
@@ -481,19 +504,20 @@ def test_volume_to_glb_control(monkeypatch):
     assert glb[:4] == b"glTF"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="volume_to_glb range-checks with vol.min()/vol.max(), which are NaN for one NaN "
-    "voxel, so every threshold is reported 'outside volume range'",
-)
-def test_volume_to_glb_tolerates_a_nan_voxel(monkeypatch):
+def test_volume_to_glb_names_a_nan_voxel(monkeypatch):
+    # Was: vol.min()/vol.max() are NaN with one NaN voxel, so an in-range threshold was refused as
+    # "outside volume range". Master now refuses NaN volumes on purpose and says so.
     from app import volume_convert
 
     vol = _sphere_volume()
     vol[0, 0, 0] = np.nan
     assert float(np.nanmin(vol)) < 50.0 < float(np.nanmax(vol))  # control: threshold in range
     monkeypatch.setattr(volume_convert, "_load_volume", lambda p: (vol, (1, 1, 1)))
-    assert volume_convert.volume_to_glb("x.nii.gz", threshold=50.0)[:4] == b"glTF"
+    with pytest.raises(volume_convert.VolumeConvertError) as err:
+        volume_convert.volume_to_glb("x.nii.gz", threshold=50.0)
+    assert str(err.value) == (
+        "x.nii.gz: 1 of 8000 voxels are NaN, so no iso-level can be placed among them"
+    )
 
 
 # -------------------------------------------------------------------- scripts/paper: C-prime
@@ -521,11 +545,6 @@ def test_cprime_population_estimate_when_k_divides_n():
     assert _estimate_population(18, 9) == 18
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cprime_ingest.estimate rounds 1/p before multiplying by k: frame 18, sample 13 "
-    "gives population_est 13",
-)
 def test_cprime_population_estimate_frame_sizes():
     assert _estimate_population(18, 9) == 18  # control
     # The live frame: sem_only_other is 13 of 18, sem_also_completeness is 30 of 91.
@@ -557,6 +576,7 @@ def test_aprime_ballots_when_the_cap_never_binds(monkeypatch, tmp_path, capsys):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="aprime_power reports ballots_at_that_n = n * MEAN_CLUSTER, ignoring the per-voter "
     "cap the simulation applies (820 reported vs 639 simulated at n=40)",
 )
@@ -564,8 +584,8 @@ def test_aprime_ballots_respect_the_per_voter_cap(monkeypatch, tmp_path, capsys)
     from scripts.paper import aprime_power as ap
 
     # n=40: cap = round(0.05 * 40 * 20.5) = 41; capped sizes sum to 735 over 46 clusters.
-    assert int(round(ap.CAP_FRAC * 40 * ap.MEAN_CLUSTER)) == 41  # control
-    assert sum(min(s, 41) for s in ap.WAVE2_CLUSTER_SIZES) == 735
+    _control(int(round(ap.CAP_FRAC * 40 * ap.MEAN_CLUSTER)) == 41, "cap at n=40")
+    _control(sum(min(s, 41) for s in ap.WAVE2_CLUSTER_SIZES) == 735, "capped cluster total")
     row = _power_rows(monkeypatch, tmp_path, 40)
     assert row["ballots_at_that_n"] == round(40 * 735 / 46)  # 639
 
@@ -591,11 +611,6 @@ def test_analyse_wave_top_share_control(db):
     assert "ABOVE the 20% pre-registered threshold" in format_report(r)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="analyse_wave rounds top_voter_share to 3 dp before the > 0.2 pre-registered check, "
-    "so 189/943 = 0.20042 is reported as within the threshold",
-)
 def test_analyse_wave_top_share_just_over_threshold_is_flagged(db):
     from scripts.analyse_wave import format_report
 
@@ -607,12 +622,13 @@ def test_analyse_wave_top_share_just_over_threshold_is_flagged(db):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="analyse_wave median_votes takes the upper middle element for an even count "
     "([1, 2, 3, 100] -> 3, not 2.5)",
 )
 def test_analyse_wave_median_even_count(db):
     r = _wave(db, [1, 2, 3, 100])
-    assert r["votes"] == 106  # control
+    _control(r["votes"] == 106, "ballot total")
     assert r["median_votes"] == 2.5
 
 
