@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import uuid
 from types import SimpleNamespace as NS
 
@@ -31,7 +32,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from PIL import Image
 
@@ -200,6 +201,19 @@ def _meta_status(meta: str) -> int | dict:
         return e.status_code
 
 
+def _has_non_finite(value) -> bool:
+    """Whether `value` holds an Infinity anywhere. json.dumps writes one, but it is not JSON, and
+    `_parse_meta` refuses it with a 400 (`_servable_json` dumps with allow_nan=False) because the
+    reply that echoes the meta back could not be served."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, list):
+        return any(_has_non_finite(v) for v in value)
+    if isinstance(value, dict):
+        return any(_has_non_finite(v) for v in value.values())
+    return False
+
+
 @FAST
 @given(
     st.recursive(
@@ -216,11 +230,16 @@ def _meta_status(meta: str) -> int | dict:
         max_leaves=10,
     )
 )
+# Pinned, not left to the generator: Hypothesis seeds its draws with constants it finds in the
+# code under test, so whether a run draws an Infinity changes when unrelated app code does.
+@example({"": float("inf")})
+@example({"n": [1, -float("inf")]})
+@example({"n": 1.5e308})  # positive control: the largest floats are finite and round-trip
 def test_meta_parses_to_exactly_the_object_sent_or_is_a_400(value):
     got = _meta_status(json.dumps(value))
     if value is None:
         assert got == {}
-    elif isinstance(value, dict):
+    elif isinstance(value, dict) and not _has_non_finite(value):
         assert got == value
     else:
         assert got == 400
