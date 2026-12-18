@@ -49,8 +49,11 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
+# fullmatch, ASCII: ``$`` alone would also match before a trailing newline
+# (``"Plane\n"``), and Unicode case folding / digits would let ``"\u017foil"``
+# (long s) or ``"Plane.\u0661"`` (Arabic-Indic one) through.
 _SCENERY_NAME = re.compile(
-    r"^(plane|ground|soil|floor|terrain|backdrop|grass|dirt)(\.\d+)?$", re.IGNORECASE
+    r"(plane|ground|soil|floor|terrain|backdrop|grass|dirt)(\.\d+)?", re.IGNORECASE | re.ASCII
 )
 
 # A floor is a simple quad/grid, not a detailed organ.
@@ -65,12 +68,21 @@ _MAX_CANDIDATE_PLANES = 2
 
 def _world_bounds_by_geom(scene) -> dict:
     """geometry name -> (min_xyz, max_xyz) world-space AABB, unioned over every
-    node that references the geometry (transforms applied)."""
+    node that references the geometry (transforms applied).
+
+    Works for every geometry type a GLB loads as (``Trimesh``, and the
+    ``Path3D``/``PointCloud`` that glTF LINES/POINTS primitives become), via
+    ``.bounds``. A geometry with no extent (no vertices) has no entry: it
+    renders nothing, so it is neither a floor nor something kept."""
     out: dict = {}
     for node in scene.graph.nodes_geometry:
         transform, gname = scene.graph[node]
-        geom = scene.geometry[gname]
-        corners = trimesh.transformations.transform_points(geom.bounding_box.vertices, transform)
+        bounds = scene.geometry[gname].bounds
+        if bounds is None:
+            continue
+        corners = trimesh.transformations.transform_points(
+            trimesh.bounds.corners(bounds), transform
+        )
         lo, hi = corners.min(axis=0), corners.max(axis=0)
         if gname in out:
             plo, phi = out[gname]
@@ -111,7 +123,8 @@ def scenery_plane_names(scene) -> list[str]:
     candidates = [
         name
         for name, geom in scene.geometry.items()
-        if _SCENERY_NAME.match(name) is not None
+        if isinstance(geom, trimesh.Trimesh)  # a slab has faces; lines/points do not
+        and _SCENERY_NAME.fullmatch(name) is not None
         and name in world
         and _is_flat_horizontal(world[name])
         and len(geom.faces) <= _FACE_CAP
@@ -125,7 +138,9 @@ def scenery_plane_names(scene) -> list[str]:
         return []
 
     strip = [n for n in candidates if _footprint(world[n]) >= _MIN_SCENE_FRACTION * scene_fp]
-    if not strip or len(strip) >= len(scene.geometry):  # never empty the scene
+    # Never empty the scene: something a node places, with extent, must remain.
+    # (A mesh in the file that no node places renders nothing, so it does not count.)
+    if not strip or not set(world) - set(strip):
         return []
     return strip
 
@@ -147,17 +162,20 @@ def _rewrite_without(path: Path, scene, strip: list[str], kept: list[str], backu
         scene.delete_geometry(name)
 
     tmp = path.with_suffix(".glb.tmp")
-    scene.export(str(tmp), file_type="glb")
-
-    check = trimesh.load(str(tmp), file_type="glb", force="scene")
-    if set(check.geometry) != set(kept):
+    try:
+        scene.export(str(tmp), file_type="glb")
+        check = trimesh.load(str(tmp), file_type="glb", force="scene")
+        if set(check.geometry) != set(kept):
+            raise RuntimeError(
+                f"{path.name}: kept geometry set changed "
+                f"(-{set(kept) - set(check.geometry)} +{set(check.geometry) - set(kept)})"
+            )
+        os.replace(tmp, path)
+    except BaseException:
+        # A failed export, an unreadable result or a changed geometry set must
+        # not leave a half-written temp file beside the GLB.
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(
-            f"{path.name}: kept geometry set changed "
-            f"(-{set(kept) - set(check.geometry)} +{set(check.geometry) - set(kept)})"
-        )
-
-    os.replace(tmp, path)
+        raise
 
 
 def strip_scenery_from_glb(path, *, apply: bool, backup_dir=None) -> dict:
@@ -196,20 +214,30 @@ def strip_named_geometry_from_glb(path, names, *, apply: bool, backup_dir=None) 
 
     That makes the caller, not a heuristic, responsible for correctness: pass
     only names a human has confirmed on a render. Names absent from the scene
-    are ignored rather than fatal, so a partly-applied batch can be re-run.
+    are ignored rather than fatal, so a partly-applied batch can be re-run;
+    a repeated name is stripped and reported once. ``names`` is a collection
+    (list, tuple, set, generator); a bare ``str`` raises ``TypeError``.
 
     Dry-run unless ``apply``. Returns a status dict with ``action`` in
     {``skip_absent``, ``skip_would_empty``, ``would_strip``, ``stripped``}.
     """
+    if isinstance(names, (str, bytes)):
+        # A bare string would be iterated one character at a time, and strip
+        # any geometry whose name is a single letter of it.
+        raise TypeError(
+            f"names must be a collection of geometry names, not {type(names).__name__} {names!r}"
+        )
     path = Path(path)
     scene = trimesh.load(str(path), force="scene")
 
-    strip = [n for n in names if n in scene.geometry]
+    strip = [n for n in dict.fromkeys(names) if n in scene.geometry]
     if not strip:
         return {"file": path.name, "action": "skip_absent"}
 
     kept = [n for n in scene.geometry if n not in strip]
-    if not kept:  # same hard invariant as the classifier: never empty the scene
+    # Same hard invariant as the classifier: never empty the scene. Only what a
+    # node places, with extent, renders; a mesh no node places does not count.
+    if not set(_world_bounds_by_geom(scene)) - set(strip):
         return {"file": path.name, "action": "skip_would_empty", "stripped": strip}
 
     if not apply:

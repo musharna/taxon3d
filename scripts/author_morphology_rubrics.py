@@ -4,7 +4,8 @@ replacing the literature-derived TraitRubric rows for the 6 study taxa.
 --dry-run prints the per-taxon trait table + db/ref tier counts and does NOT write or hit
 the network for verification. --commit assembles with the live Wikidata SPARQL backbone,
 HTTP-resolve-verifies every citation (fail-loud on a dead link), and upserts the rubrics.
-Snapshot the study DB before --commit (operator). Mirrors scripts/build_trait_rubrics.py."""
+Every trait passes upsert_rubric's gate before the first write: a Wikidata value it refuses
+is dropped from its taxon (named on stderr); an authored one it refuses raises. Snapshot the study DB before --commit (operator). Mirrors scripts/build_trait_rubrics.py."""
 
 from __future__ import annotations
 
@@ -20,13 +21,34 @@ from scripts.build_trait_rubrics import (  # noqa: E402,F401
     _resolve_task_ids,
     _resolve_url,
     upsert_rubric,
+    validate_trait,
 )
+
+
+def _validated(taxon: str, traits: list[dict]) -> list[dict]:
+    """Hold every trait to upsert_rubric's gate (validate_trait) now, before any write.
+
+    A Wikidata (db-tier) value is external data: one the gate refuses is dropped from this
+    taxon, by name on stderr, and the taxon's other traits are kept. An authored trait is
+    code, so one the gate refuses is an author bug and raises."""
+    kept = []
+    for t in traits:
+        try:
+            validate_trait(t)
+        except ValueError as e:
+            if t.get("source_tier") != "db":
+                raise
+            print(f"dropped Wikidata trait {t.get('key')!r} for {taxon!r}: {e}", file=sys.stderr)
+            continue
+        kept.append(t)
+    return kept
 
 
 def assemble_all(*, sparql_fn) -> dict:
     """taxon -> assembled+validated trait list, for every authored taxon."""
     return {
-        taxon: build_morphology_rubric(taxon, sparql_fn=sparql_fn) for taxon in MORPHOLOGY_TRAITS
+        taxon: _validated(taxon, build_morphology_rubric(taxon, sparql_fn=sparql_fn))
+        for taxon in MORPHOLOGY_TRAITS
     }
 
 

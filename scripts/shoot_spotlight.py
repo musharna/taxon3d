@@ -5,6 +5,9 @@ Starts a transient uvicorn on a random port against a fresh temp DB, curls
 /spotlight and /spotlight/<slug>, asserts HTTP 200 + grid HTML presence.
 Optionally takes a Playwright screenshot if --screenshot is passed.
 
+The temp DB is removed when the script exits; the screenshot is kept. The checks
+raise AssertionError explicitly, so they still run under `python -O`.
+
 Usage:
     python scripts/shoot_spotlight.py
     python scripts/shoot_spotlight.py --screenshot  # also saves a PNG
@@ -13,7 +16,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -29,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # (which may predate the provenance columns added in Task 1). Must happen
 # BEFORE any app import so config reads the env var at module init time.
 _tmp_data = tempfile.mkdtemp(prefix="bio3d_shoot_")
+atexit.register(shutil.rmtree, _tmp_data, ignore_errors=True)
 os.environ["BIO3D_DATA_DIR"] = _tmp_data
 os.environ.setdefault("BIO3D_ADMIN_TOKEN", "test-token")
 os.environ.setdefault("BIO3D_GOLD_RATE", "0")
@@ -36,6 +42,12 @@ os.environ.setdefault("BIO3D_GOLD_RATE", "0")
 from app import spotlight  # noqa: E402
 from app.database import SessionLocal, init_db  # noqa: E402
 from app.models import Category, Metric, Task  # noqa: E402
+
+
+def _check(ok: object, msg: str) -> None:
+    """A check that `python -O` cannot strip, unlike `assert`."""
+    if not ok:
+        raise AssertionError(msg)
 
 
 def _free_port() -> int:
@@ -74,29 +86,29 @@ def _seed_test_subject() -> str:
             db.add(task)
             db.flush()
 
-            tmp = Path(tempfile.mkdtemp(prefix="bio3d_glb_"))
-            for gslug, ch in [("shoot-gen-a", 0.11), ("shoot-gen-b", 0.19)]:
-                glb = tmp / f"{gslug}.glb"
-                build_asset("flower", abs(hash(gslug)) % 2**31, glb)
-                out, _ = ingest.register_output(
-                    db,
-                    task_id=task.id,
-                    generator_slug=gslug,
-                    data=glb.read_bytes(),
-                    ext="glb",
-                    title=f"out {gslug}",
-                )
-                db.add(
-                    Metric(
-                        output_id=out.id,
-                        status="ok",
-                        chamfer=ch,
-                        gt_band_lo=0.10,
-                        gt_band_hi=0.14,
-                        coverage=0.85,
-                        fscore=0.85,
+            with tempfile.TemporaryDirectory(prefix="bio3d_glb_") as scratch:
+                for gslug, ch in [("shoot-gen-a", 0.11), ("shoot-gen-b", 0.19)]:
+                    glb = Path(scratch) / f"{gslug}.glb"
+                    build_asset("flower", abs(hash(gslug)) % 2**31, glb)
+                    out, _ = ingest.register_output(
+                        db,
+                        task_id=task.id,
+                        generator_slug=gslug,
+                        data=glb.read_bytes(),
+                        ext="glb",
+                        title=f"out {gslug}",
                     )
-                )
+                    db.add(
+                        Metric(
+                            output_id=out.id,
+                            status="ok",
+                            chamfer=ch,
+                            gt_band_lo=0.10,
+                            gt_band_hi=0.14,
+                            coverage=0.85,
+                            fscore=0.85,
+                        )
+                    )
         db.commit()
     finally:
         db.close()
@@ -104,19 +116,52 @@ def _seed_test_subject() -> str:
     return slug
 
 
-def _wait_ready(url: str, retries: int = 20, delay: float = 0.3) -> None:
-    for _ in range(retries):
-        try:
-            urllib.request.urlopen(url, timeout=2)  # nosec B310 - local http://127.0.0.1 server this script started
-            return
-        except Exception:  # noqa: BLE001
+def _exited(proc: subprocess.Popen | None, url: str) -> RuntimeError | None:
+    if proc is None or proc.poll() is None:
+        return None
+    return RuntimeError(f"Server exited with code {proc.returncode} before it was ready at {url}")
+
+
+def _wait_ready(
+    url: str,
+    retries: int = 20,
+    delay: float = 0.3,
+    proc: subprocess.Popen | None = None,
+) -> None:
+    """Probe `url` until it answers. With `proc`, a server that has exited fails at once,
+    whether or not something else now answers on its port."""
+    last: Exception | None = None
+    for attempt in range(retries):
+        if attempt:
             time.sleep(delay)
-    raise RuntimeError(f"Server did not become ready at {url}")
+        if (dead := _exited(proc, url)) is not None:
+            raise dead
+        try:
+            with urllib.request.urlopen(url, timeout=2):  # nosec B310 - local http://127.0.0.1 server this script started
+                pass
+        except Exception as e:  # noqa: BLE001 - any probe failure means "not up yet"; kept as the cause
+            last = e
+            continue
+        if (dead := _exited(proc, url)) is not None:
+            raise dead
+        return
+    raise RuntimeError(f"Server did not become ready at {url}") from last
 
 
 def _fetch(url: str) -> str:
     with urllib.request.urlopen(url, timeout=10) as r:  # nosec B310 - local http://127.0.0.1 server this script started
+        _check(r.status == 200, f"GET {url} answered HTTP {r.status}, expected 200")
         return r.read().decode()
+
+
+def _stop(proc: subprocess.Popen, timeout: float = 5) -> None:
+    """Terminate the server and reap it, killing it if it ignores the terminate."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def main() -> None:
@@ -132,7 +177,9 @@ def main() -> None:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
 
-    env = {**os.environ, "BIO3D_DATA_DIR": _tmp_data}
+    # The routes under test are internal pages: with BIO3D_INTERNAL_PAGES off they hard-404,
+    # so the caller's shell must not decide it.
+    env = {**os.environ, "BIO3D_DATA_DIR": _tmp_data, "BIO3D_INTERNAL_PAGES": "1"}
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -149,21 +196,23 @@ def main() -> None:
         stderr=subprocess.DEVNULL,
     )
     try:
-        _wait_ready(f"{base}/healthz")
+        _wait_ready(f"{base}/healthz", proc=proc)
 
         # --- /spotlight index ---
         idx = _fetch(f"{base}/spotlight")
-        assert "Subject Spotlight" in idx, f"/spotlight missing header\n{idx[:500]}"
+        _check("subject spotlight" in idx.casefold(), f"/spotlight missing header\n{idx[:500]}")
+        _check(f'href="/spotlight/{slug}"' in idx, f"/spotlight does not link {slug}\n{idx[:500]}")
         print("[OK] GET /spotlight → 200, contains spotlight header")
 
         # --- /spotlight/<slug> grid ---
         page = _fetch(f"{base}/spotlight/{slug}")
-        assert "spotlight-card" in page, f"/spotlight/{slug} missing .spotlight-card\n{page[:500]}"
-        assert "shoot-gen-a" in page and "shoot-gen-b" in page, (
-            f"Generator slugs not found\n{page[:1000]}"
+        _check("spotlight-card" in page, f"/spotlight/{slug} missing .spotlight-card\n{page[:500]}")
+        _check(
+            "shoot-gen-a" in page and "shoot-gen-b" in page,
+            f"Generator slugs not found\n{page[:1000]}",
         )
         n_cards = page.count("spotlight-card")
-        assert n_cards >= 2, f"Expected >=2 .spotlight-card, got {n_cards}"
+        _check(n_cards >= 2, f"Expected >=2 .spotlight-card, got {n_cards}")
         print(f"[OK] GET /spotlight/{slug} → 200, {n_cards} .spotlight-card elements")
 
         # --- 404 for unknown slug ---
@@ -171,7 +220,7 @@ def main() -> None:
             _fetch(f"{base}/spotlight/does-not-exist-xyz")
             raise AssertionError("Expected 404 for unknown slug")
         except urllib.error.HTTPError as e:
-            assert e.code == 404, f"Expected 404, got {e.code}"
+            _check(e.code == 404, f"Expected 404, got {e.code}")
         print("[OK] GET /spotlight/does-not-exist-xyz → 404")
 
         if args.screenshot:
@@ -201,8 +250,7 @@ def main() -> None:
 
         print("\nAll real-execution checks passed.")
     finally:
-        proc.terminate()
-        proc.wait(timeout=5)
+        _stop(proc)
 
 
 if __name__ == "__main__":

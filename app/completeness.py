@@ -201,7 +201,12 @@ def applicable_output_ids(db) -> set[int]:
 
 def score_outputs(db, work, *, client, sheet_for, scorer_version: str) -> dict:
     """Score each work row: get its contact sheet (injected sheet_for), VLM-check, derive,
-    upsert. Fail-loud per output (recorded, loop continues). Caller commits."""
+    upsert. Fail-loud per output (recorded, loop continues). Each output's row is written in its
+    own SAVEPOINT, so a write that fails (an output deleted since the work list was built fails
+    its foreign key) is that output's error and undoes only its row. Caller commits. On SQLite,
+    when nothing was written earlier in the caller's transaction, pysqlite opens the transaction
+    at the first SAVEPOINT, so releasing it commits: those rows are then durable per output, and
+    a caller's rollback does not undo them (as in semantic.evaluate_outputs)."""
     from app.organ_inventory import inventory_for
 
     scored = skipped = errors = 0
@@ -220,15 +225,19 @@ def score_outputs(db, work, *, client, sheet_for, scorer_version: str) -> dict:
             png = sheet_for(oid)
             result = score_completeness(client, png, inventory=inv)
             category, score = derive(inv, result["organs_present"])
-            upsert_completeness(
-                db,
-                oid,
-                category=category,
-                score=score,
-                checklist=result,
-                judge_model=JUDGE_MODEL,
-                scorer_version=scorer_version,
-            )
+            # The SAVEPOINT flushes on exit, so a row that cannot be written fails HERE, as this
+            # output's error. Without it the row waited for the caller's commit, which raised
+            # and lost every row in the batch after each output had been reported scored.
+            with db.begin_nested():
+                upsert_completeness(
+                    db,
+                    oid,
+                    category=category,
+                    score=score,
+                    checklist=result,
+                    judge_model=JUDGE_MODEL,
+                    scorer_version=scorer_version,
+                )
             scored += 1
         except Exception as e:  # fail-loud per output, do not abort the batch
             errors += 1
@@ -251,6 +260,7 @@ def recon_reliability_flags(db, *, gap_threshold: float = 0.4) -> list[dict]:
     right response either way is to look. Only taxa with ≥1 completeness-scored output in BOTH
     paradigms are comparable; others are omitted (can't compare). Read-only."""
     import collections
+    import math
 
     from app.models import Completeness, Generator, ModelOutput, TraitRubric
 
@@ -286,8 +296,14 @@ def recon_reliability_flags(db, *, gap_threshold: float = 0.4) -> list[dict]:
                 "text_mean": text_mean,
                 "n_text": len(text),
                 "gap": gap,
-                "flag": gap >= gap_threshold,
+                # `>=` on the float difference of two float means put a gap that IS the
+                # threshold (text 0.7, recon 0.3) just under it (0.39999999999999997). Scores
+                # are k/n fractions, so a real gap below the threshold is far wider than this.
+                "flag": gap >= gap_threshold or math.isclose(gap, gap_threshold, abs_tol=1e-9),
             }
         )
-    flags.sort(key=lambda r: r["gap"], reverse=True)
+    # Gap descending, then taxon: the rows come from a set, whose order follows the
+    # per-process string hash, so tied gaps were listed in a different order per process. The
+    # gap is rounded for the sort, as for the flag, so float error does not split a tie.
+    flags.sort(key=lambda r: (-round(r["gap"], 9), r["taxon"]))
     return flags
