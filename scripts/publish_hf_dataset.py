@@ -40,9 +40,11 @@ def resolve_write_token(
     The stored file wins because `hf auth login` is the deliberate act of granting write access;
     an exported env var is more often inherited from a shell profile nobody has revisited. Callers
     that want the env var can pass `--token-file` pointing elsewhere.
+
+    The stored file is wherever `hf auth login` wrote it: see `stored_token_path`.
     """
     env = os.environ if env is None else env
-    token_file = Path.home() / ".cache/huggingface/token" if token_file is None else token_file
+    token_file = stored_token_path(env) if token_file is None else token_file
 
     if token_file.exists():
         stored = token_file.read_text().strip()
@@ -57,6 +59,26 @@ def resolve_write_token(
     )
 
 
+def stored_token_path(env: Mapping[str, str]) -> Path:
+    """Where `hf auth login` stores its token, resolved the way `huggingface_hub` resolves it.
+
+    `$HF_TOKEN_PATH`, else `$HF_HOME/token`, else `$XDG_CACHE_HOME/huggingface/token`, else
+    `~/.cache/huggingface/token`, each with `~` and `$VARS` expanded (an empty variable counts as
+    unset, where the library would resolve a relative `token`). Reading only the last of
+    these handed back `$HF_TOKEN` on any machine with HF_HOME set, though `hf auth login` had
+    stored a write token there: the exact mix-up `resolve_write_token` exists to prevent.
+    """
+    path = env.get("HF_TOKEN_PATH")
+    if not path:
+        home = env.get("HF_HOME")
+        if not home:
+            cache = env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+            home = os.path.join(cache, "huggingface")
+        home = os.path.expandvars(os.path.expanduser(home))
+        path = os.path.join(home, "token")
+    return Path(os.path.expandvars(os.path.expanduser(path)))
+
+
 def assert_tree_complete(tree: Path) -> dict:
     """Raise unless `tree` looks like a finished export; return its manifest.
 
@@ -66,17 +88,36 @@ def assert_tree_complete(tree: Path) -> dict:
     """
     if not tree.is_dir():
         raise RuntimeError(f"{tree} is not a directory")
-    missing = [name for name in REQUIRED if not (tree / name).exists()]
+    # `is_file`, not `exists`: an empty directory named README.md is not a dataset card, and
+    # `upload_folder` would ship the tree without one.
+    missing = [name for name in REQUIRED if not (tree / name).is_file()]
     if missing:
         raise RuntimeError(f"{tree} is not a complete export — missing {', '.join(missing)}")
 
-    manifest = json.loads((tree / "manifest.json").read_text())
-    meshes = sorted((tree / "meshes").glob("*.glb")) if (tree / "meshes").is_dir() else []
-    expected = manifest.get("counts", {}).get("meshes")
+    # Every way the manifest can be unreadable is the same refusal, a RuntimeError naming the
+    # file: a truncated write, a non-object, or a `counts.meshes` that is not a count. A string
+    # "2" used to fail as "manifest says 2, tree holds 2", and `true` passed for one mesh.
+    try:
+        manifest = json.loads((tree / "manifest.json").read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"{tree / 'manifest.json'} is not valid UTF-8 JSON: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise RuntimeError(
+            f"{tree / 'manifest.json'} is a JSON {type(manifest).__name__}, not an object"
+        )
+    counts = manifest.get("counts", {})
+    expected = counts.get("meshes") if isinstance(counts, dict) else None
     if expected is None:
         raise RuntimeError(
             "manifest.json has no counts.meshes — refusing to upload a tree I cannot verify"
         )
+    if type(expected) is not int or expected < 0:
+        raise RuntimeError(
+            f"manifest.json counts.meshes is {expected!r}, not a non-negative integer — "
+            "refusing to upload a tree I cannot verify"
+        )
+    meshes_dir = tree / "meshes"
+    meshes = [p for p in meshes_dir.glob("*.glb") if p.is_file()] if meshes_dir.is_dir() else []
     if len(meshes) != expected:
         raise RuntimeError(
             f"mesh count mismatch: manifest says {expected}, tree holds {len(meshes)}. "

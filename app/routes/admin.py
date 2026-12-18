@@ -6,10 +6,13 @@ import hmac
 import json
 import uuid
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import config, ingest, service, submissions
@@ -21,10 +24,16 @@ from ..web_common import storage, templates
 router = APIRouter()
 
 
-#: Set by the moderation page after a successful `?token=` visit so that the forms and redirects
-#: on it no longer have to carry the secret in URLs, which land in edge/access logs, browser
-#: history and Referer headers. HttpOnly; the browser sends it, scripts cannot read it.
+#: Set by `POST /admin/login` in exchange for the token, so that the admin pages and the forms on
+#: them never carry the secret in URLs, which land in edge/access logs, browser history and
+#: Referer headers. HttpOnly; the browser sends it, scripts cannot read it.
 ADMIN_COOKIE = "bio3d_admin"
+
+#: The range an id can take: a Postgres INTEGER primary key. Outside it a path or form id reached
+#: the database anyway, where SQLite's driver raises OverflowError beyond 64 bits (and Postgres a
+#: DataError beyond 32): a 500, not a refusal. FastAPI now answers 422 before the handler runs.
+_DB_ID_MIN, _DB_ID_MAX = -(2**31), 2**31 - 1
+_PathId = Annotated[int, PathParam(ge=_DB_ID_MIN, le=_DB_ID_MAX)]
 
 
 def is_admin_token(token: str | None) -> bool:
@@ -100,6 +109,31 @@ def admin_login(request: Request, token: str = Form(...), next: str = Form("/adm
 # ------------------------------------------------------------------------ admin
 
 
+def _create_by_slug(db: Session, row: Category | Criterion | Generator) -> None:
+    """Insert a slug-keyed row; a slug that already exists is a 409 naming it.
+
+    The UNIQUE index is the check, not a SELECT before the insert: two forms posted at once would
+    both pass a SELECT and the second would still die on the index. Only a slug that is there
+    after the rollback is reported as a duplicate; any other integrity failure propagates."""
+    model = type(row)
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.execute(select(model.id).where(model.slug == row.slug)).first() is None:
+            raise
+        raise HTTPException(
+            409, f"A {model.__tablename__} with slug {row.slug!r} already exists."
+        ) from None
+
+
+def _require_row(db: Session, model: type, row_id: int, field: str) -> None:
+    """400 naming `field` when no `model` row has id `row_id` (the FK would refuse it as a 500)."""
+    if db.get(model, row_id) is None:
+        raise HTTPException(400, f"Unknown {field} {row_id}.")
+
+
 @router.get("/admin", response_class=HTMLResponse, dependencies=[Depends(require_admin_cookie)])
 def admin_page(request: Request, db: Session = Depends(get_db)):
     ctx = {
@@ -120,8 +154,7 @@ def admin_create_category(
     db: Session = Depends(get_db),
 ):
     _require_admin(token)
-    db.add(Category(slug=slug, name=name, description=description))
-    db.commit()
+    _create_by_slug(db, Category(slug=slug, name=name, description=description))
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -134,8 +167,7 @@ def admin_create_criterion(
     db: Session = Depends(get_db),
 ):
     _require_admin(token)
-    db.add(Criterion(slug=slug, name=name, description=description))
-    db.commit()
+    _create_by_slug(db, Criterion(slug=slug, name=name, description=description))
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -149,21 +181,21 @@ def admin_create_generator(
     db: Session = Depends(get_db),
 ):
     _require_admin(token)
-    db.add(Generator(slug=slug, name=name, kind=kind, description=description))
-    db.commit()
+    _create_by_slug(db, Generator(slug=slug, name=name, kind=kind, description=description))
     return RedirectResponse("/admin", status_code=303)
 
 
 @router.post("/admin/task")
 def admin_create_task(
     token: str = Form(...),
-    category_id: int = Form(...),
+    category_id: int = Form(..., ge=_DB_ID_MIN, le=_DB_ID_MAX),
     title: str = Form(...),
     prompt: str = Form(...),
     criteria_note: str = Form(""),
     db: Session = Depends(get_db),
 ):
     _require_admin(token)
+    _require_row(db, Category, category_id, "category_id")
     db.add(Task(category_id=category_id, title=title, prompt=prompt, criteria_note=criteria_note))
     db.commit()
     return RedirectResponse("/admin", status_code=303)
@@ -172,8 +204,8 @@ def admin_create_task(
 @router.post("/admin/output")
 async def admin_upload_output(
     token: str = Form(...),
-    task_id: int = Form(...),
-    generator_id: int = Form(...),
+    task_id: int = Form(..., ge=_DB_ID_MIN, le=_DB_ID_MAX),
+    generator_id: int = Form(..., ge=_DB_ID_MIN, le=_DB_ID_MAX),
     title: str = Form(""),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -189,8 +221,9 @@ async def admin_upload_output(
         ingest.validate_asset(data, ext)
     except ingest.IngestError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _require_row(db, Task, task_id, "task_id")
+    _require_row(db, Generator, generator_id, "generator_id")
     rel = str(Path("uploads") / f"{uuid.uuid4().hex}.{ext}").replace("\\", "/")
-    storage.save(rel, data)
     db.add(
         ModelOutput(
             task_id=task_id,
@@ -201,6 +234,11 @@ async def admin_upload_output(
             meta_json=json.dumps({"uploaded": True, "filename": file.filename}),
         )
     )
+    # Insert before writing the blob: a row the database refuses must not leave a file under
+    # uploads/ that nothing points at. (A failure between save and commit still can; storage
+    # has no delete to undo it with.)
+    db.flush()
+    storage.save(rel, data)
     db.commit()
     return RedirectResponse("/admin", status_code=303)
 
@@ -282,7 +320,7 @@ def moderation_page(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/admin/submissions/{submission_id}/approve")
 def admin_approve(
-    submission_id: int,
+    submission_id: _PathId,
     request: Request,
     token: str = Form(default=""),
     note: str = Form(default=""),
@@ -299,7 +337,7 @@ def admin_approve(
 
 @router.post("/admin/submissions/{submission_id}/reject")
 def admin_reject(
-    submission_id: int,
+    submission_id: _PathId,
     request: Request,
     token: str = Form(default=""),
     note: str = Form(default=""),
@@ -316,7 +354,10 @@ def admin_reject(
 
 @router.post("/admin/outputs/{output_id}/hide")
 def admin_hide_output(
-    output_id: int, request: Request, token: str = Form(default=""), db: Session = Depends(get_db)
+    output_id: _PathId,
+    request: Request,
+    token: str = Form(default=""),
+    db: Session = Depends(get_db),
 ):
     _require_admin(_admin_token_of(request, token))
     out = db.get(ModelOutput, output_id)
@@ -330,7 +371,10 @@ def admin_hide_output(
 
 @router.post("/admin/outputs/{output_id}/restore")
 def admin_restore_output(
-    output_id: int, request: Request, token: str = Form(default=""), db: Session = Depends(get_db)
+    output_id: _PathId,
+    request: Request,
+    token: str = Form(default=""),
+    db: Session = Depends(get_db),
 ):
     _require_admin(_admin_token_of(request, token))
     out = db.get(ModelOutput, output_id)

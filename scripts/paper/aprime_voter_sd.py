@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -33,6 +34,30 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 MIN_BALLOTS = 10
+
+
+def _validated(voter, p, y) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The three ballot columns as arrays, or a ValueError naming what is wrong with them.
+
+    p and y must be finite and inside [0, 1]. The later clip only keeps an exact 0 or 1 finite
+    on the logit scale; it must not turn a NaN into a NaN SD or a p of 1.7 into 0.999999."""
+    voter = np.asarray(voter)
+    p = np.asarray(p, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if voter.ndim != 1 or not voter.shape == p.shape == y.shape:
+        raise ValueError(
+            "voter, p and y must be 1-D and the same length; got shapes "
+            f"{voter.shape}, {p.shape}, {y.shape}"
+        )
+    for name, arr in (("p", p), ("y", y)):
+        bad = ~(np.isfinite(arr) & (arr >= 0.0) & (arr <= 1.0))
+        if bad.any():
+            i = int(np.flatnonzero(bad)[0])
+            raise ValueError(
+                f"{name} must be finite and within [0, 1]; {name}[{i}] = {arr[i]!r} "
+                f"({int(bad.sum())} bad value(s))"
+            )
+    return voter, p, y
 
 
 def estimate_sd_voter(
@@ -44,40 +69,32 @@ def estimate_sd_voter(
     return_kept: bool = False,
 ):
     """Moment estimate of the voter random-intercept SD on the logit scale."""
-    voter = np.asarray(voter)
-    p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
-    y = np.asarray(y, dtype=float)
+    voter, p, y = _validated(voter, p, y)
+    p = np.clip(p, 1e-6, 1 - 1e-6)
 
-    us, invs = [], []
-    for v in np.unique(voter):
-        m = voter == v
-        if m.sum() < min_ballots:
-            continue
-        info = float((p[m] * (1.0 - p[m])).sum())
-        if info <= 0:
-            continue
-        us.append(float((y[m] - p[m]).sum()) / info)
-        invs.append(1.0 / info)
-    if not us:
+    cells = _voter_info(voter, p, min_ballots)
+    if not cells:
         raise ValueError(
             f"no voter has at least {min_ballots} ballots; the voter SD is not estimable "
             "from this data"
         )
+    us = [float((y[m] - p[m]).sum()) / info for m, info in cells]
+    invs = [1.0 / info for _, info in cells]
     var = float(np.mean(np.square(us)) - np.mean(invs))
     sd = float(np.sqrt(max(var, 0.0)))
     return (sd, len(us)) if return_kept else sd
 
 
 def _voter_info(voter, p, min_ballots):
-    """Per-voter Fisher information about their own intercept, for voters above the cut."""
+    """Per-voter Fisher information about their own intercept, for voters above the cut.
+
+    p is already clipped away from 0 and 1, so every kept voter's information is positive."""
     out = []
     for v in np.unique(voter):
         m = voter == v
         if m.sum() < min_ballots:
             continue
-        info = float((p[m] * (1.0 - p[m])).sum())
-        if info > 0:
-            out.append((m, info))
+        out.append((m, float((p[m] * (1.0 - p[m])).sum())))
     return out
 
 
@@ -98,17 +115,31 @@ def upper_bound_sd(
     floor. It does not say the SD is zero, and a reader who spends money on the difference
     needs the bound, not the clip. This returns the largest true SD that would still produce
     an estimate as small as the observed one at least `alpha` of the time — everything above
-    it is ruled out by the data at that level."""
-    voter = np.asarray(voter)
-    p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
+    it is ruled out by the data at that level.
+
+    The search runs over `grid`, so it can only report a grid value that it saw ruled out
+    above. If the grid's largest value is itself not ruled out, nothing above it was tried
+    and that value is the edge of the search, not a bound; if even the smallest is ruled
+    out, the bound lies below the grid. Both raise ValueError rather than report a number
+    that understates the SD (the direction that flatters the budget)."""
+    if reps < 1:
+        raise ValueError(f"reps must be at least 1, got {reps}")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be strictly between 0 and 1, got {alpha}")
+    grid = tuple(float(g) for g in grid)
+    if not grid:
+        raise ValueError("grid is empty; there is no SD to test")
+    if any(not math.isfinite(g) or g < 0.0 for g in grid):
+        raise ValueError(f"grid values must be finite and non-negative, got {grid}")
+
+    voter, p, y = _validated(voter, p, y)
+    p = np.clip(p, 1e-6, 1 - 1e-6)
     observed = estimate_sd_voter(voter, p, y, min_ballots=min_ballots)
     cells = _voter_info(voter, p, min_ballots)
-    if not cells:
-        raise ValueError(f"no voter has at least {min_ballots} ballots")
     eta = np.log(p / (1.0 - p))
     rng = np.random.default_rng(seed)
 
-    bound = 0.0
+    passing = []
     for true_sd in grid:
         hits = 0
         for _ in range(reps):
@@ -122,7 +153,19 @@ def upper_bound_sd(
             est = np.sqrt(max(np.mean(np.square(us)) - np.mean(invs), 0.0))
             hits += est <= observed
         if hits / reps >= alpha:
-            bound = true_sd
+            passing.append(true_sd)
+
+    if not passing:
+        raise ValueError(
+            f"every grid value is ruled out at alpha={alpha}, including the smallest "
+            f"({min(grid)}); the bound lies below the grid, so extend it downward"
+        )
+    bound = max(passing)
+    if bound == max(grid):
+        raise ValueError(
+            f"the grid's largest SD ({bound}) is not ruled out at alpha={alpha}; nothing above "
+            "it was tested, so there is no upper bound to report. Extend the grid upward."
+        )
     return bound
 
 
@@ -169,6 +212,7 @@ def _load(day: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
     names = sorted({r[1] for r in rows} | {r[2] for r in rows})
     idx = {n: i for i, n in enumerate(names)}
     voters = sorted({r[0] for r in rows})
+    voter_idx = {v: i for i, v in enumerate(voters)}
 
     voter_arr, p_arr, y_arr = [], [], []
     for held in voters:
@@ -176,9 +220,12 @@ def _load(day: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
         matches = [(idx[a], idx[b]) if ca else (idx[b], idx[a]) for _, a, b, ca in rest]
         s = _fit_strengths(list(range(len(names))), matches, reg=0.1)
         for vt, a, b, ca in (r for r in rows if r[0] == held):
-            d = s[idx[a]] - s[idx[b]]
-            voter_arr.append(voters.index(vt))
-            p_arr.append(1.0 / (1.0 + np.exp(-d)))
+            # `_fit_strengths` returns MULTIPLICATIVE strengths, so Bradley-Terry's
+            # P(a beats b) is s_a / (s_a + s_b), i.e. sigmoid(log s_a - log s_b). A raw
+            # difference s_a - s_b is not a logit.
+            sa, sb = s[idx[a]], s[idx[b]]
+            voter_arr.append(voter_idx[vt])
+            p_arr.append(sa / (sa + sb))
             y_arr.append(float(ca))
     meta = {"ballots": len(rows), "voters": len(voters), "generators": len(names), "day": day}
     return np.array(voter_arr), np.array(p_arr), np.array(y_arr), meta

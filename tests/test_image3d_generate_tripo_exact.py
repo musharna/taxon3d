@@ -29,6 +29,12 @@ class Script:
         self.glb = glb
         self.log = []
 
+    def __enter__(self):  # only a transport generate_* built itself is entered, then closed
+        return self
+
+    def __exit__(self, *exc):
+        self.log.append(("close",))
+
     def upload(self, image_bytes, api_key):
         self.log.append(("upload", image_bytes, api_key))
         return "tok-1"
@@ -167,3 +173,4 @@ def test_no_transport_builds_the_real_one(sleeps, monkeypatch):
     given = Script([("success", "u")])
     assert generate_tripo(b"IMG", api_key="K", transport=given) == b"GLB-BYTES"
     assert len(built) == 1 and given.log
+    assert built[0].log[-1] == ("close",) and ("close",) not in given.log

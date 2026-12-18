@@ -272,14 +272,30 @@ CROPS = {
 def ingest_sketchfab(
     db, items, *, to_glb, score_fn=None, task_title=TOMATO_TITLE, limit=20
 ) -> dict:
-    """items: iterable of (glb_path, asset_dict). Hosts each as source='found:sketchfab'."""
+    """items: iterable of (glb_path, asset_dict). Hosts each as source='found:sketchfab'.
+
+    `limit` caps how many items are considered (None = all; a negative limit is a ValueError).
+    A malformed item — not a (path, asset) pair, or an asset missing a field — is counted under
+    `errors` and the batch goes on.
+    """
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be >= 0 or None, got {limit!r}")
     task = db.execute(select(Task).where(Task.title == task_title)).scalars().first()
     if task is None:
         raise RuntimeError(f"subject task not found: {task_title!r}")
     report = {"hosted": 0, "skipped": 0, "errors": 0, "by_variant": {}}
-    for path, asset in list(items)[:limit]:
-        variant = asset["variant"]
+    for i, item in enumerate(list(items)[:limit]):
+        variant = f"item {i}"  # the label until the record proves it has a variant
         try:
+            path, asset = item
+            variant = asset["variant"]
+            # Read every field before register_output: it writes the upload to storage, and a
+            # KeyError after that rolls back the row but leaves the file orphaned there.
+            author = asset["author"]
+            name = asset["name"]
+            license_ = f"{asset['license']} (Sketchfab, {author})"
+            attribution = f"“{name}” by {author} — game-ready CC asset (Sketchfab)"
+            external_url = f"https://sketchfab.com/3d-models/{asset['uid']}"
             try:
                 glb = to_glb(path)
             except MeshConvertError as e:
@@ -290,18 +306,16 @@ def ingest_sketchfab(
                 db,
                 task_id=task.id,
                 generator_slug=variant,
-                generator_name=f"Sketchfab — {asset['author']}",
+                generator_name=f"Sketchfab — {author}",
                 data=glb,
                 ext="glb",
-                title=asset["name"],
+                title=name,
                 meta={"depiction": "whole_plant", "variant": variant, "render": "mesh"},
             )
             out.source = "found:sketchfab"
-            out.license = f"{asset['license']} (Sketchfab, {asset['author']})"
-            out.attribution = (
-                f"“{asset['name']}” by {asset['author']} — game-ready CC asset (Sketchfab)"
-            )
-            out.external_url = f"https://sketchfab.com/3d-models/{asset['uid']}"
+            out.license = license_
+            out.attribution = attribution
+            out.external_url = external_url
             db.commit()
             report["hosted"] += 1
             report["by_variant"][variant] = report["by_variant"].get(variant, 0) + 1
@@ -364,14 +378,10 @@ bpy.ops.export_scene.gltf(filepath=a["out"], export_format="GLB", use_selection=
 
 def main() -> int:
     import argparse
-    import json
     import os
     import shutil
     import socket
-    import subprocess
     import tempfile
-    import urllib.request
-    import zipfile
 
     socket.setdefaulttimeout(60)  # urlretrieve has no timeout arg; bound it via the socket default
 
@@ -385,15 +395,24 @@ def main() -> int:
     ap.add_argument(
         "--crop", default="tomato", choices=sorted(CROPS), help="which crop's curated asset set"
     )
+
+    def non_negative_int(s: str) -> int:
+        # A negative budget is truthy in the Blender script and below every face count, so it
+        # decimated every mesh to the 2% floor (and squashed every texture to 1px).
+        n = int(s)
+        if n < 0:
+            raise argparse.ArgumentTypeError(f"must be >= 0 (0 = off), got {n}")
+        return n
+
     ap.add_argument(
         "--max-faces",
-        type=int,
+        type=non_negative_int,
         default=0,
         help="decimate meshes above this face budget (0 = off; e.g. 150000 for heavy scans)",
     )
     ap.add_argument(
         "--max-tex",
-        type=int,
+        type=non_negative_int,
         default=0,
         help="downscale textures to this longest-side px (0 = off; e.g. 2048 for heavy scans)",
     )
@@ -408,8 +427,13 @@ def main() -> int:
     crop = CROPS[args.crop]
     only = {v.strip() for v in args.only.split(",") if v.strip()}
     assets = [a for a in crop["assets"] if not only or a["variant"] in only]
+    unknown = sorted(only - {a["variant"] for a in crop["assets"]})
+    if unknown:
+        print(f"unknown --only slug(s) for --crop {args.crop}, ignored: {', '.join(unknown)}")
 
-    token = os.environ.get("SKETCHFAB_TOKEN")
+    # Stripped on both paths: a trailing newline (an env file, a pasted secret) made urllib
+    # refuse every request with an error message that quotes the whole header, token included.
+    token = os.environ.get("SKETCHFAB_TOKEN", "").strip()
     if not token:
         tok_file = Path.home() / ".config/sketchfab/token"
         if tok_file.exists():
@@ -417,11 +441,34 @@ def main() -> int:
     if not token:
         print("no Sketchfab token (set SKETCHFAB_TOKEN or ~/.config/sketchfab/token)")
         return 1
+    if not token.isprintable():
+        # Never echo it: the point is that it must not reach a log.
+        print("Sketchfab token contains control characters (e.g. a newline); not sending it")
+        return 1
     if not Path(args.blender).exists():
         print(f"Blender binary not found: {args.blender}")
         return 1
 
     work = Path(tempfile.mkdtemp(prefix="sketchfab_"))
+    try:
+        return _fetch_and_ingest(
+            args, crop, assets, token, work, recon_service.score_and_store, SessionLocal
+        )
+    finally:
+        # Archives, extracted textures and GLBs: ~100 MB per heavy scan, every run.
+        try:
+            shutil.rmtree(work)
+        except OSError as e:
+            print(f"could not remove work dir {work}: {e}")
+
+
+def _fetch_and_ingest(args, crop, assets, token, work, score_fn, session_factory) -> int:
+    import json
+    import shutil
+    import subprocess
+    import urllib.request
+    import zipfile
+
     script = work / "convert.py"
     script.write_text(_BLENDER_CONVERT)
     items = []
@@ -432,11 +479,8 @@ def main() -> int:
                 f"https://api.sketchfab.com/v3/models/{uid}/download",
                 headers={"Authorization": f"Token {token}"},
             )
-            url = (
-                json.loads(urllib.request.urlopen(req, timeout=30).read())  # nosec B310 - https api.sketchfab.com endpoint
-                .get("gltf", {})
-                .get("url")
-            )
+            with urllib.request.urlopen(req, timeout=30) as r:  # nosec B310 - https api.sketchfab.com endpoint
+                url = json.loads(r.read()).get("gltf", {}).get("url")
             if not url:
                 print(f"  {asset['variant']}: no gltf download url")
                 continue
@@ -474,19 +518,21 @@ def main() -> int:
             )
             if glb.exists():
                 items.append((str(glb), asset))
+            else:
+                print(f"  {asset['variant']}: Blender wrote no GLB")
         except Exception as e:  # noqa: BLE001 — one asset never aborts the batch
             print(f"  {asset['variant']} fetch/convert failed: {type(e).__name__}: {e}")
     if not items:
         print("no Sketchfab assets fetched")
         return 1
 
-    db = SessionLocal()
+    db = session_factory()
     try:
         report = ingest_sketchfab(
             db,
             items,
             to_glb=lambda p: Path(p).read_bytes(),
-            score_fn=None if args.no_score else recon_service.score_and_store,
+            score_fn=None if args.no_score else score_fn,
             task_title=crop["task_title"],
         )
         print(report)

@@ -84,7 +84,16 @@ def glb_json(data: bytes) -> dict:
     length, chunk_type = struct.unpack("<II", data[12:20])
     if chunk_type != _CHUNK_JSON:
         raise NotAGlb("first GLB chunk is not JSON")
-    return gltf_shape.document(json.loads(data[20 : 20 + length]))
+    try:
+        js = json.loads(data[20 : 20 + length])
+    except RecursionError:
+        # The stdlib parser recurses once per nesting level. A chunk of nested brackets is a
+        # few hundred KB of bytes, and without this it escapes as a RuntimeError past every
+        # caller that reads ValueError as "unreadable GLB".
+        raise gltf_shape.MalformedGLB(
+            "malformed GLB: glTF JSON chunk is nested too deeply to read"
+        ) from None
+    return gltf_shape.document(js)
 
 
 def is_candidate(asset_path: str) -> bool:
@@ -188,7 +197,8 @@ def toolchain_ready() -> bool:
     entry = cli_entry()
     if not entry or not Path(entry).exists():
         return False
-    return detect_node_major(node_binary()) is not None
+    major = detect_node_major(node_binary())
+    return major is not None and major >= MIN_NODE_MAJOR
 
 
 # --------------------------------------------------------------------------- policy
@@ -207,32 +217,68 @@ def compress_glb(
 ) -> CompressionResult:
     """Compress one GLB, refusing any output that changed the model or failed to shrink it.
 
-    Returns a result with `kept=False` when the original should be served instead; `dst` is
-    removed in that case so a caller cannot accidentally ship it.
+    Returns a result with `kept=False` when the original should be served instead. `dst` exists
+    afterwards only when the result is kept: every refusal, tool failure, timeout or unreadable
+    output removes it, so a caller cannot accidentally ship it. `dst` must be a separate path —
+    naming the source (directly, through a symlink or as a hard link) is a ValueError raised
+    before the tool runs, because the original must never move.
     """
     src, dst = Path(src), Path(dst)
+    if _same_file(src, dst):
+        raise ValueError(
+            f"{src.name}: the output path {str(dst)!r} is the source itself; compression writes "
+            "a separate serving copy and never touches the original"
+        )
     before = structural_signature(src.read_bytes())
-    proc = subprocess.run(
-        draco_command(node, cli_entry, src, dst),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    if proc.returncode != 0 or not dst.is_file():
-        raise RuntimeError(
-            f"gltf-transform draco failed for {src.name} (exit {proc.returncode}): "
-            f"{(proc.stderr or proc.stdout or '').strip()[:400]}"
+    # Anything already at dst is not this run's output. Clear it first, so `dst.is_file()` below
+    # can only mean the tool wrote it.
+    _discard(dst)
+    try:
+        proc = subprocess.run(
+            draco_command(node, cli_entry, src, dst),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
         )
-    after = structural_signature(dst.read_bytes())
-    diff = structural_diff(before, after)
-    if diff:
-        dst.unlink(missing_ok=True)
-        raise CompressionChangedTheModel(
-            f"{src.name}: compression altered the model — {'; '.join(diff)}. Refusing to serve it."
-        )
-    s_bytes, d_bytes = src.stat().st_size, dst.stat().st_size
-    if not worth_keeping(s_bytes, d_bytes):
-        dst.unlink(missing_ok=True)
-        return CompressionResult(s_bytes, d_bytes, kept=False)
-    return CompressionResult(s_bytes, d_bytes, kept=True)
+        if proc.returncode != 0 or not dst.is_file():
+            raise RuntimeError(
+                f"gltf-transform draco failed for {src.name} (exit {proc.returncode}): "
+                f"{(proc.stderr or proc.stdout or '').strip()[:400]}"
+            )
+        after = structural_signature(dst.read_bytes())
+        diff = structural_diff(before, after)
+        if diff:
+            raise CompressionChangedTheModel(
+                f"{src.name}: compression altered the model — {'; '.join(diff)}. "
+                "Refusing to serve it."
+            )
+        s_bytes, d_bytes = src.stat().st_size, dst.stat().st_size
+        kept = worth_keeping(s_bytes, d_bytes)
+    except BaseException:
+        _discard(dst)
+        raise
+    if not kept:
+        _discard(dst)
+    return CompressionResult(s_bytes, d_bytes, kept=kept)
+
+
+def _same_file(src: Path, dst: Path) -> bool:
+    """True when writing dst would write the source: the same path once resolved, or a hard
+    link to the same inode."""
+    if src.resolve() == dst.resolve():
+        return True
+    try:
+        return os.path.samefile(src, dst)
+    except OSError:
+        return False  # one of them does not exist yet, so they are not the same file
+
+
+def _discard(dst: Path) -> None:
+    """Remove a file (or symlink) at dst, leaving a directory alone. Never raises: on a failure
+    path the exception that brought us here is the one the caller needs to see."""
+    try:
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+    except OSError:
+        pass
