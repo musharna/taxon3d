@@ -24,6 +24,17 @@ design spec (internal).
   now split lines, as in 3Dmol.js. From Python, a rejected asset no longer
   leaves a new or renamed generator in the session, and a `meta` that JSON
   cannot encode fails before the upload is written to storage.
+- **Organ-fidelity rescoring keeps promoted scores and no longer stops on one bad card.**
+  On the public instance, where scoring is off, `/admin/rescore` stored "scoring disabled"
+  as every structure-known output's error, so it overwrote every promoted organ-fidelity
+  score with an error and an empty fidelity. It now leaves them alone and says in the
+  `organ` tally (`disabled`) that scoring is off. On a scoring instance, a
+  `/score_structure` answer whose `botanical_fidelity` was a word or a list, or whose
+  `n_attributes` did not fit a 64-bit integer, made the database write fail and stopped the
+  rescore (a 500) for every output after it. List-shaped `attributes` were stored and then
+  broke the `/benchmark` page. These answers, and fidelities outside [0, 1] (which used to be
+  shown), are now recorded as that one output's error. An error row no longer keeps the
+  fidelity of an earlier run, which the difficulty scorecard went on counting.
 - **An image-to-3D API key with a trailing newline was printed in full.** A
   key that no HTTP header can carry (a trailing newline, space or CR, a
   control character, non-ASCII) made h11 raise "Illegal header value" with
