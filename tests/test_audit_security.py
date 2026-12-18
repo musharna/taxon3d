@@ -208,11 +208,6 @@ def test_run_bpy_passes_argv_as_a_list_in_a_private_cwd_without_secrets(monkeypa
     assert not Path(cwd).exists()  # the script's temp dir is gone afterwards
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission._sandbox_env filters by name only, so credential-bearing URLs "
-    "(BIO3D_REDIS_URL, BIO3D_PUBLIC_DATABASE_URL) reach the LLM-authored bpy script",
-)
 def test_run_bpy_does_not_hand_credential_urls_to_the_model_script(monkeypatch, tmp_path):
     monkeypatch.setenv("BIO3D_REDIS_URL", f"redis://:{SECRET}@cache.internal:6379/0")
     monkeypatch.setenv(

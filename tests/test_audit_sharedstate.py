@@ -386,11 +386,6 @@ def test_sandbox_env_strips_the_named_secrets():
     assert env == {"PATH": "/usr/bin", "HOME": "/home/u", "OUT_GLB": "/sandbox/out.glb"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission._sandbox_env drops BIO3D_DATABASE_URL by exact name but passes "
-    "BIO3D_PUBLIC_DATABASE_URL and BIO3D_REDIS_URL, which carry passwords, to model-written bpy",
-)
 def test_run_bpy_hands_no_credential_url_to_the_models_script(monkeypatch, tmp_path):
     seen: list[dict] = []
 

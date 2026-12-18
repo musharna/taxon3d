@@ -314,11 +314,6 @@ def test_verify_input_subjects_refusal_does_not_print_the_db_password(monkeypatc
 # --------------------------------------------------------------------------- Blender sandbox
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission._sandbox_env keeps BIO3D_PUBLIC_DATABASE_URL and BIO3D_REDIS_URL, so a "
-    "model script can print them into the stored stderr",
-)
 def test_model_script_stderr_cannot_carry_connection_secrets(monkeypatch, tmp_path):
     """The model's stderr is stored as CommissionAttempt.error and pasted into the repair prompt
     sent to the model's provider, so whatever the untrusted script can read from its environment
@@ -331,7 +326,7 @@ def test_model_script_stderr_cannot_carry_connection_secrets(monkeypatch, tmp_pa
     monkeypatch.setenv("BIO3D_REDIS_URL", f"redis://default:{SECRET}-redis@cache.internal:6379")
     monkeypatch.setenv("AUDIT_PLAIN_VAR", "plain-value-kept")
 
-    def _fake_run(cmd, *, env, cwd, capture_output, text, timeout):
+    def _fake_run(cmd, *, env, cwd, capture_output, text, encoding, errors, timeout):
         # Only the variables under test: run_bpy keeps the last 4000 characters of stderr, and
         # the host's own environment would push these out of that window.
         prefixes = ("BIO3D_", "OPENROUTER_", "AUDIT_")

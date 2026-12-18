@@ -161,6 +161,8 @@ def test_blender_is_started_headless_on_our_runner_in_a_throwaway_directory(blen
         "cwd": cwd,
         "capture_output": True,
         "text": True,
+        "encoding": "utf-8",  # whatever the locale: the script's output is not ours to trust
+        "errors": "replace",
         "timeout": 120,
     }
     # The directory the script runs in was made for this run under the system temp directory. It
