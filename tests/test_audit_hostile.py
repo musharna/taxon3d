@@ -136,8 +136,10 @@ def test_an_unused_in_range_id_is_an_ordinary_miss(case, monkeypatch):
     assert r.json()["detail"] == _expected_detail(case, MISSING_ID)
 
 
-#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422; these do not.
-_UNBOUNDED_ID_ROUTES = {"flag", "kvote", "media", "media_lod", "submit", "trait_page", "vote"}
+#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422, and the
+#: app/routes/vote.py routes (flag, kvote, media, media_lod, vote) answer their own 404 since #319;
+#: these do not.
+_UNBOUNDED_ID_ROUTES = {"submit", "trait_page"}
 _OVERFLOW_XFAIL = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
@@ -354,11 +356,6 @@ def test_submit_cannot_restate_the_server_computed_provenance():
 # --------------------------------------------------------------------- admin ingest routes
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="register_output merges caller meta AFTER sha256, so meta.sha256 defeats the dedup",
-)
 def test_register_output_dedup_survives_a_meta_sha256(db_session):
     (out,) = make_outputs(db_session, 1)
     glb = _box_glb()
@@ -577,11 +574,6 @@ def _approved(db_session, task: Task, meta: dict) -> ModelOutput:
     return submissions.approve(db_session, sub.id)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="reference_images_for_task: a non-string meta input_image raises TypeError (ballot 500)",
-)
 @pytest.mark.parametrize("img", [["reference/rose_ref.jpg"], {"p": "reference/rose_ref.jpg"}])
 def test_submitted_input_image_of_the_wrong_type_does_not_break_the_ballot(
     img, monkeypatch, db_session

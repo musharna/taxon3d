@@ -187,10 +187,6 @@ def test_register_output_rejects_bad_json_unknown_task_and_format(http, glb_byte
     assert _post_output(http, tid, glb_bytes, slug=f"{PREFIX}-v-gen").status_code == 200
 
 
-@bug(
-    "ingest.register_output merges caller meta AFTER the server sha256, so meta={'sha256': ...} "
-    "overwrites the dedup key and identical bytes are registered twice"
-)
 def test_register_output_caller_meta_cannot_break_dedup(http, glb_bytes, other_glb_bytes):
     tid = _first_task_id(http)
     # Control: with ordinary meta, identical bytes dedup to the same output.

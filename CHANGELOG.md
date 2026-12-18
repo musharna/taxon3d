@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
+  its dedup and its edge cases.** A `meta` object carrying a `sha256` key
+  replaced the computed digest, so re-posting identical bytes stored them
+  again; the server's `sha256`, `ingested` flag and geometry stats now win
+  over `meta`, as they already did for `/api/submit`. A `task_id` the id
+  column cannot hold (past 64 bits on SQLite, past 32 bits on Postgres, where
+  the column is a plain `INTEGER`) was a 500; it is now the 400 for an unknown
+  task, answered without a query. A MOL/SDF
+  whose title line held a vertical tab, form feed, `U+0085`, `U+2028` or
+  `U+2029` was rejected as having no counts line, and in a PDB the same
+  characters could start a phantom `ATOM` record; only `\n`, `\r\n` and `\r`
+  now split lines, as in 3Dmol.js. From Python, a rejected asset no longer
+  leaves a new or renamed generator in the session, and a `meta` that JSON
+  cannot encode fails before the upload is written to storage.
 - **An image-to-3D API key with a trailing newline was printed in full.** A
   key that no HTTP header can carry (a trailing newline, space or CR, a
   control character, non-ASCII) made h11 raise "Illegal header value" with
@@ -1396,6 +1410,27 @@ design spec (internal).
   `TypeError` on a session holding a freshly written vote. The default now
   produces naive UTC. Rows already written on a non-UTC Postgres keep their
   shifted values.
+- **A 4-up ballot submitted twice at once was counted twice.** `/api/kvote`
+  checked that a ballot was unresolved and wrote its best-beats-loser votes
+  later, so two concurrent requests for one ballot (a double tap, a client
+  retry) both expanded it into the leaderboard. The ballot is now claimed with
+  one conditional update first; the second request gets the existing 409
+  "Ballot already resolved".
+- **Calibration and gold ballots 500'd on an output whose `meta_json` was
+  JSON but not an object.** The LOD check called `.get` on whatever the row
+  decoded to. Such a row now reads as "no LOD", as unparseable meta already
+  did.
+- **An id too large for the database was a 500.** `/api/vote`, `/api/kvote`,
+  `/api/flag` and `/media/o/{id}` passed request ids straight to the driver,
+  which raises for a value the integer column cannot hold (past 2^63 on
+  SQLite, 2^31 on Postgres). They now answer the route's own 404.
+- **Mesh revalidation ignored list and weak `If-None-Match` forms.** The
+  media routes compared the header with `==`, so `"x", "y"`, `W/"x"` and `*`
+  (all valid under RFC 9110) re-downloaded a mesh the client or cache
+  already held. They now use the weak comparison and answer 304.
+- **`/media/o/{id}.lod.{ext}` served the full mesh of a non-GLB output.**
+  No LOD exists for those formats, and the route is documented to 404 rather
+  than fall back to the full asset; it now does.
 - **A failed `python -m app.seed --force` left an empty database.** The
   wipe was committed before the reseed began, so a reseed that failed
   part-way (for example, an unreachable remote storage bucket on the first
@@ -1441,6 +1476,27 @@ design spec (internal).
 - **Avatar initials could be three or four letters.** A name starting with a
   letter that upper-cases to two (`ß`, `ﬁ`) gave a three- or four-letter
   model tile. Names are now upper-cased before the initials are taken.
+- **Two more stored-JSON shapes no longer fail a whole caller or ballot.**
+  A scope row whose `parts_json` is a list holding something other than a
+  part name (`["foliage", 3]`, `[["fruit"]]`) reached `is_assessable`, where
+  a nested list raised in every trait-scoring caller; it is now logged and
+  that output reads as not scoped yet, as a non-list already does. On a
+  taxon that shows its input photo, an output whose `input_image` was a list
+  or object answered 500 on every ballot of the taxon; that output's photo is
+  now skipped and the ballot is served.
+- **Kingdom boards printed vote counts as decimals before the first
+  recompute.** The live kingdom board showed "3.0" in the Votes column and
+  "27.0 more votes → firm", where the cached board shows 3. Both paths now
+  give the count.
+- **Two generators could share one display label.** Same-named generators
+  are told apart by the end of their slug, and two slugs can share that end
+  (`xfrog-rose`, `sketchfab-rose`). Both read "Rose · rose", and `/models`,
+  which matches rows by this label, showed one generator's numbers on the
+  other's card. Such pairs now show their full slugs.
+- **`/difficulty` kept a re-tiered task's votes in its old tier.** The
+  per-tier judge ranking was memoised on the judge votes alone, so after a
+  task's difficulty tier changed it stayed in the old tier until a judge vote
+  landed or the process restarted. The tier map is now part of the memo key.
 - **Community submissions are bounded and their provenance is server-owned.**
   `POST /api/submit` used the vote budget (60 requests a minute per session,
   no per-IP cap) although each request can store a 50 MB upload until a

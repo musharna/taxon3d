@@ -11,7 +11,7 @@ import datetime as dt
 import functools
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 
 from sqlalchemy import delete, func, or_, select
@@ -316,10 +316,18 @@ def generator_display_names(db: Session) -> dict[int, str]:
         if len(group) == 1:
             out[group[0].id] = name
             continue
+        # slug like "xfrog-AG15-s2" → suffix "AG15-s2"; "sketchfab-rose-rugosa" → "rose-rugosa".
+        suffix = {g.id: g.slug.split("-", 1)[-1] if "-" in g.slug else g.slug for g in group}
+        # Two slugs can share a tail ("xfrog-rose", "sketchfab-rose"); those two take the full
+        # slug, which the schema keeps unique. Callers key rows by this label (/models matches
+        # coverage and BT rows on it), so a repeated label shows one generator's numbers on
+        # another's card.
+        tails = Counter(suffix.values())
+        labels = {g.id: suffix[g.id] if tails[suffix[g.id]] == 1 else g.slug for g in group}
+        if len(set(labels.values())) < len(group):
+            labels = {g.id: g.slug for g in group}  # a full slug equal to another's tail
         for g in group:
-            # slug like "xfrog-AG15-s2" → suffix "AG15-s2"; "sketchfab-rose-rugosa" → "rose-rugosa".
-            suffix = g.slug.split("-", 1)[-1] if "-" in g.slug else g.slug
-            out[g.id] = f"{name} · {suffix}"
+            out[g.id] = f"{name} · {labels[g.id]}"
     return out
 
 
@@ -769,7 +777,10 @@ def kingdom_leaderboard_rows(
     names = generator_display_names(db)
     rows = []
     for gid in players:
-        if result.n_games.get(gid, 0) <= 0:
+        # A count, as recompute_kingdom_scope caches it: the fit tallies games as floats (3.0),
+        # which the board printed as "3.0" and firm_status as "27.0 more votes".
+        n_games = int(result.n_games.get(gid, 0))
+        if n_games <= 0:
             continue  # only generators with an actual game in this kingdom appear
         gen = db.get(Generator, gid)
         rows.append(
@@ -782,7 +793,7 @@ def kingdom_leaderboard_rows(
                 "bt_score": round(result.scores.get(gid, 0.0), 1),
                 "bt_lower": round(result.lower.get(gid, 0.0), 1),
                 "bt_upper": round(result.upper.get(gid, 0.0), 1),
-                "n_games": result.n_games.get(gid, 0),
+                "n_games": n_games,
             }
         )
     return rows
@@ -1334,7 +1345,9 @@ def kingdom_judge_leaderboard_rows(
     names = generator_display_names(db)
     rows = []
     for gid in players:
-        if result.n_games.get(gid, 0) <= 0:
+        # A count, as recompute_kingdom_judge_scope caches it (see kingdom_leaderboard_rows).
+        n_games = int(result.n_games.get(gid, 0))
+        if n_games <= 0:
             continue  # only generators with an actual judge game in this kingdom appear
         gen = db.get(Generator, gid)
         rows.append(
@@ -1345,7 +1358,7 @@ def kingdom_judge_leaderboard_rows(
                 "bt_score": round(result.scores.get(gid, 0.0), 1),
                 "bt_lower": round(result.lower.get(gid, 0.0), 1),
                 "bt_upper": round(result.upper.get(gid, 0.0), 1),
-                "n_games": result.n_games.get(gid, 0),
+                "n_games": n_games,
             }
         )
     return rows
@@ -1375,21 +1388,24 @@ def tier_perceptual_ranking(
     if crit is None:
         return empty
 
-    # Cache signature: the ranking only changes when the relevant judge votes change. Cheap to
-    # compute (count + max id), so a repeat load returns the memoized result instantly.
-    sig = tuple(
-        db.execute(
+    # Cache signature: the ranking changes when the relevant judge votes change (count + max id)
+    # or when a task is re-tiered. Both are cheap to read, so a repeat load returns the memoized
+    # result instantly. The tier map used to be left out, and a task re-tiered by
+    # difficulty.set_task_difficulty kept its votes in the old tier until a judge vote landed.
+    tier_by_task = {td.task_id: td.tier for td in db.execute(select(TaskDifficulty)).scalars()}
+    sig = (
+        *db.execute(
             select(func.count(JudgeVote.id), func.max(JudgeVote.id)).where(
                 JudgeVote.criterion_id == crit.id, JudgeVote.view_condition == view_condition
             )
-        ).one()
+        ).one(),
+        tuple(sorted(tier_by_task.items())),
     )
     ckey = (criterion_slug, view_condition)
     hit = _perceptual_cache.get(ckey)
     if hit is not None and hit[0] == sig:
         return hit[1]
 
-    tier_by_task = {td.task_id: td.tier for td in db.execute(select(TaskDifficulty)).scalars()}
     excluded = mode_a_excluded_generator_ids(db)
     names = generator_display_names(db)
     # Batch what was an N+1 over every judge vote (~4 db.get each): output→generator and
@@ -1891,6 +1907,8 @@ def kingdom_scope_stats(db: Session, kingdom: str) -> dict | None:
 
         return {"tasks": tasks, "votes": votes, "updated": _relative_time(latest)}
     except Exception:
+        # None keeps the page up, as promised; the log says why its stats strip is gone.
+        logger.exception("kingdom %r: scope stats unavailable", kingdom)
         return None
 
 
@@ -1937,14 +1955,17 @@ def load_scopes(db: Session, judge_model: str | None = None) -> dict[int, dict]:
             continue
         # Valid JSON that is not a list ("null", "5", an object) reached is_assessable as the
         # parts set: a dict read as its keys, a number raised TypeError there. Same treatment.
-        if not isinstance(parts, list):
+        # So does a list holding a non-name (`["foliage", 3]`, `[["fruit"]]`): a nested list is
+        # unhashable in is_assessable's set().
+        if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
+            shape = type(parts).__name__ if not isinstance(parts, list) else "list with a non-name"
             logger.error(
-                "output %s: ModelScope.parts_json %r (judge %r) is a %s, not a list; "
-                "left unscoped until the row is repaired",
+                "output %s: ModelScope.parts_json %r (judge %r) is a %s, not a list of part "
+                "names; left unscoped until the row is repaired",
                 s.output_id,
                 s.parts_json,
                 s.judge_model,
-                type(parts).__name__,
+                shape,
             )
             continue
         scopes[s.output_id] = {"is_plant": bool(s.is_plant), "visible_parts": parts}
@@ -2428,7 +2449,8 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
             # must not crash it (tests/test_reference_image.py pins that). Skipping costs one
             # reference photo, never a wrong one: a photo is shown only if it parses AND is cleared.
             # A row that parses to a non-object ("[1]", "5") is malformed the same way; `.get` on
-            # it raised an AttributeError this skip did not catch, failing every such ballot.
+            # it raised an AttributeError this skip did not catch, failing every such ballot. An
+            # input_image that is not a string (a list or object) raised TypeError on `seen`.
             try:
                 meta = json.loads(o.meta_json or "{}") or {}
             except (ValueError, TypeError):
@@ -2436,6 +2458,8 @@ def reference_images_for_task(db: Session, task) -> list[dict]:
             if not isinstance(meta, dict):
                 continue
             img = meta.get("input_image")
+            if not isinstance(img, str):
+                continue
             if img and img not in seen and _image_name(img) in cleared_images:
                 seen.add(img)
                 out.append({"url": st.url_for(img), "credit": "reconstruction input photo"})

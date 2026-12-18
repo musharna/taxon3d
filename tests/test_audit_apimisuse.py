@@ -248,10 +248,6 @@ def test_register_output_twice_with_the_same_bytes_dedups(monkeypatch):
     assert len(rec.saved) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="register_output merges caller meta after its own sha256, so meta['sha256'] defeats dedup",
-)
 def test_register_output_dedup_cannot_be_overridden_by_caller_meta(monkeypatch):
     # A pipeline that forwards an upstream manifest's fields as `meta` (a source hash among
     # them) is ordinary use. The dedup key is the server's digest of the bytes; caller meta
@@ -534,10 +530,6 @@ def test_lod_route_serves_a_glbs_lod_and_404s_when_there_is_none():
     assert (r.status_code, r.json()) == (404, {"detail": "No LOD for this output"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mesh_lod.lod_path returns a non-GLB path unchanged, so the LOD route serves the full asset",
-)
 @pytest.mark.parametrize("ext", ["ply", "pdb"])
 def test_lod_route_does_not_serve_the_full_asset_of_a_non_glb(ext):
     from app import web_common

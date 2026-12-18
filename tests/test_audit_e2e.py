@@ -406,11 +406,6 @@ def test_python_client_drives_the_ingestion_api(env, tmp_path):
 # --------------------------------------------------------------------- reproduced bugs (xfail)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.register_output lets caller meta overwrite the computed sha256, so "
-    "re-posting identical bytes is not deduplicated",
-)
 def test_caller_meta_sha256_does_not_defeat_dedup(env):
     c, tag = env
     _cat, _cid, tid = _new_task(c, tag)
@@ -422,11 +417,6 @@ def test_caller_meta_sha256_does_not_defeat_dedup(env):
     assert (again["created"], again["id"]) == (False, first.json()["id"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.register_output lets caller meta set sha256, so new bytes are falsely "
-    "deduplicated against an unrelated output and silently dropped",
-)
 def test_caller_meta_sha256_cannot_make_new_bytes_vanish(env):
     c, tag = env
     _cat, _cid, tid = _new_task(c, tag)
@@ -499,11 +489,6 @@ def test_submitter_meta_cannot_advertise_a_missing_lod(env):
         assert lod is None or c.get(lod).status_code == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.generator_display_names disambiguates by the slug tail after the first '-', "
-    "so two same-named generators can still get one identical label",
-)
 def test_same_named_generators_get_distinct_display_names(env):
     c, tag = env
     cat, _cid, tid = _new_task(c, tag)

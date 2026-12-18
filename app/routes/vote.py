@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,6 +45,38 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+#: The widest id every supported engine can store. Primary keys are SQLAlchemy `Integer`, which is
+#: a 32-bit signed INTEGER on Postgres (production) and a 64-bit one on SQLite. A request id
+#: outside that range cannot name a row, and handing it to the driver raises (SQLite
+#: OverflowError, Postgres DataError) — a 500 where the route means "unknown".
+_ID_MIN, _ID_MAX = -(2**31), 2**31 - 1
+
+
+def _storable_id(value: int) -> bool:
+    return _ID_MIN <= value <= _ID_MAX
+
+
+def _get_by_request_id(db: Session, model, value: int):
+    """`db.get` for an id taken from a request: None, like any other miss, for one no row can
+    have."""
+    if not _storable_id(value):
+        return None
+    return db.get(model, value)
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Does an `If-None-Match` header match `etag`? RFC 9110 §13.1.2: the header is `*` or a
+    comma-separated list, and is compared WEAKLY, so `W/"x"` matches `"x"`. An `==` against the
+    whole header missed both forms, and a client or cache holding the mesh downloaded it again.
+    """
+    if not if_none_match:
+        return False
+    if if_none_match.strip() == "*":
+        return True
+    ours = etag.removeprefix("W/")
+    return any(tag.strip().removeprefix("W/") == ours for tag in if_none_match.split(","))
+
+
 def _default_criterion(db: Session) -> Criterion:
     crit = db.execute(select(Criterion).where(Criterion.slug == "overall")).scalars().first()
     if crit is None:
@@ -71,6 +103,10 @@ def _arena_lod_url(o: ModelOutput) -> str | None:
     A missing or unparseable flag yields None, so the ballot silently keeps today's behaviour of
     fetching the full mesh. That is the correct failure direction: the full mesh is always right,
     while a wrongly advertised LOD is a 404 in front of a voter.
+
+    Unparseable includes JSON that is not an object (an array, a string, a number): reading
+    `.get` off one raised AttributeError and 500'd the calibration and gold ballots, which serve
+    outputs without the vote pool's meta check.
     """
     if o.asset_format != "glb":
         return None
@@ -78,7 +114,7 @@ def _arena_lod_url(o: ModelOutput) -> str | None:
         meta = json.loads(o.meta_json or "{}") or {}
     except (ValueError, TypeError):
         return None
-    if not meta.get("lod"):
+    if not isinstance(meta, dict) or not meta.get("lod"):
         return None
     return f"/media/o/{o.id}.lod.glb"
 
@@ -662,7 +698,7 @@ def api_vote(
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
 
-    comparison = db.get(Comparison, vote_in.comparison_id)
+    comparison = _get_by_request_id(db, Comparison, vote_in.comparison_id)
     if comparison is None:
         raise HTTPException(404, "Unknown comparison")
     if comparison.session_id != sid:
@@ -741,7 +777,7 @@ def api_kvote(
         raise HTTPException(429, "Rate limit exceeded — slow down")
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
-    ballot = db.get(KBallot, kvote_in.ballot_id)
+    ballot = _get_by_request_id(db, KBallot, kvote_in.ballot_id)
     if ballot is None:
         raise HTTPException(404, "Unknown ballot")
     if ballot.session_id != sid:
@@ -751,6 +787,19 @@ def api_kvote(
     ids = _json.loads(ballot.output_ids_json)
     if kvote_in.best_output_id is not None and kvote_in.best_output_id not in ids:
         raise HTTPException(400, "best_output_id not among the shown outputs")
+    # Claim the ballot with one conditional UPDATE before expanding it. The `ballot.resolved`
+    # check above reads a row a concurrent request for the same ballot may resolve before this
+    # one writes; both then expanded it, and every relation counted twice. Unlike /api/vote there
+    # is no UNIQUE column to stop that, so the claim is the guard: whichever request's UPDATE
+    # matches the row first wins, and the other matches nothing.
+    claimed = db.execute(
+        update(KBallot)
+        .where(KBallot.id == ballot.id, KBallot.resolved.is_(False))
+        .values(resolved=True)
+    ).rowcount
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(409, "Ballot already resolved")
     service.resolve_kballot(db, ballot, kvote_in.best_output_id, sid)
     integrity.note_vote(db, sid)  # ONE rate-accounting per ballot, not per derived vote
     db.commit()
@@ -780,7 +829,7 @@ def api_flag(flag_in: FlagIn, request: Request, db: Session = Depends(get_db)):
     sid = request.state.session_id
     if not integrity.check_rate_limit(sid):
         raise HTTPException(429, "Rate limit exceeded — slow down")
-    if db.get(ModelOutput, flag_in.output_id) is None:
+    if _get_by_request_id(db, ModelOutput, flag_in.output_id) is None:
         raise HTTPException(404, "Unknown output")
     hidden, count = flags.record_flag(
         db, flag_in.output_id, sid, flag_in.reason, config.FLAG_HIDE_THRESHOLD
@@ -845,19 +894,21 @@ def media_asset_lod(
     only ever asks after `lod_url` appeared in its payload, so a 404 here means the bundle and the
     database disagree — which is worth surfacing, not smoothing over.
     """
-    o = db.get(ModelOutput, output_id)
+    o = _get_by_request_id(db, ModelOutput, output_id)
     # A withheld output answers exactly like one that never existed: these URLs are deliberately
     # opaque and output-scoped, so 403 would confirm the id is real.
     if o is None or _withheld(o, request.cookies.get(ADMIN_COOKIE)):
         raise HTTPException(404, "Unknown output")
     rel = mesh_lod.lod_path(o.asset_path)
-    if not storage.exists(rel):
+    # `lod_path` returns a path it cannot derive a companion for (a non-GLB) unchanged, so `rel`
+    # would be the full asset and this route would serve it: the fallback described above.
+    if rel == o.asset_path or not storage.exists(rel):
         raise HTTPException(404, "No LOD for this output")
     ctype = content_type_for(rel)
     if getattr(storage, "remote", False):
         body = storage.read(rel)
         etag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
-        if request.headers.get("if-none-match") == etag:
+        if _etag_matches(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers=_media_headers(etag))
         return Response(content=body, media_type=ctype, headers=_media_headers(etag))
     path = config.ASSET_DIR / rel
@@ -865,7 +916,7 @@ def media_asset_lod(
         raise HTTPException(404, "No LOD for this output")
     st = path.stat()
     etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
-    if request.headers.get("if-none-match") == etag:
+    if _etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=_media_headers(etag))
     return FileResponse(path, media_type=ctype, headers=_media_headers(etag))
 
@@ -881,7 +932,7 @@ def media_asset(
     file, so the anonymized arena never exposes the descriptive asset_path. Serves by output id;
     `ext` is cosmetic (helps 3D viewers). Streams through the app on remote (S3) storage so the
     object key — which can encode identity — is never revealed to the client either."""
-    o = db.get(ModelOutput, output_id)
+    o = _get_by_request_id(db, ModelOutput, output_id)
     if o is None or _withheld(o, request.cookies.get(ADMIN_COOKIE)):
         raise HTTPException(404, "Unknown output")
     ctype = content_type_for(o.asset_path)
@@ -891,7 +942,7 @@ def media_asset(
         # instead would keep matching after a re-export replaced the blob, and voters would hold
         # the superseded mesh until max-age expired.
         etag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
-        if request.headers.get("if-none-match") == etag:
+        if _etag_matches(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers=_media_headers(etag))
         return Response(content=body, media_type=ctype, headers=_media_headers(etag))
     path = config.ASSET_DIR / o.asset_path
@@ -902,6 +953,6 @@ def media_asset(
     # request to compute a digest would trade the bug for a worse one.
     st = path.stat()
     etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
-    if request.headers.get("if-none-match") == etag:
+    if _etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=_media_headers(etag))
     return FileResponse(path, media_type=ctype, headers=_media_headers(etag))

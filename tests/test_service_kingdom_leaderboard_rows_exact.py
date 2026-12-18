@@ -3,7 +3,7 @@
 Its tests rendered a kingdom page and read a row, so what the scope steps and the fit are asked
 for (the kingdom's category set, no category id, the bootstrap count, the ballot groups), the
 `n_games > 0` rule, every key of a row, each fallback for a generator with no display name or no
-row, and the raw `n_games` the fit returns could change unseen. The scope steps and the fit are
+row, and the `n_games` count taken from the fit could change unseen. The scope steps and the fit are
 recorders; each test compares the whole call log and the whole board.
 """
 
@@ -69,7 +69,7 @@ def test_the_whole_board_and_every_call(db, monkeypatch):
             "bt_score": 1012.3,
             "bt_lower": 1000.0,
             "bt_upper": 1024.9,
-            "n_games": 3.0,
+            "n_games": 3,
         },
         {
             "generator": "BETA",
@@ -91,7 +91,7 @@ def test_the_whole_board_and_every_call(db, monkeypatch):
             "bt_score": 0.0,
             "bt_lower": 0.0,
             "bt_upper": 0.0,
-            "n_games": 2.5,  # passed through as the fit returned it
+            "n_games": 2,  # a count, truncated as recompute_kingdom_scope caches it
         },
     ]
 
