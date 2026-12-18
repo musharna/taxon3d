@@ -6,6 +6,7 @@ vote-driven Rating.
 from __future__ import annotations
 
 import logging
+import math
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -55,8 +56,10 @@ def _get_or_create_metric(db: Session, output_id: int) -> Metric:
 def score_and_store(db: Session, output: ModelOutput, *, scorer=_default_scorer) -> Metric:
     """Score one output's GLB vs its task GT and upsert a Metric row (best-effort).
 
-    `scorer(glb_bytes, task_id) -> dict` is injectable so tests run without the live
-    microservice. A scorer/read failure stores status='error' and never raises.
+    `scorer(glb_bytes, species_slug) -> dict` is injectable so tests run without the live
+    microservice. A scorer/read failure, or a card holding a value no Metric column can
+    (non-finite, the wrong type, wider than its column), stores status='error' and never
+    raises.
 
     Ordering matters for concurrency: the (multi-second) scorer HTTP round-trip runs
     FIRST, with only read-only DB access (the species-slug lookup). The Metric row is
@@ -83,41 +86,110 @@ def score_and_store(db: Session, output: ModelOutput, *, scorer=_default_scorer)
         db.flush()
         return m
     try:
-        # Live §11 envelope: {task_id, bundle_version, metrics:{..., params:{...}}}. `metrics` is
-        # the block that holds the measurement: a card without one measured nothing, and storing
-        # it as ok counted it as scored and offered its null pins as the task's confounds.
-        if not isinstance(card.get("metrics"), dict):
-            raise ValueError(f"scorer card has no metrics block (keys: {sorted(card)})")
-        metrics = card["metrics"]
-        params = metrics.get("params") or {}
-        m.chamfer = metrics.get("chamfer")
-        # `chamfer` IS the ICP-matched min distance to the GT set (with matched_gt_index).
-        m.nearest_shape_distance = metrics.get("chamfer")
-        m.nearest_gt_idx = metrics.get("matched_gt_index")
-        m.fscore = metrics.get("fscore_at_tau")
-        m.tau = params.get("tau")
-        m.coverage = metrics.get("coverage")
-        # GT natural-variation band (gt-to-gt LOO) + within-variation verdict — the
-        # methodology's holistic measure: "is the recon within real conspecific shape
-        # variation?" (chamfer vs the P75 band), not just "is the number small?".
-        band = card.get("band") or {}
-        m.gt_band_lo = band.get("band_median")
-        m.gt_band_hi = band.get("band_p75")
-        wv = card.get("within_variation")
-        m.species_verdict = (
-            ("PASS" if wv else "FAIL") if wv is not None else metrics.get("species_verdict")
-        )
-        m.point_count = params.get("n_points")
-        m.icp_seed = params.get("seed")
-        m.scorer_version = str(params.get("metric") or "")
-        m.gt_version_hash = card.get("bundle_version") or ""  # D2 leakage pin (sha256)
-        m.status = "ok"
-        m.detail = ""
+        fields = _card_fields(card)
     except Exception as e:  # noqa: BLE001 — best-effort; capture and continue the batch
         m.status = "error"
         m.detail = str(e)
+    else:
+        for name, value in fields.items():
+            setattr(m, name, value)
+        m.status = "ok"
+        m.detail = ""
     db.flush()
     return m
+
+
+def _finite(where: str, v):
+    """A float column's value from the card: a finite real number, or None when absent.
+
+    A non-finite measure is no measurement (SQLite stores NaN as NULL, and /api/benchmark's
+    JSON refuses inf), and an object or a string would raise from the flush, outside the
+    best-effort capture, and take down the rescore_all batch with it."""
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        raise ValueError(f"scorer card {where} is not a finite number: {v!r}")
+    return v
+
+
+# Metric's count columns are `Integer`: 4 bytes on Postgres, which refuses a wider value at the
+# flush (SQLite stores any int, so a test database cannot show it).
+_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1
+
+
+def _integer(where: str, v):
+    """An integer column's value: an int, or a float holding one (JSON has one number type),
+    within the column's 4-byte range."""
+    if v is None:
+        return None
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise ValueError(f"scorer card {where} is not an integer: {v!r}")
+    if not _INT_MIN <= v <= _INT_MAX:
+        raise ValueError(f"scorer card {where} is outside the integer column's range: {v}")
+    return v
+
+
+def _text(where: str, v, column: str):
+    """A string column's value, refused when it is not a string or is wider than the column
+    (SQLite ignores VARCHAR widths; Postgres refuses the flush)."""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise ValueError(f"scorer card {where} is not a string: {v!r}")
+    width = Metric.__table__.c[column].type.length
+    if width is not None and len(v) > width:
+        raise ValueError(f"scorer card {where} is longer than its column ({len(v)} > {width})")
+    return v
+
+
+def _card_fields(card: dict) -> dict:
+    """Map a scorer card onto Metric columns, or raise naming the first field no column can
+    hold. Pure: the row is written only once the whole card has mapped, so a bad card never
+    leaves a row half-overwritten."""
+    # Live §11 envelope: {task_id, bundle_version, metrics:{..., params:{...}}}. `metrics` is
+    # the block that holds the measurement: a card without one measured nothing, and storing
+    # it as ok counted it as scored and offered its null pins as the task's confounds.
+    if not isinstance(card.get("metrics"), dict):
+        raise ValueError(f"scorer card has no metrics block (keys: {sorted(card)})")
+    metrics = card["metrics"]
+    params = metrics.get("params") or {}
+    chamfer = _finite("metrics.chamfer", metrics.get("chamfer"))
+    fields = {
+        "chamfer": chamfer,
+        # `chamfer` IS the ICP-matched min distance to the GT set (with matched_gt_index).
+        "nearest_shape_distance": chamfer,
+        "nearest_gt_idx": _integer("metrics.matched_gt_index", metrics.get("matched_gt_index")),
+        "fscore": _finite("metrics.fscore_at_tau", metrics.get("fscore_at_tau")),
+        "tau": _finite("metrics.params.tau", params.get("tau")),
+        "coverage": _finite("metrics.coverage", metrics.get("coverage")),
+    }
+    # GT natural-variation band (gt-to-gt LOO) + within-variation verdict — the
+    # methodology's holistic measure: "is the recon within real conspecific shape
+    # variation?" (chamfer vs the P75 band), not just "is the number small?".
+    band = card.get("band") or {}
+    fields["gt_band_lo"] = _finite("band.band_median", band.get("band_median"))
+    fields["gt_band_hi"] = _finite("band.band_p75", band.get("band_p75"))
+    wv = card.get("within_variation")
+    fields["species_verdict"] = (
+        ("PASS" if wv else "FAIL")
+        if wv is not None
+        else _text("metrics.species_verdict", metrics.get("species_verdict"), "species_verdict")
+    )
+    fields["point_count"] = _integer("metrics.params.n_points", params.get("n_points"))
+    fields["icp_seed"] = _integer("metrics.params.seed", params.get("seed"))
+    # A number names a metric as well as a string does (stored as its text); an object or a
+    # list does not, and str() would have pinned its repr as the version.
+    metric = params.get("metric") or ""
+    if isinstance(metric, (int, float)) and not isinstance(metric, bool):
+        metric = str(metric)
+    fields["scorer_version"] = _text("metrics.params.metric", metric, "scorer_version")
+    # D2 leakage pin (sha256).
+    fields["gt_version_hash"] = _text(
+        "bundle_version", card.get("bundle_version") or "", "gt_version_hash"
+    )
+    return fields
 
 
 def rescore_all(db: Session, *, scorer=_default_scorer) -> dict:
@@ -353,10 +425,18 @@ def _organ_summary(oms: list[OrganMetric]) -> dict:
     # attributes is NOT NULL and json.dumps'd by structure_service, so a parse failure is a corrupt
     # row; reading it as {} blanked the board's explain-detail without a word, and raising 500'd
     # the whole board. The cell's note names the output instead, and it is logged at ERROR.
+    # Valid JSON that is not an object reached the board's detail as-is; same treatment.
     try:
         attributes = json.loads(attrs_src.attributes or "{}") if attrs_src else {}
+        problem = (
+            None
+            if isinstance(attributes, dict)
+            else f"is a {type(attributes).__name__}, not an object"
+        )
     except ValueError as e:
-        msg = f"output {attrs_src.output_id}: OrganMetric.attributes is not valid JSON ({e})"
+        problem = f"is not valid JSON ({e})"
+    if problem is not None:
+        msg = f"output {attrs_src.output_id}: OrganMetric.attributes {problem}"
         logger.error("recon board organ cell: %s", msg)
         attributes = {}
         note = msg
@@ -399,6 +479,21 @@ def _spearman(a: list[float], b: list[float]) -> float | None:
     if x.std() == 0 or y.std() == 0:
         return None
     return round(float(np.corrcoef(x, y)[0, 1]), 3)
+
+
+def _rank_avg(values: list[float]) -> list[float]:
+    """1-based ranks of `values` (ascending), tied values sharing their average rank."""
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return ranks
 
 
 def agreement(db: Session, task_id: int) -> dict:
@@ -470,8 +565,12 @@ def agreement(db: Session, task_id: int) -> dict:
     )
     vote_rank = {e["generator_id"]: i + 1 for i, e in enumerate(with_bt)}
 
-    common = [e["generator_id"] for e in entries if e["generator_id"] in vote_rank]
-    sp = _spearman([metric_rank[g] for g in common], [vote_rank[g] for g in common])
+    common = [e for e in entries if e["generator_id"] in vote_rank]
+    # Spearman ranks the methods it correlates among themselves, ties at their average rank.
+    # metric_rank/vote_rank are display ranks: over different sets (a vote-less method between
+    # voted ones leaves a gap) and with ties broken by row order, which flipped the sign of an
+    # all-tied vote board with storage order.
+    sp = _spearman(_rank_avg([e["chamfer"] for e in common]), _rank_avg([-e["bt"] for e in common]))
 
     # Status states for the real-data shape (the page renders the right message):
     #   empty        — nothing scored yet (run /admin/rescore)

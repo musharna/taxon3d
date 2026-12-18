@@ -34,7 +34,9 @@ def tier_for_scores(scores: dict[str, int]) -> str:
         raise ValueError(f"unknown axis keys: {extra}")
     for a in AXES:
         v = scores[a]
-        if not isinstance(v, int) or v < 0 or v > 2:
+        # bool is an int subclass: without the explicit check True/False pass as 1/0 and
+        # the seed serializes them as JSON true/false in TaxonDifficulty.axis_scores.
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 2:
             raise ValueError(f"axis {a!r} score must be an int in 0..2, got {v!r}")
     total = sum(scores[a] for a in AXES)
     if total <= _EASY_MAX:

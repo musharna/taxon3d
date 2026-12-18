@@ -10,7 +10,7 @@ import argparse
 import hashlib
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -26,6 +26,7 @@ from app.models import (  # noqa: E402
     Completeness,
     Criterion,
     Generator,
+    KBallot,
     Task,
     ModelOutput,
     Comparison,
@@ -47,6 +48,12 @@ EXPORT_MODELS = [
     Generator,
     Task,
     ModelOutput,
+    # A comparison resolved from a 4-up ballot carries `ballot_id`, an FK to `kballot`. Without
+    # the ballot rows every such comparison referenced nothing, and an FK-enforcing import (the
+    # public Postgres instance) refused the whole bundle. Only ballots behind a shipped
+    # comparison travel, and their `best_output_id` is always that comparison's `output_a_id`
+    # (service.resolve_kballot), so it resolves too. Listed before Comparison: its parent.
+    KBallot,
     Comparison,
     Vote,
     Rating,
@@ -94,11 +101,13 @@ def _filtered_rows(db, inc: public_export.IncludeSet) -> dict[str, list[dict]]:
     all_out = inc.output_ids | inc.gold_output_ids
     # Pre-pass: a comparison ships only if its task AND BOTH referenced outputs are in the
     # bundle -- otherwise output_a_id/output_b_id would dangle (partial-generator promotion).
-    included_comparison_ids = {
-        c.id
+    included_comparisons = [
+        c
         for c in db.execute(select(Comparison)).scalars()
         if c.task_id in inc.task_ids and c.output_a_id in all_out and c.output_b_id in all_out
-    }
+    ]
+    included_comparison_ids = {c.id for c in included_comparisons}
+    included_ballot_ids = {c.ballot_id for c in included_comparisons if c.ballot_id is not None}
     # Referential completeness: gold decoy outputs belong to the "calibration" generator,
     # which a curator's generator_slugs allowlist won't include (resolve_include_ids adds
     # gold outputs to gold_output_ids via the GoldPair loop, not generator_ids). Every
@@ -117,6 +126,8 @@ def _filtered_rows(db, inc: public_export.IncludeSet) -> dict[str, list[dict]]:
             if name == "generator" and r.id not in gen_keep:
                 continue
             if name == "model_output" and r.id not in all_out:
+                continue
+            if name == "kballot" and r.id not in included_ballot_ids:
                 continue
             if name == "comparison" and r.id not in included_comparison_ids:
                 continue
@@ -158,6 +169,22 @@ class ReferenceLicenseError(RuntimeError):
     """A gallery photo cannot be redistributed under its license."""
 
 
+def _gallery_member(name) -> PurePosixPath | None:
+    """A manifest's `file` as a path inside its own gallery dir, or None if it names none.
+
+    The service serves `reference/gallery/<slug>/<file>`, so a `file` with a subfolder is a valid
+    key. A `file` that is absolute, climbs out with `..`, or is not already in normal form
+    (`./a.jpg`, `a//b.jpg`) is not one: joined onto the gallery dir unchecked it copied another
+    taxon's photo, one that taxon's own manifest withholds, into the bundle, past that gate.
+    """
+    if not isinstance(name, str) or not name:
+        return None
+    p = PurePosixPath(name)
+    if p.is_absolute() or ".." in p.parts or not p.parts or str(p) != name:
+        return None
+    return p
+
+
 def copy_reference_gallery(out: Path, posture: str) -> int:
     """Ship the CC species galleries into the bundle. Returns the photo count.
 
@@ -191,6 +218,13 @@ def copy_reference_gallery(out: Path, posture: str) -> int:
             items = json.loads(manifest_path.read_text())
         except ValueError as e:
             raise ReferenceLicenseError(f"unreadable gallery manifest for {slug}: {e}") from e
+        # Not a list is unreadable too, as `service._gallery_manifest` already treats it. Iterated
+        # anyway, `null` died with a bare TypeError naming no slug, and an object iterated its
+        # KEYS, kept none, and shipped an empty manifest as though the taxon had no gallery.
+        if not isinstance(items, list):
+            raise ReferenceLicenseError(
+                f"unreadable gallery manifest for {slug}: a {type(items).__name__}, not a list"
+            )
         # Judged-and-passed, matching `service.reference_images_for_task` exactly. This used to
         # read `i.get("passed_qa", True)` — default-true, so an unjudged photo shipped as though
         # it had been approved.
@@ -219,10 +253,21 @@ def copy_reference_gallery(out: Path, posture: str) -> int:
         dst.mkdir(parents=True, exist_ok=True)
         shipped = []
         for i in keep:
-            f = manifest_path.parent / str(i.get("file", ""))
-            if not i.get("file") or not f.is_file():
+            rel = _gallery_member(i.get("file"))
+            if rel is None:
+                if i.get("file"):
+                    print(
+                        f"  gallery {slug}: not shipping {i.get('file')!r}, which names no "
+                        "file inside this gallery",
+                        file=sys.stderr,
+                    )
                 continue
-            (dst / i["file"]).write_bytes(f.read_bytes())
+            f = manifest_path.parent / rel
+            if not f.is_file():
+                continue
+            target = dst / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(f.read_bytes())
             shipped.append(i)
             n += 1
         (dst / "manifest.json").write_text(json.dumps(shipped, indent=1))
@@ -341,6 +386,10 @@ def _stamp_lod(row: dict) -> None:
         meta = json.loads(row.get("meta_json") or "{}") or {}
     except (ValueError, TypeError):
         meta = {}
+    # Valid JSON that is not an object (`[1]`, `5`, `"x"`, `true`) is no more a provenance bag than
+    # unparseable text is, and indexing it raised TypeError mid-export.
+    if not isinstance(meta, dict):
+        meta = {}
     meta["lod"] = True
     row["meta_json"] = json.dumps(meta)
 
@@ -432,7 +481,14 @@ def _stage_assets(
         # check not existed, a JSON document would have shipped under a .glb name and reached
         # voters as a mesh that never loads.
         tmp = dst.with_name(dst.stem + ".tmpdraco.glb")
-        res = mesh_compress.compress_glb(dst, tmp, node=node, cli_entry=cli)
+        # gltf-transform can write part of its output and then fail. The failure still ends the
+        # export, but the half-written temp file must not stay under `assets/`: the importer
+        # uploads every file it finds there.
+        try:
+            res = mesh_compress.compress_glb(dst, tmp, node=node, cli_entry=cli)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         if res.kept:
             tmp.replace(dst)
             stats["compressed"] += 1
@@ -460,6 +516,10 @@ def _stage_assets(
                 # toolchain regression would announce itself.
                 stats["lod_refused"] += 1
                 print(f"  LOD refused for {rel}: {e}", file=sys.stderr)
+            except BaseException:
+                # Any other failure ends the export; a partial companion must not ship with it.
+                lod_dst.unlink(missing_ok=True)
+                raise
             else:
                 if tier is None:
                     stats["lod_not_worth_it"] += 1

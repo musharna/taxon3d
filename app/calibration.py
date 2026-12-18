@@ -9,6 +9,7 @@ Spearman rank correlation between human and VLM BT scores."""
 from __future__ import annotations
 
 import itertools
+import logging
 import random
 
 from sqlalchemy import select
@@ -18,11 +19,20 @@ from .models import CalibrationPair, Criterion, Task
 
 STUDY_CRITERIA = ["overall", "visual_quality", "structural_accuracy"]
 
+#: Every value a human `Vote.winner` or a `JudgeVote.winner` may hold (see app/models.py).
+WINNERS = frozenset({"a", "b", "tie", "bad"})
+
+log = logging.getLogger(__name__)
+
 
 def _all_pairs_by_task(db) -> list[tuple[int, int, int]]:
-    """Every distinct (task_id, lo_output_id, hi_output_id) over active tasks."""
+    """Every distinct (task_id, lo_output_id, hi_output_id) over active tasks, in task-id order.
+
+    The order is part of the contract: `build_calibration_set` shuffles this list with a seeded
+    RNG, so an engine-chosen row order (SQLite's rowid order is not a promise, and Postgres
+    gives none) would make the same seed draw a different set."""
     pairs: list[tuple[int, int, int]] = []
-    tasks = db.execute(select(Task).where(Task.active.is_(True))).scalars().all()
+    tasks = db.execute(select(Task).where(Task.active.is_(True)).order_by(Task.id)).scalars().all()
     for task in tasks:
         outs = sorted(o.id for o in _real_outputs(task))
         for a, b in itertools.combinations(outs, 2):
@@ -37,9 +47,17 @@ def build_calibration_set(
     seed: int = 12345,
     replace: bool = True,
 ) -> dict:
-    """Insert a stratified CalibrationPair sample. Deterministic for a given seed."""
+    """Insert a stratified CalibrationPair sample. Deterministic for a given seed.
+
+    A slug listed twice is drawn once. With `replace=False` the rows already there are kept and
+    a drawn pair that one of them already holds under the same criterion (in either slot order)
+    is skipped, so `created` and `per_criterion` count only the rows this call inserted.
+    A negative `n_per_criterion` is a ValueError, raised before anything is deleted."""
+    if n_per_criterion < 0:
+        raise ValueError(f"n_per_criterion must be >= 0, got {n_per_criterion!r}")
     if criteria_slugs is None:  # [] means "select nothing"; only None means defaults
         criteria_slugs = STUDY_CRITERIA
+    criteria_slugs = list(dict.fromkeys(criteria_slugs))  # drop repeats, keep first order
     if replace:
         db.query(CalibrationPair).delete()
         db.flush()
@@ -57,7 +75,17 @@ def build_calibration_set(
             continue
         # By design every criterion draws the SAME pair slice (differentiated only by
         # criterion_id) — a calibration study judges identical pairs under each criterion.
-        chosen = universe[:n_per_criterion]
+        kept = {
+            (cp.task_id, frozenset((cp.output_a_id, cp.output_b_id)))
+            for cp in db.execute(
+                select(CalibrationPair).where(CalibrationPair.criterion_id == crit.id)
+            ).scalars()
+        }
+        chosen = [
+            (task_id, a, b)
+            for task_id, a, b in universe[:n_per_criterion]
+            if (task_id, frozenset((a, b))) not in kept
+        ]
         for task_id, a, b in chosen:
             db.add(
                 CalibrationPair(task_id=task_id, output_a_id=a, output_b_id=b, criterion_id=crit.id)
@@ -94,7 +122,13 @@ def cohens_kappa(labels_a: list[str], labels_b: list[str]) -> float | None:
 
 
 def canonical_label(winner: str, out_a_id: int, out_b_id: int) -> str:
-    """Map a slot vote to an order-independent label vs (lower_id, higher_id)."""
+    """Map a slot vote to an order-independent label vs (lower_id, higher_id).
+
+    A winner outside {a, b, tie, bad} is a ValueError: read as slot b it would count as a
+    real "second" in every kappa and flip rate built on it."""
+    # isinstance first: `in` hashes its operand, so a list or dict winner would raise TypeError.
+    if not isinstance(winner, str) or winner not in WINNERS:
+        raise ValueError(f"unknown winner {winner!r}; expected one of {sorted(WINNERS)}")
     if winner == "tie":
         return "tie"
     if winner == "bad":
@@ -141,7 +175,6 @@ def human_vs_judge_kappa(db, criterion_id: int, view_condition: str) -> dict:
     h_labels: list[str] = []
     j_labels: list[str] = []
     for cp in pairs:
-        h = _human_label_for_pair(db, cp)
         lo, hi = sorted((cp.output_a_id, cp.output_b_id))
         jv = (
             db.execute(
@@ -155,9 +188,16 @@ def human_vs_judge_kappa(db, criterion_id: int, view_condition: str) -> dict:
             .scalars()
             .first()
         )
-        if h is None or jv is None:
+        try:
+            h = _human_label_for_pair(db, cp)
+            j = None if jv is None else canonical_label(jv.winner, jv.output_a_id, jv.output_b_id)
+        except ValueError as e:
+            # One corrupt vote must not take the whole criterion's kappa down: skip this pair,
+            # name it, and score the rest.
+            log.error("calibration pair %s skipped in human_vs_judge_kappa: %s", cp.id, e)
             continue
-        j = canonical_label(jv.winner, jv.output_a_id, jv.output_b_id)
+        if h is None or j is None:
+            continue
         if h == "bad" or j == "bad":
             continue
         h_labels.append(h)
@@ -186,8 +226,13 @@ def judge_self_consistency(db, criterion_id: int, view_condition: str) -> dict:
     for grp in by_group.values():
         if len(grp) != 2:
             continue
+        try:
+            labels = {canonical_label(v.winner, v.output_a_id, v.output_b_id) for v in grp}
+        except ValueError as e:
+            # Scoped to this swap group: the rest of the criterion's groups are still scored.
+            log.error("swap group %s skipped in judge_self_consistency: %s", grp[0].swap_group, e)
+            continue
         groups += 1
-        labels = {canonical_label(v.winner, v.output_a_id, v.output_b_id) for v in grp}
         # A flip = the two canonical labels differ.
         if len(labels) > 1:
             flips += 1

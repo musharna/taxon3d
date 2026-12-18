@@ -39,7 +39,7 @@ def test_an_existing_cli_with_node_is_ready(monkeypatch, tmp_path):
     cli.write_text("")
     monkeypatch.setenv("BIO3D_GLTF_TRANSFORM_CLI", str(cli))
     monkeypatch.setenv("BIO3D_NODE_BIN", "/opt/n/node")
-    seen = _detect(monkeypatch, 18)
+    seen = _detect(monkeypatch, 20)
     assert mesh_compress.toolchain_ready() is True
     assert seen == ["/opt/n/node"]
 

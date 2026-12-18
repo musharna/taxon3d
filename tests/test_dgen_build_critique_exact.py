@@ -52,10 +52,11 @@ def test_nothing_to_fix_is_empty_and_ok_status_adds_no_line():
     )
 
 
-def test_run_error_is_cut_to_1500_chars_and_none_reads_as_empty():
-    err = "x" * 1499 + "yz" + "q" * 100
+def test_run_error_is_cut_to_its_last_1500_chars_and_none_reads_as_empty():
+    # the tail is kept: a Blender traceback ends with the exception (see repair_prompt)
+    err = "q" * 100 + "zy" + "x" * 1499
     assert build_critique([], TRAITS, COMPLETE, "error", err) == (
-        "The script failed to run (status: error). Fix this error:\n" + "x" * 1499 + "y"
+        "The script failed to run (status: error). Fix this error:\n" + "y" + "x" * 1499
     )
     assert build_critique([], TRAITS, COMPLETE, "error", None) == (
         "The script failed to run (status: error). Fix this error:\n"

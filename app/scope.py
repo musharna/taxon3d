@@ -136,7 +136,8 @@ def build_scope_messages(species: str, prompt: str, sheet_b64: str) -> list[dict
 
 def parse_scope(response) -> dict:
     """Extract {is_plant, visible_parts, rationale} from the forced record_scope tool_use.
-    Unknown parts (outside SCOPE_PARTS) are dropped; parts are deduped + sorted."""
+    Unknown parts (outside SCOPE_PARTS) are dropped; parts are deduped + sorted. An omitted
+    is_plant reads as a plant; one that is present but not a JSON boolean raises ValueError."""
     for block in getattr(response, "content", []):
         if (
             getattr(block, "type", None) == "tool_use"
@@ -146,8 +147,16 @@ def parse_scope(response) -> dict:
             parts = [
                 p for p in list_field(data, "visible_parts", "record_scope") if p in SCOPE_PARTS
             ]
+            # bool() read the classifier's answer by truthiness: the string "false" came back
+            # True (junk scored as a plant) and a null came back False (a plant dropped as
+            # junk), and scope_judge stores the result and never asks about that model again.
+            is_plant = data.get("is_plant", True)
+            if not isinstance(is_plant, bool):
+                raise ValueError(
+                    f"record_scope: 'is_plant' is {type(is_plant).__name__}, not a boolean"
+                )
             return {
-                "is_plant": bool(data.get("is_plant", True)),
+                "is_plant": is_plant,
                 "visible_parts": sorted(set(parts)),
                 "rationale": data.get("rationale", ""),
             }

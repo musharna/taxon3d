@@ -106,7 +106,7 @@ def test_promotes_the_round_with_every_row_exact(db, tmp_path):
     ) == (
         task_id,
         gen.id,
-        f"dgen/openrouter-google-gemini-x-dgen_{task_id}.glb",
+        f"dgen/openrouter-google-gemini-x-dgen_{task_id}_run{run_id}.glb",
         "glb",
         "commissioned",
         "google/Gemini X (D-Gen r2)",
@@ -114,7 +114,7 @@ def test_promotes_the_round_with_every_row_exact(db, tmp_path):
             {"model_id": "google/Gemini X", "round": 2, "fidelity": 0.75, "dgen_run_id": run_id}
         ),
     )
-    copied = asset_dir / "dgen" / f"openrouter-google-gemini-x-dgen_{task_id}.glb"
+    copied = asset_dir / "dgen" / f"openrouter-google-gemini-x-dgen_{task_id}_run{run_id}.glb"
     assert copied.read_bytes() == b"GLB-BYTES"
 
     rows = db.query(TraitVerdict).order_by(TraitVerdict.id).all()
@@ -164,7 +164,7 @@ def test_promotes_the_round_with_every_row_exact(db, tmp_path):
 
 
 def test_an_empty_score_writes_defaults_and_an_existing_dgen_dir_is_reused(db, tmp_path):
-    task_id, _run_id, it, _rubric = _seed(db)
+    task_id, run_id, it, _rubric = _seed(db)
     (tmp_path / "assets" / "dgen").mkdir(parents=True)
     oid = ingest_best(
         db,
@@ -184,7 +184,8 @@ def test_an_empty_score_writes_defaults_and_an_existing_dgen_dir_is_reused(db, t
         None,
         json.dumps({"organs_present": [], "note": "dgen-best"}),
     )
-    assert (tmp_path / "assets" / "dgen" / f"openrouter-m-dgen_{task_id}.glb").read_bytes() == b"X"
+    glb = tmp_path / "assets" / "dgen" / f"openrouter-m-dgen_{task_id}_run{run_id}.glb"
+    assert glb.read_bytes() == b"X"
 
 
 def test_no_rubric_for_the_task_is_refused_by_name(db, tmp_path):

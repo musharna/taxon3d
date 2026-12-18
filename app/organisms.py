@@ -49,6 +49,17 @@ def gallery_slug(slug: str) -> str:
     return slug.replace("-", "_")
 
 
+def _organism_slug(title: str) -> str | None:
+    """The page a task belongs to, or None when its title names no organism.
+
+    The one membership rule for both `organism_index` and `build_organism`. Each used to apply
+    its own: the index skipped a title with nothing before its em dash, while the page builder
+    matched it under the slug "", so a page existed that the hub and the sitemap say does not.
+    """
+    binomial = binomial_of_title(title)
+    return url_slug(binomial) if binomial else None
+
+
 def _active_tasks(db: Session) -> list[Task]:
     """The live corpus, with everything both callers walk already loaded.
 
@@ -78,16 +89,15 @@ def organism_index(db: Session) -> list[dict]:
     """
     by_slug: dict[str, dict] = {}
     for task in _active_tasks(db):
-        binomial = binomial_of_title(task.title)
-        if not binomial:
+        slug = _organism_slug(task.title)
+        if slug is None:
             continue
-        slug = url_slug(binomial)
         cat = task.category
         entry = by_slug.setdefault(
             slug,
             {
                 "slug": slug,
-                "binomial": binomial,
+                "binomial": binomial_of_title(task.title),
                 "kingdom": kingdoms.KINGDOM_OF.get(cat.slug, "all") if cat else "all",
                 "n_tasks": 0,
                 "n_outputs": 0,
@@ -107,7 +117,7 @@ def build_organism(db: Session, slug: str) -> dict | None:
     None rather than an empty page on purpose: an organism with no task has nothing to say, and
     a thin auto-generated page is worse than a 404 both for a reader and for a crawler.
     """
-    tasks = [t for t in _active_tasks(db) if url_slug(binomial_of_title(t.title)) == slug]
+    tasks = [t for t in _active_tasks(db) if _organism_slug(t.title) == slug]
     if not tasks:
         return None
 

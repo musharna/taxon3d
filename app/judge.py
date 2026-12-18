@@ -94,7 +94,17 @@ def parse_verdict(response) -> tuple[str, str]:
             # membership test itself instead of reaching this ValueError.
             if not isinstance(winner, str) or winner not in _VALID:
                 raise ValueError(f"invalid winner: {winner!r}")
-            return winner, data.get("rationale", "")
+            # JudgeVote.rationale is a NOT NULL text column: an absent or null rationale is
+            # none given; any other non-string (a `true` was stored as the text "1") is a bad
+            # response, as in traits.parse_traits.
+            rationale = data.get("rationale")
+            if rationale is None:
+                rationale = ""
+            elif not isinstance(rationale, str):
+                raise ValueError(
+                    f"record_verdict: rationale is {type(rationale).__name__}, not a string"
+                )
+            return winner, rationale
     raise ValueError("no record_verdict tool_use block in response")
 
 
