@@ -81,6 +81,29 @@ def test_a_shell_block_before_the_script_is_not_where_the_script_is_read_from():
     assert commission.extract_script(text) == _SCRIPT
 
 
+@pytest.mark.parametrize("tag", ["python", "py", "Python3"])
+def test_a_truncated_python_block_wins_over_a_closed_shell_block_before_it(tag):
+    """The review gate's repro (PR #317 round 1): a closed ```bash block, then the real script
+    cut off at max_tokens before its closing fence. The closed-block fallback returned the bash
+    line as the script, so Blender failed on line 1 and the model scored script_error."""
+    text = (
+        "Install deps first:\n```bash\npip install nothing\n```\n"
+        f"Now the actual script:\n```{tag}\n{_SCRIPT}\n"
+    )
+    assert commission.extract_script(text) == _SCRIPT
+
+
+def test_a_truncated_untagged_block_wins_over_a_closed_shell_block_before_it():
+    text = f"```bash\npip install nothing\n```\nthen\n```\n{_SCRIPT}\n"
+    assert commission.extract_script(text) == _SCRIPT
+
+
+def test_a_lone_closed_block_of_another_tag_is_still_read():
+    """Positive control: with nothing else to go on, a closed block of any tag is the script
+    (a model that labels its bpy code ```bpy), not the whole reply with its fences."""
+    assert commission.extract_script(f"Here:\n```bpy\n{_SCRIPT}\n```\nDone.") == _SCRIPT
+
+
 def test_with_no_python_tag_the_first_untagged_block_is_the_script():
     text = f"```bash\necho ready\n```\nand\n```\n{_SCRIPT}\n```\n"
     assert commission.extract_script(text) == _SCRIPT

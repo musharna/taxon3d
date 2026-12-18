@@ -540,9 +540,12 @@ def run_with_repair(
 # A fence tagged as Python, in any of the spellings models use (```py, ```Python, ```python3),
 # optionally followed by an info string, and a CRLF line end. Only `python` with LF used to count,
 # so ```py was read as no fence at all and its tag line was handed to Blender as line 1.
-_PY_FENCE = re.compile(
-    r"```[ \t]*(?:python|py)3?(?:[ \t][^\n]*)?\r?\n(.*?)```", re.DOTALL | re.IGNORECASE
-)
+_PY_OPENER = r"```[ \t]*(?:python|py)3?(?:[ \t][^\n]*)?\r?\n"
+_PY_FENCE = re.compile(_PY_OPENER + r"(.*?)```", re.DOTALL | re.IGNORECASE)
+# A Python opener with no closing fence after it: the script, cut off at max_tokens. It must be
+# looked for BEFORE any other closed block, or a closed ```bash snippet earlier in the reply is
+# returned as the script (the review gate's repro on #317).
+_PY_OPEN = re.compile(_PY_OPENER + r"(.*)", re.DOTALL | re.IGNORECASE)
 # Any closed block (tag captured) and any unclosed opener. A tag never holds whitespace or a
 # backtick, so a closing fence is never read as the opening of the next block.
 _ANY_FENCE = re.compile(r"```[ \t]*([^\s`]*)[^\n`]*\n(.*?)```", re.DOTALL)
@@ -553,11 +556,13 @@ _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 def extract_script(text: str) -> str:
     """Pull the Python script out of a chat completion.
 
-    Prefer a CLOSED block fenced as Python (```python, ```py, ```Python3, CRLF or LF); then the
-    first closed block with no tag; then the first closed block of any tag. If the model opened a
-    fence but never closed it (truncation / unterminated output), still strip the opening fence
-    line and take the rest — otherwise the literal fence line lands in the script and it dies on
-    line 1. With no fence at all, the whole reply is the script.
+    In order: a CLOSED block fenced as Python (```python, ```py, ```Python3, CRLF or LF); a
+    Python opener the model never closed (truncation), taking the rest of the reply; the first
+    closed block with no tag; an opener left unclosed after the last closed block; the first
+    closed block of any tag; and with no fence at all, the whole reply. An unclosed opener has
+    its fence line stripped — otherwise the literal fence line lands in the script and it dies on
+    line 1. A closed block of another language (```bash) is the script only when nothing
+    Python-shaped follows it.
 
     A lone surrogate (half of a pair split by truncation, decoded from a JSON escape) becomes
     U+FFFD: it cannot be encoded as UTF-8, so it would fail the script's write to the sandbox and
@@ -565,16 +570,18 @@ def extract_script(text: str) -> str:
     if not text:
         return ""
     text = _LONE_SURROGATE.sub("\ufffd", text)
-    m = _PY_FENCE.search(text)
+    m = _PY_FENCE.search(text) or _PY_OPEN.search(text)
     if m:
         return m.group(1).strip()
     blocks = list(_ANY_FENCE.finditer(text))
+    untagged = [b for b in blocks if not b.group(1)]
+    if untagged:
+        return untagged[0].group(2).strip()
+    unclosed = _OPEN_FENCE.search(text, blocks[-1].end() if blocks else 0)
+    if unclosed:
+        return unclosed.group(1).strip()
     if blocks:
-        untagged = [b for b in blocks if not b.group(1)]
-        return (untagged or blocks)[0].group(2).strip()
-    m2 = _OPEN_FENCE.search(text)
-    if m2:
-        return m2.group(1).strip()
+        return blocks[0].group(2).strip()
     return text.strip()
 
 

@@ -102,6 +102,21 @@ def test_a_python_fence_wins_over_any_block_before_it(other, junk, body, tag):
 
 
 @FAST
+@given(
+    others=st.lists(
+        st.tuples(st.sampled_from(["bash", "sh", "text", "json", ""]), _BODY), max_size=3
+    ),
+    tag=_PY_TAG,
+    body=_BODY,
+)
+def test_a_truncated_python_block_wins_over_every_closed_block_before_it(others, tag, body):
+    """The review gate's #317 finding, generalized: any closed blocks (untagged included), then
+    the real script cut off before its closing fence."""
+    before = "".join(f"```{t}\n{junk}\n```\nnext\n" for t, junk in others)
+    assert commission.extract_script(f"{before}```{tag}\n{body}") == body
+
+
+@FAST
 @given(tag=_PY_TAG | st.just(""), body=_BODY)
 def test_an_unclosed_fence_is_stripped_and_the_rest_is_the_script(tag, body):
     assert commission.extract_script(f"```{tag}\n{body}") == body
