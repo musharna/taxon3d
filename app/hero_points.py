@@ -46,7 +46,12 @@ def _parse_glb(data: bytes) -> tuple[dict, bytes]:
     if magic != 0x46546C67:  # "glTF"
         raise ValueError("not a GLB file")
     clen, _ctype = struct.unpack("<II", data[12:20])
-    js = json.loads(data[20 : 20 + clen])
+    try:
+        js = json.loads(data[20 : 20 + clen])
+    except RecursionError:
+        # json's other failures are already a ValueError (JSONDecodeError, UnicodeDecodeError);
+        # nesting past the interpreter's depth is the one that is not.
+        raise MalformedGLB("malformed GLB: glTF JSON chunk is nested too deeply") from None
     document(js)
     rest = data[20 + clen :]
     _need(len(rest) >= 8, "no BIN chunk header")
@@ -95,13 +100,25 @@ def _accessor(js: dict, binb: bytes, idx: int) -> np.ndarray:
     return arr.reshape(count, nc).astype(np.float64)
 
 
+def _positions(js: dict, binb: bytes, idx) -> np.ndarray:
+    """A POSITION accessor as (count, 3): its first three columns. glTF makes POSITION a
+    VEC3; a wider one keeps its first three, and a narrower one cannot be widened, so it is
+    refused here rather than handed on as a (count, 1) or (count, 2) array."""
+    arr = _accessor(js, binb, idx)
+    _need(
+        arr.shape[1] >= 3,
+        f"accessors[{idx}] holds POSITION as {js['accessors'][idx]['type']}, not VEC3",
+    )
+    return arr[:, :3]
+
+
 def points_arrays(data: bytes) -> np.ndarray:
     """Vertex positions of a POINTS-mode GLB (a baked GT scan)."""
     js, binb = _parse_glb(data)
     out = []
     for pr in _meshes(js):
         if "POSITION" in pr.get("attributes", {}):
-            out.append(_accessor(js, binb, pr["attributes"]["POSITION"])[:, :3])
+            out.append(_positions(js, binb, pr["attributes"]["POSITION"]))
     if not out:
         raise ValueError("no POSITION data in GLB")
     return np.concatenate(out, 0)
@@ -114,7 +131,7 @@ def mesh_arrays(data: bytes) -> tuple[np.ndarray, np.ndarray]:
     for pr in _meshes(js):
         if pr.get("mode", 4) != 4 or "POSITION" not in pr.get("attributes", {}):
             continue
-        P = _accessor(js, binb, pr["attributes"]["POSITION"])[:, :3]
+        P = _positions(js, binb, pr["attributes"]["POSITION"])
         if "indices" in pr:
             idx = _accessor(js, binb, pr["indices"]).astype(int).ravel()
         else:
@@ -184,16 +201,24 @@ def largest_component(pts: np.ndarray, eps_mult: float = 6.0, min_size: int = 50
     """Keep only the largest spatially-connected component (points within eps of a neighbour,
     eps = eps_mult * median nearest-neighbour spacing). Isolates a single specimen from a
     multi-object reconstruction — e.g. the central mature mushroom out of a fly-agaric cluster.
-    Returns `pts` unchanged if it's too small or forms one component already."""
+    Returns `pts` unchanged if it's too small or forms one component already.
+
+    The spacing is measured between *distinct* positions: a point's exact twin (a mesh vertex
+    split at a seam, a repeated scan return) is not its neighbour in any sense that sizes a
+    gap, and a cloud where most points have one would otherwise get eps 0 and fall apart
+    into its twin pairs."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
 
     if len(pts) < min_size:
         return pts
-    tree = cKDTree(pts)
-    d, _ = tree.query(pts, k=2)
+    distinct = np.unique(pts, axis=0)
+    if len(distinct) < 2:
+        return pts  # one repeated position: one component
+    d, _ = cKDTree(distinct).query(distinct, k=2)
     eps = float(np.median(d[:, 1])) * eps_mult
+    tree = cKDTree(pts)
     pairs = np.array(list(tree.query_pairs(eps)))
     if len(pairs) == 0:
         return pts

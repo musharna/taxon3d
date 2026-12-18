@@ -219,7 +219,8 @@ def test_no_procedural_generator_is_empty_beside_one_that_is_listed(db):
     ]
 
 
-@pytest.mark.parametrize("stats", ["not json", '{"vertices": "many"}'])
+# The last three are valid JSON that is not an object: `.get` raised an uncaught AttributeError.
+@pytest.mark.parametrize("stats", ["not json", '{"vertices": "many"}', "null", "[]", "5"])
 def test_an_unreadable_mesh_stats_json_is_that_rows_error(db, stats, caplog):
     """It used to be left out of the vertex median without a word, so the board's median was
     taken over fewer meshes than it said it was. Raising instead 500'd the whole board. The

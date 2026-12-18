@@ -283,3 +283,287 @@ def test_rerun_is_idempotent(tmp_path):
     assert summary["model_output"] == 0
     with sqlite3.connect(dst) as c:
         assert c.execute("SELECT COUNT(*) FROM model_output").fetchone()[0] == 1
+
+
+# --------------------------------------------------------------------------------------------
+# 2026-12-15 correctness review. Each test below was seen to FAIL on the unfixed module; each
+# has a positive control beside it showing the valid path still promotes.
+
+
+def _pair(tmp_path, seed_src=_seed_source):
+    src, dst = _fresh_db(tmp_path / "src.db"), _fresh_db(tmp_path / "dst.db")
+    with sqlite3.connect(src) as c:
+        seed_src(c)
+    with sqlite3.connect(dst) as c:
+        _seed_common(c)
+        c.commit()
+    return src, dst
+
+
+def _dump(path):
+    """Every row of every table, so a test can say 'the target did not change at all'."""
+    con = sqlite3.connect(path)
+    try:
+        tables = [
+            r[0]
+            for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        ]
+        return {t: sorted(map(repr, con.execute(f'SELECT * FROM "{t}"'))) for t in tables}
+    finally:
+        con.close()
+
+
+def test_slug_already_in_target_under_another_id_fails_loud(tmp_path):
+    """The target already holds `fal:new`, but as generator 12, and its id 85 is a DIFFERENT
+    generator. The old code saw the slug, skipped the generator, and inserted the outputs with
+    generator_id=85 — silently crediting another model with them."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(dst) as c:
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (12,'fal:new','New','','model',0,'image_recon')"
+        )
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (85,'someone-else','X','','model',0,'image_recon')"
+        )
+        c.commit()
+    before = _dump(dst)
+
+    for apply in (False, True):  # the dry-run must surface it too
+        with pytest.raises(PromoteError, match=r"'fal:new'.*12.*85"):
+            promote(src, dst, ["fal:new"], apply=apply)
+    assert _dump(dst) == before
+
+
+def test_generator_id_taken_by_another_slug_fails_loud_even_on_dry_run(tmp_path):
+    """Target id 85 belongs to a different slug. The old dry-run reported a clean promote and
+    --apply then died with a raw sqlite3.IntegrityError, not the PromoteError it promises."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(dst) as c:
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (85,'squatter','S','','model',0,'image_recon')"
+        )
+        c.commit()
+    before = _dump(dst)
+
+    for apply in (False, True):
+        with pytest.raises(PromoteError, match=r"'fal:new'.*85.*'squatter'"):
+            promote(src, dst, ["fal:new"], apply=apply)
+    assert _dump(dst) == before
+
+
+def test_generator_already_in_target_under_same_id_gets_its_new_outputs(tmp_path):
+    """Positive control for the two above: the generator was promoted before (same id, same
+    slug) and has a new output since — that output is promoted onto the existing generator."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(dst) as c:
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (85,'fal:new','New','','model',0,'image_recon')"
+        )
+        c.commit()
+
+    summary = promote(src, dst, ["fal:new"], apply=True)
+
+    assert summary["generators"] == 0 and summary["model_output"] == 1
+    with sqlite3.connect(dst) as c:
+        assert c.execute("SELECT generator_id FROM model_output WHERE id=581").fetchone() == (85,)
+        assert c.execute("SELECT COUNT(*) FROM generator").fetchone()[0] == 1
+
+
+def _add_attempt(con, *, id, task_id=1, model_id="m", generator_id=85, output_id=None):
+    con.execute(
+        "INSERT INTO commission_attempt (id, task_id, model_id, generator_id, output_id, "
+        "status, error, script, mesh_stats_json, duration_ms, created) "
+        "VALUES (?,?,?,?,?,'invalid_mesh','','s','{}',10,'2026-01-01')",
+        (id, task_id, model_id, generator_id, output_id),
+    )
+
+
+def test_attempt_id_taken_by_another_generators_attempt_fails_loud(tmp_path):
+    """The target's commission_attempt 900 is some other generator's attempt. The old code read
+    'id already present' as 'already promoted' and skipped the source's failed attempt — the very
+    row GENERATOR_EVIDENCE_TABLES exists to carry, so pass@1 was silently inflated."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(src) as c:
+        _add_attempt(c, id=900, model_id="m-failed")
+        c.commit()
+    with sqlite3.connect(dst) as c:
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (99,'other','O','','model',0,'image_recon')"
+        )
+        _add_attempt(c, id=900, model_id="other-model", generator_id=99)
+        c.commit()
+    before = _dump(dst)
+
+    for apply in (False, True):
+        with pytest.raises(PromoteError, match=r"commission_attempt.*900"):
+            promote(src, dst, ["fal:new"], apply=apply)
+    assert _dump(dst) == before
+
+
+def test_attempt_rerun_is_a_no_op(tmp_path):
+    """Positive control: an attempt the target already holds FOR THIS generator is a re-run, not
+    a collision — the second promote writes nothing and raises nothing."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(src) as c:
+        _add_attempt(c, id=900, model_id="m-failed")
+        c.commit()
+
+    first = promote(src, dst, ["fal:new"], apply=True)
+    second = promote(src, dst, ["fal:new"], apply=True)
+
+    assert first["commission_attempt"] == 1
+    assert second["commission_attempt"] == 0
+    with sqlite3.connect(dst) as c:
+        assert c.execute("SELECT COUNT(*) FROM commission_attempt").fetchone()[0] == 1
+
+
+def test_failed_attempt_on_a_task_the_target_lacks_fails_loud(tmp_path):
+    """A failed attempt has no output, so its task never reached the 'every output's task must
+    exist' check, and the old code wrote an attempt pointing at a task the target does not have
+    (SQLite does not enforce the FK) — counted by pass@1 against a task no board shows."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(src) as c:
+        c.execute(
+            "INSERT INTO task (id, category_id, title, prompt, criteria_note, active, created) "
+            "VALUES (2,1,'t2','p','',1,'2026-01-01')"
+        )
+        _add_attempt(c, id=900, task_id=2, model_id="m-failed")
+        c.commit()
+    before = _dump(dst)
+
+    for apply in (False, True):
+        with pytest.raises(PromoteError, match=r"task.*\[2\]"):
+            promote(src, dst, ["fal:new"], apply=apply)
+    assert _dump(dst) == before
+
+
+def test_unclassified_table_whose_fk_column_is_not_output_id_fails_as_promote_error(tmp_path):
+    """Rule 3 counted rows with `WHERE output_id IN (...)` whatever the FK column was called, so a
+    new output-referencing table with any other column name crashed with sqlite3.OperationalError
+    ('no such column') instead of the PromoteError that names the table to classify."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(src) as c:
+        c.execute(
+            "CREATE TABLE remesh (id INTEGER PRIMARY KEY, "
+            "parent_output INTEGER REFERENCES model_output(id))"
+        )
+        c.execute("INSERT INTO remesh (id, parent_output) VALUES (1, 581)")
+        c.commit()
+
+    with pytest.raises(PromoteError, match=r"'remesh'.*1 row"):
+        promote(src, dst, ["fal:new"], apply=True)
+
+
+def test_unclassified_table_with_no_rows_for_these_outputs_does_not_block(tmp_path):
+    """The same table holding nothing for the promoted outputs must not stop the run: the old code
+    crashed on the column name before it ever counted. Positive control: the promote lands."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(src) as c:
+        c.execute(
+            "CREATE TABLE remesh (id INTEGER PRIMARY KEY, "
+            "parent_output INTEGER REFERENCES model_output(id))"
+        )
+        c.commit()
+
+    summary = promote(src, dst, ["fal:new"], apply=True)
+
+    assert summary["model_output"] == 1
+
+
+@pytest.mark.parametrize("which", ["source", "target"])
+@pytest.mark.parametrize("apply", [False, True])
+def test_missing_db_path_fails_loud_and_creates_no_file(tmp_path, which, apply):
+    """sqlite3.connect() CREATES a missing file, so a typo'd --source or --target left an empty
+    database behind (even on a dry-run) and then died with 'no such table: generator'."""
+    src, dst = _pair(tmp_path)
+    typo = tmp_path / "typo.db"
+    args = (str(typo), dst) if which == "source" else (src, str(typo))
+
+    with pytest.raises(PromoteError, match=r"typo\.db"):
+        promote(*args, ["fal:new"], apply=apply)
+    assert not typo.exists()
+
+
+def test_dry_run_and_source_are_never_written(tmp_path):
+    """Positive control for opening read-only: a dry-run reads both DBs and changes neither; an
+    apply changes only the target."""
+    src, dst = _pair(tmp_path)
+    src_before, dst_before = _dump(src), _dump(dst)
+
+    promote(src, dst, ["fal:new"], apply=False)
+    assert (_dump(src), _dump(dst)) == (src_before, dst_before)
+
+    promote(src, dst, ["fal:new"], apply=True)
+    assert _dump(src) == src_before
+    assert _dump(dst) != dst_before
+
+
+def test_apply_holds_the_target_write_lock_from_check_to_commit(tmp_path, monkeypatch):
+    """The collision checks read the target, then the writes happen later on the same
+    connection. Without a write lock in between, a concurrent writer (the live app, a second
+    promote) could take generator id 85 after the check passed, and the apply died on a raw
+    IntegrityError. The check-then-write must run under one write lock."""
+    import scripts.promote_generators as pg
+
+    src, dst = _fresh_db(tmp_path / "src.db"), _fresh_db(tmp_path / "dst.db")
+    with sqlite3.connect(src) as c:
+        _seed_blank_paradigm_source(c, slug="fal:x", source="api:fal:x")
+    with sqlite3.connect(dst) as c:
+        _seed_common(c)
+        c.commit()
+
+    raced = {}
+
+    def classify_while_someone_writes(slug, kind, sources):
+        # runs after the checks and before the writes: a second writer tries to take id 85
+        other = sqlite3.connect(dst, timeout=0)
+        try:
+            other.execute(
+                "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, "
+                "paradigm) VALUES (85,'squatter','S','','model',0,'image_recon')"
+            )
+            other.commit()
+            raced["wrote"] = True
+        except sqlite3.OperationalError as e:
+            raced["wrote"] = False
+            raced["err"] = str(e)
+        finally:
+            other.close()
+        return "image_recon"
+
+    monkeypatch.setattr(pg, "classify_paradigm", classify_while_someone_writes)
+
+    summary = promote(src, dst, ["fal:x"], apply=True)
+
+    assert raced == {"wrote": False, "err": "database is locked"}
+    assert summary["generators"] == 1
+    with sqlite3.connect(dst) as c:
+        assert c.execute("SELECT slug FROM generator WHERE id=85").fetchone() == ("fal:x",)
+
+
+def test_unrelated_source_table_with_an_unusual_name_does_not_break_the_run(tmp_path):
+    """Rule 3 scans every table's foreign keys with `PRAGMA foreign_key_list(<name>)`. The old
+    code spliced the catalog name in unquoted, so one unrelated table named with a space (legal
+    in SQLite) crashed every promote with a syntax error. Positive control: the promote lands,
+    and the same table holding a row for a promoted output is still caught by rule 3."""
+    src, dst = _pair(tmp_path)
+    with sqlite3.connect(src) as c:
+        c.execute('CREATE TABLE "audit log" (id INTEGER PRIMARY KEY, note TEXT)')
+        c.execute(
+            'CREATE TABLE "out ref" (id INTEGER PRIMARY KEY, '
+            '"the output" INTEGER REFERENCES model_output(id))'
+        )
+        c.commit()
+
+    assert promote(src, dst, ["fal:new"], apply=False)["model_output"] == 1
+
+    with sqlite3.connect(src) as c:
+        c.execute('INSERT INTO "out ref" ("the output") VALUES (581)')
+        c.commit()
+    with pytest.raises(PromoteError, match="'out ref'"):
+        promote(src, dst, ["fal:new"], apply=True)

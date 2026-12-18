@@ -65,9 +65,13 @@ def nest_variants(rows: list[dict]) -> list[dict]:
     """
     from . import ranking
 
-    families: dict[str, list[dict]] = {}
-    for r in rows:
-        families.setdefault(family_of(r.get("slug") or ""), []).append(r)
+    # A row with no slug cannot be looked up in the map, so it has no known siblings: it is a family
+    # of its own, keyed by its position. Keying every such row on one shared "" folded unrelated
+    # models under each other — the wrong-merge the module docstring warns against.
+    families: dict[str | tuple[str, int], list[dict]] = {}
+    for i, r in enumerate(rows):
+        slug = r.get("slug")
+        families.setdefault(family_of(slug) if slug else ("", i), []).append(r)
 
     top: list[dict] = []
     for members in families.values():

@@ -2,7 +2,7 @@
 
 Drives the SAME <model-viewer> the app uses: navigates to an app page (same origin, so the
 GLB loads without CORS — set_content's null origin is blocked), injects a model-viewer pointing
-at /assets/<path>, waits for its 'load' event, screenshots the element, and stores it via
+at /assets/<path> (percent-encoded, see asset_src), waits for its 'load' event, screenshots the element, and stores it via
 app.thumbnails.store_thumbnail (→ Critique.render_path). Requires the server running.
 
 Usage: BIO3D_DATABASE_URL=… BIO3D_DATA_DIR=… python scripts/render_thumbnails.py [--limit N] [--force] [--base URL]
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -24,12 +25,15 @@ from app.storage import get_storage  # noqa: E402
 from app.thumbnails import store_thumbnail, thumbnail_rel_path  # noqa: E402
 from scripts.judge_capture import MV_SETTLED  # noqa: E402
 
+# `src` is set as a DOM attribute value, never spliced into markup: the asset path used to be
+# concatenated into innerHTML, so a '"' in it closed the attribute and added attributes of its own.
 INJECT = """
-async (asset) => {
+async (src) => {
   document.body.innerHTML =
     '<model-viewer id="thumb" style="width:400px;height:400px;background:#0d1117" ' +
-    'camera-controls exposure="1" shadow-intensity="0.6" src="/assets/' + asset + '"></model-viewer>';
+    'camera-controls exposure="1" shadow-intensity="0.6"></model-viewer>';
   const m = document.getElementById('thumb');
+  m.setAttribute('src', src);
   await new Promise((res) => {
     m.addEventListener('load', res, { once: true });
     m.addEventListener('error', res, { once: true });
@@ -40,9 +44,29 @@ async (asset) => {
 """
 
 
+def asset_src(asset_path: str) -> str:
+    """Same-origin URL of an asset as the app's /assets mount serves it.
+
+    Percent-encodes every character a URL would otherwise read as syntax: unencoded, a '#' or
+    '?' in the path ended it early (the browser fetched /assets/seed/a for seed/a#1.glb), and a
+    literal '%' was read as an escape. StaticFiles decodes the path back to the file name.
+    """
+    return "/assets/" + quote(asset_path, safe="/")
+
+
+def _non_negative_int(value: str) -> int:
+    n = int(value)  # a ValueError here is reported by argparse as "invalid … value"
+    if n < 0:
+        # todo[:-1] would silently render every output but the last one.
+        raise argparse.ArgumentTypeError(f"must be 0 (all) or a positive count, got {n}")
+    return n
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--limit", type=int, default=0, help="cap number rendered (0 = all)")
+    ap.add_argument(
+        "--limit", type=_non_negative_int, default=0, help="cap number rendered (0 = all)"
+    )
     ap.add_argument("--force", action="store_true", help="re-render even if a thumbnail exists")
     ap.add_argument("--base", default="http://127.0.0.1:8000", help="running server base URL")
     args = ap.parse_args()
@@ -68,9 +92,18 @@ def main() -> int:
                 crit = (
                     db.execute(select(Critique).where(Critique.output_id == o.id)).scalars().first()
                 )
-                if crit and crit.render_path and store.exists(crit.render_path):
-                    skipped += 1
-                    continue
+                if crit and crit.render_path:
+                    try:
+                        have = store.exists(crit.render_path)
+                    except Exception as e:  # noqa: BLE001 — e.g. an S3 403/5xx on this one key
+                        # S3StorageBackend.exists re-raises anything but a 404 so it cannot pass
+                        # for "missing"; that is this output's error, not the whole batch's.
+                        print(f"  error id={o.id} {o.asset_path}: {e}")
+                        errors += 1
+                        continue
+                    if have:
+                        skipped += 1
+                        continue
             todo.append(o)
         if args.limit:
             todo = todo[: args.limit]
@@ -99,7 +132,7 @@ def main() -> int:
             pg.wait_for_function("() => !!customElements.get('model-viewer')", timeout=15000)
             for o in todo:
                 try:
-                    loaded = pg.evaluate(INJECT, o.asset_path)
+                    loaded = pg.evaluate(INJECT, asset_src(o.asset_path))
                     if loaded:
                         # Wait out model-viewer's post-load progress bar (see MV_SETTLED);
                         # the fixed 900 ms this replaces was shorter than it, so every

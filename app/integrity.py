@@ -11,12 +11,14 @@ from __future__ import annotations
 import functools
 import json as _json
 import random
+import threading
 import time
 import urllib.parse as _urlparse
 import urllib.request as _urlreq
 from collections import OrderedDict, defaultdict, deque
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import config
@@ -33,6 +35,11 @@ class InMemoryRateLimiter:
     def __init__(self) -> None:
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
         self._calls = 0
+        # FastAPI runs sync endpoints on a thread pool, so every request thread shares this map.
+        # Without the lock, the sweep iterated it while another thread inserted a key ("dictionary
+        # changed size during iteration", a 500 on that vote), and a sweep could drop a bucket
+        # between another thread fetching it and appending to it, losing that request's count.
+        self._lock = threading.Lock()
 
     def _sweep(self, cutoff: float) -> None:
         for k in [k for k, dq in self._buckets.items() if not dq or dq[-1] < cutoff]:
@@ -40,21 +47,23 @@ class InMemoryRateLimiter:
 
     def allow(self, key: str, limit: int | None = None) -> bool:
         limit = config.VOTE_RATE_LIMIT if limit is None else limit
-        now = time.monotonic()
-        cutoff = now - config.VOTE_RATE_WINDOW
-        self._calls += 1
-        if self._calls % self.SWEEP_EVERY == 0:
-            self._sweep(cutoff)
-        dq = self._buckets[key]
-        while dq and dq[0] < cutoff:
-            dq.popleft()
-        if len(dq) >= limit:
-            return False
-        dq.append(now)
-        return True
+        with self._lock:
+            now = time.monotonic()
+            cutoff = now - config.VOTE_RATE_WINDOW
+            self._calls += 1
+            if self._calls % self.SWEEP_EVERY == 0:
+                self._sweep(cutoff)
+            dq = self._buckets[key]
+            while dq and dq[0] < cutoff:
+                dq.popleft()
+            if len(dq) >= limit:
+                return False
+            dq.append(now)
+            return True
 
     def reset(self) -> None:
-        self._buckets.clear()
+        with self._lock:
+            self._buckets.clear()
 
 
 class RedisRateLimiter:
@@ -67,7 +76,9 @@ class RedisRateLimiter:
 
     def allow(self, key: str, limit: int | None = None) -> bool:
         limit = config.VOTE_RATE_LIMIT if limit is None else limit
-        window = int(config.VOTE_RATE_WINDOW)
+        # Redis slots and TTLs are whole seconds. A sub-second window truncated to 0 and divided
+        # by zero on every request; a negative one set a negative TTL, which deletes the counter.
+        window = max(1, int(config.VOTE_RATE_WINDOW))
         # Bucket key per window slot → fixed-window counter with auto-expiry.
         slot = int(time.time()) // window
         rkey = f"bio3d:rl:{key}:{slot}"
@@ -86,8 +97,12 @@ def _limiter():
 
 
 def check_rate_limit(session_id: str) -> bool:
-    """Returns True if the vote is allowed, False if over the per-session limit."""
-    return _limiter().allow(session_id)
+    """Returns True if the vote is allowed, False if over the per-session limit.
+
+    The key carries its own `vote:sid:` namespace like every other key here. It used to be the
+    bare session id, which is the client's cookie verbatim, so a cookie set to `ip:<addr>` spent
+    that address's per-IP budget (and `next:ip:`/`submit:ip:` likewise)."""
+    return _limiter().allow(f"vote:sid:{session_id}")
 
 
 def check_next_rate_limit(ip: str) -> bool:
@@ -163,11 +178,23 @@ def verify_captcha(token: str | None, *, _post=_post_form) -> bool:
 # single process. Bounded so a flood of one-shot sessions cannot grow it without limit.
 _CAPTCHA_VERIFIED: "OrderedDict[str, bool]" = OrderedDict()
 _CAPTCHA_VERIFIED_MAX = 50_000
+# Request threads share the cache. A membership check followed by a separate move_to_end raised
+# KeyError when another thread's insert evicted the key in between, so every access holds this.
+_CAPTCHA_LOCK = threading.Lock()
 
 
 def reset_captcha_sessions() -> None:
     """Clear remembered verifications (used by tests)."""
-    _CAPTCHA_VERIFIED.clear()
+    with _CAPTCHA_LOCK:
+        _CAPTCHA_VERIFIED.clear()
+
+
+def _cached_as_verified(session_id: str) -> bool:
+    with _CAPTCHA_LOCK:
+        if session_id not in _CAPTCHA_VERIFIED:
+            return False
+        _CAPTCHA_VERIFIED.move_to_end(session_id)
+        return True
 
 
 def captcha_ok_for_session(
@@ -196,8 +223,7 @@ def captcha_ok_for_session(
     """
     if not config.REQUIRE_CAPTCHA:
         return True
-    if _CAPTCHA_VERIFIED.get(session_id):
-        _CAPTCHA_VERIFIED.move_to_end(session_id)
+    if _cached_as_verified(session_id):
         return True
 
     row = db.get(VoterSession, session_id)
@@ -218,18 +244,32 @@ def captcha_ok_for_session(
 
 def _remember(session_id: str) -> None:
     """Cache a known-verified session, bounded so one-shot sessions can't grow it forever."""
-    _CAPTCHA_VERIFIED[session_id] = True
-    _CAPTCHA_VERIFIED.move_to_end(session_id)
-    while len(_CAPTCHA_VERIFIED) > _CAPTCHA_VERIFIED_MAX:
-        _CAPTCHA_VERIFIED.popitem(last=False)  # evict least-recently-verified
+    with _CAPTCHA_LOCK:
+        _CAPTCHA_VERIFIED[session_id] = True
+        _CAPTCHA_VERIFIED.move_to_end(session_id)
+        while len(_CAPTCHA_VERIFIED) > _CAPTCHA_VERIFIED_MAX:
+            _CAPTCHA_VERIFIED.popitem(last=False)  # evict least-recently-verified
 
 
 def get_or_create_session(db: Session, session_id: str) -> VoterSession:
+    """The session's row, inserting it if absent.
+
+    A concurrent request for the same new session can insert the row between the read and the
+    insert here. The insert runs in a SAVEPOINT so that loss costs only the savepoint: the row
+    the other request committed is read back, and the caller's own transaction (a vote it has
+    already flushed) survives. A plain flush raised IntegrityError into the caller instead."""
     vs = db.get(VoterSession, session_id)
-    if vs is None:
-        vs = VoterSession(session_id=session_id)
-        db.add(vs)
-        db.flush()
+    if vs is not None:
+        return vs
+    db.flush()  # the caller's own pending writes fail on their own, never inside the savepoint
+    try:
+        with db.begin_nested():
+            vs = VoterSession(session_id=session_id)
+            db.add(vs)
+    except IntegrityError:
+        vs = db.get(VoterSession, session_id)
+        if vs is None:  # the conflict was not this row after all
+            raise
     return vs
 
 
