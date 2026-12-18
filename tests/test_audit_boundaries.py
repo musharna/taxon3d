@@ -1,8 +1,9 @@
 """Boundary-value audit: zero, one, maximum, off-by-one, empty, very long, NaN/inf, negative.
 
-Test-only. Every confirmed bug is pinned as a STRICT xfail whose `raises=` names the exact way
-the bug shows today, so the test turns red (XPASS) the moment the bug is fixed and must then be
-un-marked. Each test also runs a positive control on the valid side of the same boundary. A
+Test-only. Every confirmed bug that is still open is pinned as a STRICT xfail whose `raises=`
+names the exact way the bug shows today, so the test turns red (XPASS) the moment the bug is
+fixed and must then be un-marked; a test with no marker is a bug already fixed, kept as its
+regression test. Each test also runs a positive control on the valid side of the boundary. A
 control that fails raises `PositiveControlFailed`, which no xfail here accepts, so a broken
 fixture or an unrelated regression is reported as a real failure instead of hiding inside an
 expected one.
@@ -127,7 +128,6 @@ def test_vote_nan_literal_in_body_is_422_not_500(client):
     assert nan.status_code == 422, nan.status_code
 
 
-@bug("/api/submit accepts meta={'x': NaN} and stores a non-JSON NaN token in submission.meta_json")
 def test_submit_meta_with_nan_is_refused(client, task_id):
     from app.database import SessionLocal
     from app.models import Submission
@@ -149,7 +149,6 @@ def test_submit_meta_with_nan_is_refused(client, task_id):
     assert nan.status_code == 400, nan.status_code
 
 
-@bug("/api/outputs with meta={'x': NaN} commits the output row, then 500s serialising the reply")
 def test_outputs_meta_with_nan_is_refused_before_commit(client, task_id):
     from app.database import SessionLocal
     from app.models import ModelOutput
@@ -175,7 +174,6 @@ def test_outputs_meta_with_nan_is_refused_before_commit(client, task_id):
     assert (nan.status_code, poisoned) == (400, []), (nan.status_code, poisoned)
 
 
-@bug("POST /admin/task with category_id=0 (no such row) 500s on the FOREIGN KEY failure")
 def test_admin_task_with_category_id_zero_is_4xx(client):
     from app.database import SessionLocal
     from app.models import Category
@@ -210,7 +208,6 @@ def _decode_points(glb: bytes) -> np.ndarray:
 _STOOD_UP = [[-0.5, -2.0, 0.5], [0.5, 0.0, 0.5], [-0.5, 2.0, -0.5]]
 
 
-@bug("one NaN point makes stand_up_z recentre every point to NaN and writes NaN into GLB JSON")
 def test_points_glb_one_nan_row_does_not_poison_the_cloud():
     from app.points_convert import PointsConvertError, array_to_glb
 
@@ -231,7 +228,6 @@ def test_points_glb_one_nan_row_does_not_poison_the_cloud():
     assert sorted(finite_rows.tolist()) == sorted(_STOOD_UP), pts.tolist()
 
 
-@bug("derive_flags shows a NaN chamfer as ('ok', 'scored'): every NaN comparison is False")
 def test_spotlight_nan_chamfer_is_not_reported_ok():
     from app.spotlight import derive_flags
 
@@ -252,7 +248,6 @@ def test_spotlight_nan_chamfer_is_not_reported_ok():
     assert all(kind != "ok" for kind, _ in flags), flags
 
 
-@bug("one NaN voxel makes vol.min()/max() NaN, so a valid threshold is reported 'outside range'")
 def test_volume_with_one_nan_voxel_still_converts_or_names_nan(tmp_path):
     tifffile = pytest.importorskip("tifffile")
     pytest.importorskip("skimage")
@@ -277,7 +272,6 @@ def test_volume_with_one_nan_voxel_still_converts_or_names_nan(tmp_path):
         assert out[:4] == b"glTF"
 
 
-@bug("duplicated points make the median NN distance 0, so eps=0 and the cloud collapses to 2 pts")
 def test_largest_component_keeps_a_cloud_with_duplicate_points():
     pytest.importorskip("scipy")
     from app.hero_points import largest_component
@@ -305,11 +299,9 @@ def test_mesh_convert_face_budget_of_one_raises_or_keeps_a_face(tmp_path):
     assert len(doc.get("meshes", [])) == 1, sorted(doc)
 
 
-@bug(
-    "a 10**400 baseColorFactor channel raises OverflowError; the contract is 'malformed -> False'",
-    raises=OverflowError,
-)
-def test_geometry_only_check_fails_open_on_an_overflowing_colour_channel():
+def test_geometry_only_check_answers_a_bool_on_an_overflowing_colour_channel():
+    """A 400-digit integer channel used to raise OverflowError out of `float()`. Master's fix
+    (tests/test_texture_audit_nonfinite.py) reads an unreadable channel as tinting nothing."""
     from app.texture_audit import is_geometry_only_glb
 
     def glb(factor_json: str) -> bytes:
@@ -333,7 +325,7 @@ def test_geometry_only_check_fails_open_on_an_overflowing_colour_channel():
 
     control(is_geometry_only_glb(glb("[1, 1, 1, 1]")) is True, "white material is achromatic")
     control(is_geometry_only_glb(glb("[1, 0, 0, 1]")) is False, "red material has hue")
-    assert is_geometry_only_glb(glb("[1, 1, 1" + "0" * 400 + ", 1]")) is False
+    assert is_geometry_only_glb(glb("[1, 1, 1" + "0" * 400 + ", 1]")) is True
 
 
 # ================================================================== scoring / data helpers
@@ -370,7 +362,6 @@ def calib_db():
         engine.dispose()
 
 
-@bug("n_per_criterion=-1 slices universe[:-1] and inserts every pair but one (27 rows), not 0")
 def test_calibration_negative_sample_size_inserts_nothing(calib_db):
     from app.calibration import STUDY_CRITERIA, build_calibration_set
 
@@ -406,7 +397,6 @@ def _write_sidecar(ref_dir, name: str, **override) -> None:
     (ref_dir / f"{name}.json").write_text(json.dumps(record))
 
 
-@bug("a sidecar with author/attribution/title = null is CLEARED: str(None) is the non-empty 'None'")
 def test_reference_sidecar_with_null_author_is_not_cleared(tmp_path, monkeypatch):
     from app.reference_provenance import cleared_reference_images
 
@@ -420,7 +410,6 @@ def test_reference_sidecar_with_null_author_is_not_cleared(tmp_path, monkeypatch
     assert cleared_reference_images() == {"good_ref.jpg"}, cleared_reference_images()
 
 
-@bug("'=oops' parses to the empty key '', which os.environ rejects with a bare OSError at import")
 def test_env_file_line_with_empty_key_is_not_a_key():
     from app.envfile import parse_env_file
 
@@ -438,7 +427,6 @@ def _extract_resp(*traits: dict):
     return SimpleNamespace(content=[block])
 
 
-@bug("a whitespace-only quote is a substring of any text, so it passes the 'verbatim' screen")
 def test_extracted_trait_with_blank_quote_is_dropped():
     from app.trait_sources import parse_extracted
 
@@ -456,7 +444,6 @@ def test_extracted_trait_with_blank_quote_is_dropped():
     assert keep(" ") == [], keep(" ")
 
 
-@bug("build_payload accepts a 1-char key; the module's own spec says 8-128 of [a-zA-Z0-9-]")
 def test_indexnow_key_shorter_than_eight_is_refused():
     from app.indexnow import build_payload, generate_key
 
