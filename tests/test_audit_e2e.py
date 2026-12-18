@@ -499,11 +499,6 @@ def test_submitter_meta_cannot_advertise_a_missing_lod(env):
         assert lod is None or c.get(lod).status_code == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.generator_display_names disambiguates by the slug tail after the first '-', "
-    "so two same-named generators can still get one identical label",
-)
 def test_same_named_generators_get_distinct_display_names(env):
     c, tag = env
     cat, _cid, tid = _new_task(c, tag)
