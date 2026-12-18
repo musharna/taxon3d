@@ -1529,14 +1529,9 @@ def test_a_scope_rationale_that_is_not_a_string_is_refused():
     assert "rationale" in str(e.value)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="routes/vote._arena_lod_url calls .get on a non-object meta_json and crashes the "
-    "ballot its docstring says falls back to the full mesh (sibling of 294b0fc)",
-)
 @pytest.mark.parametrize("raw", ["[1]", "true", '"lod"'])
 def test_the_ballot_lod_url_survives_a_non_object_meta(raw):
-    """Sibling of 294b0fc / 6fe53be (`x or {}` on a truthy non-dict), still open:
+    """Sibling of 294b0fc / 6fe53be (`x or {}` on a truthy non-dict), fixed in #319:
     app/routes/vote.py:78 is `json.loads(...) or {}` and catches only ValueError/TypeError, so a
     meta_json of "[1]", "true" or '"lod"' raises AttributeError on `meta.get("lod")` and 500s
     the ballot. Its docstring promises None (fetch the full mesh) for an unreadable flag."""

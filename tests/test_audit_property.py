@@ -1221,15 +1221,6 @@ def test_the_ballot_lod_url_reads_the_flag_the_export_stamps():
         assert _arena_lod_url(NS(id=7, asset_format="glb", meta_json=unflagged)) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason=(
-        "routes/vote._arena_lod_url calls .get on a meta_json that parses to a scalar "
-        "('3', '\"x\"', 'true'), so every ballot that draws the output 500s instead of "
-        "falling back to the full mesh"
-    ),
-)
 def test_a_scalar_meta_json_falls_back_to_the_full_mesh():
     """Its docstring: "A missing or unparseable flag yields None, so the ballot silently keeps
     today's behaviour of fetching the full mesh." It already does for '{', '[]' and 'null'

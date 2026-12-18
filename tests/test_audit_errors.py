@@ -1315,11 +1315,6 @@ def client():
 BIG = 2**63  # one past SQLite's INTEGER range
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an id >= 2**63 in /api/vote (and every int id route) raises OverflowError from "
-    "db.get and answers 500 instead of 404/422",
-)
 def test_api_vote_with_an_out_of_range_comparison_id_is_not_a_500(client, monkeypatch):
     from app import config
 
@@ -1330,10 +1325,6 @@ def test_api_vote_with_an_out_of_range_comparison_id_is_not_a_500(client, monkey
     assert r.status_code in (404, 422), r.text[:120]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GET /media/o/{id}.glb with id >= 2**63 raises OverflowError and answers 500",
-)
 def test_media_with_an_out_of_range_output_id_is_not_a_500(client):
     known = client.get("/media/o/999999.glb")
     assert (known.status_code, known.json()) == (404, {"detail": "Unknown output"})

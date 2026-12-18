@@ -136,8 +136,10 @@ def test_an_unused_in_range_id_is_an_ordinary_miss(case, monkeypatch):
     assert r.json()["detail"] == _expected_detail(case, MISSING_ID)
 
 
-#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422; these do not.
-_UNBOUNDED_ID_ROUTES = {"flag", "kvote", "media", "media_lod", "submit", "trait_page", "vote"}
+#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422, and the
+#: app/routes/vote.py routes (flag, kvote, media, media_lod, vote) answer their own 404 since #319;
+#: these do not.
+_UNBOUNDED_ID_ROUTES = {"submit", "trait_page"}
 _OVERFLOW_XFAIL = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
