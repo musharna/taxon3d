@@ -534,10 +534,6 @@ def test_lod_route_serves_a_glbs_lod_and_404s_when_there_is_none():
     assert (r.status_code, r.json()) == (404, {"detail": "No LOD for this output"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mesh_lod.lod_path returns a non-GLB path unchanged, so the LOD route serves the full asset",
-)
 @pytest.mark.parametrize("ext", ["ply", "pdb"])
 def test_lod_route_does_not_serve_the_full_asset_of_a_non_glb(ext):
     from app import web_common

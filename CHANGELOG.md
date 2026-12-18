@@ -1396,6 +1396,27 @@ design spec (internal).
   `TypeError` on a session holding a freshly written vote. The default now
   produces naive UTC. Rows already written on a non-UTC Postgres keep their
   shifted values.
+- **A 4-up ballot submitted twice at once was counted twice.** `/api/kvote`
+  checked that a ballot was unresolved and wrote its best-beats-loser votes
+  later, so two concurrent requests for one ballot (a double tap, a client
+  retry) both expanded it into the leaderboard. The ballot is now claimed with
+  one conditional update first; the second request gets the existing 409
+  "Ballot already resolved".
+- **Calibration and gold ballots 500'd on an output whose `meta_json` was
+  JSON but not an object.** The LOD check called `.get` on whatever the row
+  decoded to. Such a row now reads as "no LOD", as unparseable meta already
+  did.
+- **An id too large for the database was a 500.** `/api/vote`, `/api/kvote`,
+  `/api/flag` and `/media/o/{id}` passed request ids straight to the driver,
+  which raises for a value the integer column cannot hold (past 2^63 on
+  SQLite, 2^31 on Postgres). They now answer the route's own 404.
+- **Mesh revalidation ignored list and weak `If-None-Match` forms.** The
+  media routes compared the header with `==`, so `"x", "y"`, `W/"x"` and `*`
+  (all valid under RFC 9110) re-downloaded a mesh the client or cache
+  already held. They now use the weak comparison and answer 304.
+- **`/media/o/{id}.lod.{ext}` served the full mesh of a non-GLB output.**
+  No LOD exists for those formats, and the route is documented to 404 rather
+  than fall back to the full asset; it now does.
 - **A failed `python -m app.seed --force` left an empty database.** The
   wipe was committed before the reseed began, so a reseed that failed
   part-way (for example, an unreachable remote storage bucket on the first
