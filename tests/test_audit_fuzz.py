@@ -171,11 +171,19 @@ _UNBOUNDED = pytest.mark.xfail(
     strict=True,
     reason="an integer id >= 2**63 reaches db.get unchecked; SQLite raises OverflowError -> 500",
 )
+# Routes that still hand an out-of-range id to db.get. vote, kvote, media and media_lod now
+# answer it as unknown (app/routes/vote.py `_get_by_request_id`), and api_outputs does too
+# (app/ingest.py `_id_fits`), so those run as ordinary regression tests.
+_STILL_UNBOUNDED = {"submit", "trait"}
 
 
 @pytest.mark.parametrize(
     "route",
-    [pytest.param(r, marks=_UNBOUNDED) for r in sorted(_NOT_FOUND) if r != "admin_hide"],
+    [
+        pytest.param(r, marks=_UNBOUNDED) if r in _STILL_UNBOUNDED else r
+        for r in sorted(_NOT_FOUND)
+        if r != "admin_hide"
+    ],
 )
 def test_an_id_past_the_integer_column_is_a_client_error_not_a_500(route):
     r = _send(route, _TOO_BIG)
@@ -353,11 +361,6 @@ def test_arena_lod_url_reads_unparseable_meta_as_no_lod():
     assert _arena_lod_url(NS(id=1, asset_format="ply", meta_json='{"lod": 1}')) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_arena_lod_url raises AttributeError for meta_json that parses to a list, number "
-    "or string, though its docstring says an unreadable flag yields None",
-)
 @pytest.mark.parametrize("meta_json", ["[1]", "3", '"lod"'])
 def test_arena_lod_url_reads_non_object_meta_as_no_lod(meta_json):
     assert _arena_lod_url(NS(id=1, asset_format="glb", meta_json=meta_json)) is None
