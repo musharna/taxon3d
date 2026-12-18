@@ -8,7 +8,7 @@ scripts/export_public.py.
 from __future__ import annotations
 
 import hashlib
-
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -103,6 +103,19 @@ def license_rollup(output_rows: list[dict]) -> list[dict]:
     return out
 
 
+# Every boundary `str.splitlines` splits on, with the whitespace around a run of them.
+_LINE_BREAKS = re.compile(r"\s*[\n\r\x0b\x0c\x1c\x1d\x1e\x85  ]+\s*")
+
+
+def _one_line(value: str) -> str:
+    """`value` with each run of line breaks folded to one space, so it fits on one line.
+
+    A field with no line break is returned unchanged."""
+    if _LINE_BREAKS.search(value) is None:
+        return value
+    return _LINE_BREAKS.sub(" ", value).strip()
+
+
 def render_license(rollup: list[dict]) -> str:
     """Render the bundle's LICENSE text.
 
@@ -111,7 +124,11 @@ def render_license(rollup: list[dict]) -> str:
     the export gate uses. Naming one source literal here (it used to say only
     `source=bio3d-arena`) silently mis-declared our commissioned/agentic/procedural assets,
     and the unconditional fallback claimed CC-BY-4.0 over any third-party asset that merely
-    arrived without a license label."""
+    arrived without a license label.
+
+    Each tuple is exactly one line. The fields are upstream metadata, so a line break in one
+    (an attribution copied from a Sketchfab or Objaverse record) is folded to a space: written
+    verbatim, it split the tuple and its tail read as a provenance line of its own."""
     from .public_export import is_own_output
 
     lines = [
@@ -125,15 +142,18 @@ def render_license(rollup: list[dict]) -> str:
         "Per-asset provenance (license | attribution | source):",
     ]
     for r in rollup:
-        if r["license"]:
-            label = r["license"]
-        elif is_own_output(r["source"]):
+        license_ = _one_line(r["license"])
+        attribution = _one_line(r["attribution"])
+        source = _one_line(r["source"])
+        if license_:
+            label = license_
+        elif is_own_output(source):
             label = "(bio3d-arena CC-BY-4.0)"
         else:
             # Never assert a license we were not granted: an unlabeled third-party asset is
             # unknown, not ours. The export gate should have blocked it long before here.
             label = "(UNKNOWN — not cleared for redistribution)"
-        lines.append(f"- {label} | {r['attribution'] or '-'} | {r['source']}")
+        lines.append(f"- {label} | {attribution or '-'} | {source}")
     return "\n".join(lines) + "\n"
 
 

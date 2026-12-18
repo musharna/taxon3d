@@ -61,9 +61,15 @@ def resolve_record(db: Session, output: ModelOutput) -> tuple[dict | None, str]:
     if not slug:
         # Read as "no variant", an unparseable meta_json made the output silently N/A here.
         try:
-            variant = json.loads(output.meta_json or "{}").get("variant")
+            meta = json.loads(output.meta_json or "{}")
         except ValueError as e:
             raise ValueError(f"output {output.id}: meta_json is not valid JSON ({e})") from e
+        # "null", "[]" and the like parse, then `.get` raised an AttributeError naming nothing.
+        if not isinstance(meta, dict):
+            raise ValueError(
+                f"output {output.id}: meta_json is a {type(meta).__name__}, not an object"
+            )
+        variant = meta.get("variant")
         slug = VARIANT_SPECIES.get(variant) if variant else None
     record = seed_record_for_species(slug)
     return record, (slug or "")

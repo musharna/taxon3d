@@ -226,3 +226,60 @@ def test_freed_point_cloud_slots_went_to_admitted():
     slots go to the false-negative cell, the second go/no-go criterion."""
     assert TARGETS["admitted"] == 143
     assert sum(TARGETS.values()) == 266
+
+
+# Duplicate output ids in a population (review 2026-12-15). `draw_calibration` already reads a
+# population as a set; `plan_sample` and `anonymize` counted a repeated id as a second output.
+
+
+def test_plan_sample_counts_a_repeated_id_once():
+    """An output listed twice is still one output: it is drawn at most once, and the inclusion
+    probability's denominator is the number of distinct outputs in the cell."""
+    pops = {"novel_multiple": [1, 1, 2, 3]}
+    rows = plan_sample(pops, {"novel_multiple": 4}, task_of={}, seed=1)
+    assert sorted(r["output_id"] for r in rows) == [1, 2, 3]
+    assert all(r["inclusion_prob"] == 1.0 for r in rows)
+
+
+def test_plan_sample_admitted_cell_counts_a_repeated_id_once():
+    pops = {"admitted": [10, 10, 11, 20, 21]}
+    task_of = {10: "A", 11: "A", 20: "B", 21: "B"}
+    rows = plan_sample(pops, {"admitted": 2}, task_of=task_of, seed=4)
+    assert len({r["output_id"] for r in rows}) == len(rows) == 2
+    assert Counter(task_of[r["output_id"]] for r in rows) == {"A": 1, "B": 1}
+    assert all(r["inclusion_prob"] == pytest.approx(1 / 2) for r in rows)
+
+
+def test_plan_sample_with_distinct_ids_is_unchanged_by_deduplication():
+    """Positive control: the frozen C′ draw (distinct ids, as build_populations produces) must not
+    move. These rows were recorded on the code before the duplicate fix."""
+    pops = {"novel_multiple": [5, 3, 9, 1, 7], "admitted": [10, 11, 12, 20, 21]}
+    task_of = {10: 1, 11: 1, 12: 1, 20: 2, 21: 2}
+    rows = plan_sample(pops, {"novel_multiple": 3, "admitted": 3}, task_of=task_of, seed=7)
+    assert rows == [
+        {"output_id": 5, "stratum": "novel_multiple", "inclusion_prob": 0.6},
+        {"output_id": 3, "stratum": "novel_multiple", "inclusion_prob": 0.6},
+        {"output_id": 7, "stratum": "novel_multiple", "inclusion_prob": 0.6},
+        {"output_id": 12, "stratum": "admitted", "inclusion_prob": 2 / 3},
+        {"output_id": 10, "stratum": "admitted", "inclusion_prob": 2 / 3},
+        {"output_id": 20, "stratum": "admitted", "inclusion_prob": 0.5},
+    ]
+
+
+def test_anonymize_labels_a_repeated_id_once_with_no_gap():
+    """A repeated id gets one label, and the labels stay the dense run c001..cN, so no rater
+    sheet has a hole where the overwritten label used to be."""
+    m = anonymize([50, 7, 50, 900], seed=5)
+    assert set(m) == {50, 7, 900}
+    assert sorted(m.values()) == ["c001", "c002", "c003"]
+
+
+def test_anonymize_with_distinct_ids_is_unchanged_by_deduplication():
+    """Positive control: recorded on the code before the duplicate fix."""
+    assert anonymize([50, 7, 900, 3, 41], seed=20260907) == {
+        900: "c001",
+        50: "c002",
+        3: "c003",
+        41: "c004",
+        7: "c005",
+    }

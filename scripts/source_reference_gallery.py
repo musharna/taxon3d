@@ -20,11 +20,15 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -119,6 +123,22 @@ def _resolve_taxon_id(binomial: str) -> int | None:
     return None
 
 
+def _first_unique(rows: Iterable[dict | None], n: int, out: list[dict] | None = None) -> list[dict]:
+    """Append each row whose photo_id `out` does not already hold, until `out` holds `n`.
+
+    The count is checked BEFORE a row is taken. Checked after, as each pool loop used to, a
+    request for 0 photos returned 1."""
+    out = [] if out is None else out
+    seen = {r["photo_id"] for r in out}
+    for row in rows:
+        if len(out) >= n:
+            break
+        if row and row["photo_id"] not in seen:
+            seen.add(row["photo_id"])
+            out.append(row)
+    return out
+
+
 def _photo_row(ph: dict) -> dict | None:
     lic = _INAT_LICENCE.get(ph.get("license_code") or "")
     if lic not in REDISTRIBUTABLE_LICENSES:
@@ -205,17 +225,8 @@ def _cc_photos_from_observations(
             "order": "desc",
         }
     )
-    out: list[dict] = []
-    seen: set = set()
-    for obs in _get(url).get("results", []):
-        for ph in obs.get("photos", []):
-            row = _photo_row(ph)
-            if row and row["photo_id"] not in seen:
-                seen.add(row["photo_id"])
-                out.append(row)
-                if len(out) >= n:
-                    return out
-    return out
+    results = _get(url).get("results", [])
+    return _first_unique((_photo_row(ph) for obs in results for ph in obs.get("photos", [])), n)
 
 
 def _cc_photos(
@@ -232,21 +243,13 @@ def _cc_photos(
         )
     res = _get(f"https://api.inaturalist.org/v1/taxa/{taxon_id}").get("results", [])
     photos = res[0].get("taxon_photos", []) if res else []
-    out: list[dict] = []
-    seen: set = set()
-    for tp in photos:
-        row = _photo_row(tp.get("photo", {}))
-        if row and row["photo_id"] not in seen:
-            seen.add(row["photo_id"])
-            out.append(row)
-            if len(out) >= n:
-                return out
+    out = _first_unique((_photo_row(tp.get("photo", {})) for tp in photos), n)
     # Top up from the observation pool when the curated taxon_photos have too few CC photos.
+    # Ask it for n, not n - len(out): the curated photos are typically the pool's most-faved,
+    # which is exactly what it returns first, so a short request came back as repeats and the
+    # gallery stayed short. n unique rows hold at most len(out) repeats, so n always suffices.
     if len(out) < n:
-        for row in _cc_photos_from_observations(taxon_id, n - len(out), cultivated=cultivated):
-            if row["photo_id"] not in seen:
-                seen.add(row["photo_id"])
-                out.append(row)
+        _first_unique(_cc_photos_from_observations(taxon_id, n, cultivated=cultivated), n, out)
     return out
 
 
@@ -341,17 +344,13 @@ def _commons_photos(search: str, n: int) -> list[dict]:
         "iiurlwidth": "1024",
     }
     out: list[dict] = []
-    seen: set = set()
     cont: dict = {}
     for _ in range(_COMMONS_MAX_PAGES):
         resp = _get(COMMONS_API + urllib.parse.urlencode({**params, **cont}))
-        for page in ((resp.get("query") or {}).get("pages") or {}).values():
-            row = _commons_row(page)
-            if row and row["photo_id"] not in seen:
-                seen.add(row["photo_id"])
-                out.append(row)
-                if len(out) >= n:
-                    return out
+        pages = ((resp.get("query") or {}).get("pages") or {}).values()
+        _first_unique((_commons_row(page) for page in pages), n, out)
+        if len(out) >= n:
+            return out
         cont = resp.get("continue") or {}
         if not cont:
             break
@@ -359,7 +358,69 @@ def _commons_photos(search: str, n: int) -> list[dict]:
     return out
 
 
+# Every name a roster above keys on, by case-folded spelling. `_resolve_taxon_id` matches a name
+# case-insensitively, so `--taxa rosa` resolved fine; but the rosters are plain dict/set lookups,
+# so it missed COMMONS_SEARCH and filled the rosa gallery from iNaturalist's WILD pool, and
+# `danaus plexippus` missed ADULT_ONLY and came back with caterpillars. A name is put back in its
+# roster spelling before any roster is read; a name no roster lists is left exactly as given.
+_ROSTER_NAMES = {
+    name.casefold(): name
+    for name in (*TAXA, *DOMESTICATED, *ADULT_ONLY, *COMMONS_SEARCH, *INAT_NAME)
+}
+
+# The photo names this script writes. A re-source replaces or removes these and nothing else.
+_PHOTO_FILE = re.compile(r"[0-9]+\.jpg")
+
+
+def _roster_name(binomial: str) -> str:
+    return _ROSTER_NAMES.get(binomial.strip().casefold(), binomial)
+
+
+def _write_gallery(d: Path, photos: list[dict]) -> list[dict]:
+    """Download every photo into a staging dir beside `d`, and only once ALL of them are on disk
+    move them into `d` and write its manifest.
+
+    Downloading straight into `d` overwrote 1.jpg..k.jpg in place, so a `--force` re-source that
+    failed on photo k+1 left the OLD manifest — its `passed_qa: true` verdicts and its authors'
+    credit — describing the NEW bytes, and the app served unjudged photos under someone else's
+    name. Now a failed download leaves `d` untouched and the staging dir is removed.
+
+    The swap drops the old manifest first, so a crash part-way leaves a gallery the app shows as
+    absent (and the next run re-sources), never one whose manifest and files disagree. Numbered
+    photos the new manifest does not list are removed; other files in `d` are left alone. The
+    staged manifest is not named manifest.json, so nothing globbing `*/manifest.json` (gallery QA,
+    the export) can mistake the staging dir for a gallery."""
+    d.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{d.name}.", dir=d.parent))
+    try:
+        manifest = []
+        for i, p in enumerate(photos, 1):
+            fn = f"{i}.jpg"
+            req = urllib.request.Request(p["url"], headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310  # nosec B310 - photo URL returned by the iNaturalist or Commons API
+                (stage / fn).write_bytes(r.read())
+            manifest.append({"file": fn, **p})
+            time.sleep(0.4)  # polite to iNat
+        (stage / "staged-manifest").write_text(json.dumps(manifest, indent=2))
+
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "manifest.json").unlink(missing_ok=True)
+        keep = {m["file"] for m in manifest}
+        for f in d.iterdir():
+            if _PHOTO_FILE.fullmatch(f.name) and f.name not in keep and f.is_file():
+                f.unlink()
+        for fn in sorted(keep):
+            os.replace(stage / fn, d / fn)
+        os.replace(stage / "staged-manifest", d / "manifest.json")
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return manifest
+
+
 def source_taxon(binomial: str, n: int, force: bool) -> dict:
+    if n < 1:
+        raise ValueError(f"n must be a positive photo count, got {n!r}")
+    binomial = _roster_name(binomial)
     slug = _slug(binomial)
     d = GALLERY_ROOT / slug
     manifest_path = d / "manifest.json"
@@ -384,22 +445,20 @@ def source_taxon(binomial: str, n: int, force: bool) -> dict:
         )
     if not photos:
         return {"taxon": binomial, "status": "no-cc-photos"}
-    d.mkdir(parents=True, exist_ok=True)
-    manifest = []
-    for i, p in enumerate(photos, 1):
-        fn = f"{i}.jpg"
-        req = urllib.request.Request(p["url"], headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310  # nosec B310 - photo URL returned by the iNaturalist API
-            (d / fn).write_bytes(r.read())
-        manifest.append({"file": fn, **p})
-        time.sleep(0.4)  # polite to iNat
-    manifest_path.write_text(json.dumps(manifest, indent=2))
+    manifest = _write_gallery(d, photos)
     return {"taxon": binomial, "status": "sourced", "n": len(manifest)}
+
+
+def _positive_int(raw: str) -> int:
+    n = int(raw)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {n}")
+    return n
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--n", type=int, default=8, help="photos per taxon (default 8)")
+    ap.add_argument("--n", type=_positive_int, default=8, help="photos per taxon (default 8)")
     ap.add_argument("--force", action="store_true", help="re-source even if a manifest exists")
     ap.add_argument("--taxa", default="", help="comma binomials (default: all recon taxa)")
     args = ap.parse_args()

@@ -34,10 +34,19 @@ def _gen_key(o: ModelOutput):
 
     A generator commonly owns several outputs on the same task, so "distinct outputs" is NOT
     "distinct models" — the arena must never serve a model against itself. Persisted outputs
-    key on generator_id; not-yet-flushed in-memory outputs (unit fixtures) fall back to the
-    Generator object's identity, which is stable within one session's identity map.
+    key on generator_id; a not-yet-flushed output keys on its Generator's id when that is
+    persisted, and only a wholly in-memory Generator (unit fixtures) falls back to the object's
+    identity, which is stable within one session's identity map.
     """
-    return o.generator_id if o.generator_id is not None else id(o.generator)
+    if o.generator_id is not None:
+        return o.generator_id
+    # generator_id is filled only at flush, so a just-built output that carries the
+    # relationship to a persisted Generator must key on that Generator's id too — else one
+    # model has two keys (int beside id(obj)) and is served against itself.
+    gen = o.generator
+    if gen is not None and gen.id is not None:
+        return gen.id
+    return id(gen)
 
 
 def _n_generators(outs: list[ModelOutput]) -> int:
@@ -196,6 +205,41 @@ def pick_pair(
     return None
 
 
+def _first_fresh_quad(
+    ordered: list[ModelOutput], seen: set[frozenset[int]]
+) -> list[ModelOutput] | None:
+    """The first quad of 4 DISTINCT-generator outputs, in lexicographic order over `ordered`
+    (least-sampled-first), whose id set is not in `seen`; None when every such quad is seen.
+
+    With nothing seen this is the greedy pick — the least-sampled output of each of the first
+    four generators in `ordered`. Taking only that greedy quad and dropping the group when it
+    was seen returned None while fresh quads (a fifth generator, or another output of one of
+    the four) remained, contradicting pick_quad's contract. The walk stops at the first fresh
+    leaf; only a group whose every quad is seen is walked in full, which costs at most one pass
+    per prefix of up to three outputs — small for the tens of outputs one task holds."""
+    quad: list[ModelOutput] = []
+    used: set = set()
+
+    def walk(start: int) -> bool:
+        if len(quad) == 4:
+            return frozenset(o.id for o in quad) not in seen
+        for i in range(start, len(ordered)):
+            if len(quad) + (len(ordered) - i) < 4:
+                break  # too few outputs left to fill the quad
+            k = _gen_key(ordered[i])
+            if k in used:
+                continue
+            quad.append(ordered[i])
+            used.add(k)
+            if walk(i + 1):
+                return True
+            quad.pop()
+            used.discard(k)
+        return False
+
+    return list(quad) if walk(0) else None
+
+
 def pick_quad(
     db: Session, task: Task, exclude_fn=None, seen_quads=None
 ) -> list[ModelOutput] | None:
@@ -204,7 +248,8 @@ def pick_quad(
 
     Mirrors pick_pair: exclude_fn filters the pool first (admissibility etc.), outputs are grouped
     by paradigm, the least-sampled qualifying group is chosen, and its 4 least-sampled outputs —
-    one per generator — are returned in shuffled order.
+    one per generator — are returned in shuffled order. If that quad was already seen, the next
+    least-sampled fresh quad in the same group is served before the group is given up.
 
     A group qualifies only with >=4 DISTINCT GENERATORS (not merely >=4 outputs): the K-wise
     ballot is rank-broken into pairwise comparisons, so the same model appearing twice on one
@@ -227,21 +272,11 @@ def pick_quad(
         ordered = list(chosen)
         random.shuffle(ordered)
         ordered.sort(key=lambda o: o.n_comparisons)
-        # Least-sampled-first, at most one output per generator (the group is known to hold
-        # >=4 distinct generators, so this always fills to 4).
-        quad: list[ModelOutput] = []
-        used: set = set()
-        for o in ordered:
-            k = _gen_key(o)
-            if k in used:
-                continue
-            used.add(k)
-            quad.append(o)
-            if len(quad) == 4:
-                break
-        if frozenset(o.id for o in quad) not in seen:
+        quad = _first_fresh_quad(ordered, seen)
+        if quad is not None:
             random.shuffle(quad)
             return quad
+        # every 4-distinct-generator quad in this group is already seen → try another group
         remaining = [g for g in remaining if g is not chosen]
     return None
 

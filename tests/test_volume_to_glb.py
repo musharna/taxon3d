@@ -311,18 +311,20 @@ def test_a_volume_with_no_contrast_or_no_voxels_is_refused(tmp_path):
 def test_a_volume_otsu_cannot_threshold_is_refused_with_otsus_reason(tmp_path):
     voxels = _lone_voxel((5, 5, 5), (2, 2, 2), value=255.0, dtype=np.float32)
     finite = _tiff(tmp_path, "finite", voxels)
-    voxels[0, 0, 0] = np.nan
-    not_a_number = _tiff(tmp_path, "nan", voxels)
+    # An infinite voxel leaves the histogram no finite range. (A NaN one is refused before Otsu
+    # is asked: tests/test_volume_convert_inputs.py.)
+    voxels[0, 0, 0] = np.inf
+    unbounded = _tiff(tmp_path, "inf", voxels)
 
     with pytest.raises(VolumeConvertError) as refused:
-        volume_to_glb(not_a_number)
+        volume_to_glb(unbounded)
     # The reason is the histogram's own error, quoted after ours and chained to it.
     reason = refused.value.__cause__
     assert (type(reason), str(reason)) == (
         ValueError,
-        "autodetected range of [nan, nan] is not finite",
+        "autodetected range of [0.0, inf] is not finite",
     )
-    assert str(refused.value) == f"{not_a_number}: cannot auto-threshold: {reason}"
+    assert str(refused.value) == f"{unbounded}: cannot auto-threshold: {reason}"
 
     assert _triangles(volume_to_glb(finite)) == (6, _expect(_ball((2.0, 2.0, 2.0), OTSU)))
 
