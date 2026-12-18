@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import gc
 import json
+import sqlite3
 import sys
 import warnings
 from pathlib import Path
@@ -350,14 +351,44 @@ def test_main_with_rater_three_settles_disagreements(tmp_path, monkeypatch, caps
     assert res["agreement"]["alpha_all3"] is not None
 
 
-def test_main_closes_the_manifest(tmp_path, monkeypatch, capsys):
-    r1, r2 = _cli_dir(tmp_path, ["multiple"] * 10, ["ok"] * 10)
+def _resource_warnings(fn) -> list[str]:
+    """The ResourceWarnings raised while `fn` runs and its garbage is collected, and no others.
+
+    Garbage left by earlier tests is collected first: a connection an earlier test leaked in a
+    reference cycle is otherwise finalized by the collection below and blamed on `fn`."""
+    gc.collect()  # garbage from earlier tests is not this run's
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
-        _run_main(monkeypatch, ["--dir", str(tmp_path), "--r1", str(r1), "--r2", str(r2)])
+        fn()
         gc.collect()
-    leaked = [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)]
-    assert leaked == []
+    return [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+def test_main_closes_the_manifest(tmp_path, monkeypatch, capsys):
+    r1, r2 = _cli_dir(tmp_path, ["multiple"] * 10, ["ok"] * 10)
+    argv = ["--dir", str(tmp_path), "--r1", str(r1), "--r2", str(r2)]
+    assert _resource_warnings(lambda: _run_main(monkeypatch, argv)) == []
+
+
+def test_the_leak_check_does_not_blame_garbage_left_before_it():
+    """An earlier test's unclosed sqlite connection, still uncollected in a cycle, failed
+    test_main_closes_the_manifest in CI although main() opens no database. Automatic collection
+    is held off so the cycle is still there when the check starts, as it was in that run."""
+    gc.disable()
+    try:
+        cycle = [sqlite3.connect(":memory:")]
+        cycle.append(cycle)
+        del cycle
+        assert _resource_warnings(lambda: None) == []
+    finally:
+        gc.enable()
+
+
+def test_the_leak_check_still_sees_a_leak_made_inside_it(tmp_path):
+    """Positive control: a file opened and dropped inside the check is reported."""
+    (tmp_path / "f.txt").write_text("x")
+    leaked = _resource_warnings(lambda: open(tmp_path / "f.txt"))  # noqa: SIM115
+    assert len(leaked) == 1 and leaked[0].startswith("unclosed file")
 
 
 def test_go_no_go_names_missing_cells():
