@@ -81,7 +81,10 @@ class Taxon3DClient:
             "task_id": str(task_id),
             "generator_slug": generator_slug,
             "title": title,
-            "meta": json.dumps(meta or {}),
+            # allow_nan=False: the default writes NaN/Infinity as bare `NaN`/`Infinity`, which is
+            # not JSON. The server stored such a row and then 500'd on every response that echoed
+            # its meta. Refuse it here, before the upload, as httpx already does for `json=`.
+            "meta": json.dumps(meta or {}, allow_nan=False),
         }
         if generator_name:
             data["generator_name"] = generator_name

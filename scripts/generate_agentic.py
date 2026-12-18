@@ -50,6 +50,11 @@ def run_agentic_batch(
                     n_iters=n_iters,
                 )
             except Exception as e:  # noqa: BLE001 — one model's failure shouldn't abort the batch
+                # Every pair shares `db`. A pair that failed inside a flush or commit (a stale
+                # task id under foreign_keys=ON, a lock timeout) leaves the session's transaction
+                # needing a rollback, and until then every later pair raises PendingRollbackError.
+                # Roll back THIS pair's unit of work so the failure stays scoped to it.
+                db.rollback()
                 counts["error"] += 1
                 print(f"  {species} / {model_id}: ERROR {type(e).__name__}: {e}")
                 continue
