@@ -181,22 +181,104 @@ def test_a_serializable_meta_writes_exactly_one_blob(monkeypatch):
 
 # ---------------------------------------------------- an id no column can hold is just unknown
 
+# Task.id is a plain `Integer` primary key: SQLite stores any INTEGER as 64-bit, Postgres
+# compiles it to a 32-bit INTEGER. Written out here, not taken from ingest, so the tests do not
+# share the belief under test.
+_ID_BITS = {"sqlite": 64, "postgresql": 32}
 
-@pytest.mark.parametrize("task_id", [2**63, 2**70, -(2**63) - 1])
-def test_a_task_id_beyond_the_integer_column_is_an_unknown_task(task_id):
-    """db.get with an id past SQLite's signed 64-bit INTEGER raised OverflowError, so
-    POST /api/outputs with such a task_id was a 500 instead of the documented 400."""
+
+def _id_bounds(db) -> tuple[int, int]:
+    bits = _ID_BITS[db.get_bind().dialect.name]
+    return -(2 ** (bits - 1)), 2 ** (bits - 1) - 1
+
+
+def _spy_on_get(monkeypatch, db) -> list:
+    """Record every db.get call while still running it."""
+    calls: list = []
+    real = db.get
+
+    def spy(entity, ident, *a, **k):
+        calls.append(ident)
+        return real(entity, ident, *a, **k)
+
+    monkeypatch.setattr(db, "get", spy)
+    return calls
+
+
+@pytest.mark.parametrize("where", ["just above", "just below", "far above"])
+def test_a_task_id_beyond_the_column_is_unknown_without_a_query(monkeypatch, where):
+    """db.get with an id the column cannot hold does not answer "no such row": SQLite's driver
+    raised OverflowError past 64 bits and Postgres raises DataError ("integer out of range")
+    past 32 and aborts the transaction, so POST /api/outputs with such a task_id was a 500
+    instead of the documented 400. The id is now answered unknown before any query, and the
+    session stays usable."""
     with SessionLocal() as db:
+        lo, hi = _id_bounds(db)
+        task_id = {"just above": hi + 1, "just below": lo - 1, "far above": 2**70}[where]
+        calls = _spy_on_get(monkeypatch, db)
         with pytest.raises(IngestError, match=f"Unknown task_id {task_id}"):
             ingest.register_output(db, task_id, "ic-gen", _glb())
+        assert calls == []
+        assert db.execute(select(Task.id).limit(1)).all() is not None  # no aborted transaction
 
 
-@pytest.mark.parametrize("task_id", [0, -1, 2**63 - 1, -(2**63)])
-def test_a_task_id_at_the_column_bounds_is_looked_up(task_id):
-    """Positive control: ids the column can hold are looked up and answer unknown normally."""
+def test_a_task_id_past_32_bits_is_refused_before_a_postgres_query():
+    """The 2026-12-15 guard allowed any 64-bit id on every backend, but Postgres compiles Task.id
+    to a 32-bit INTEGER, so task_id=3_000_000_000 still reached db.get and 500'd there. The
+    session here answers only get_bind; a lookup would be an AttributeError, not IngestError."""
+    from types import SimpleNamespace as NS
+
+    pg = NS(get_bind=lambda *a, **k: NS(dialect=NS(name="postgresql")))
+    with pytest.raises(IngestError, match="Unknown task_id 3000000000"):
+        ingest.register_output(pg, 3_000_000_000, "ic-gen", _glb())
+
+
+@pytest.mark.parametrize("which", ["highest", "lowest"])
+def test_a_task_at_the_column_bound_is_found_and_registers(monkeypatch, which):
+    """Positive control: an id at either end of the column's range is really looked up, and a
+    task stored under it receives the output. Rolled back, so no extreme id outlives the test."""
     with SessionLocal() as db:
-        with pytest.raises(IngestError, match=f"Unknown task_id {task_id}"):
-            ingest.register_output(db, task_id, "ic-gen", _glb())
+        lo, hi = _id_bounds(db)
+        task_id = hi if which == "highest" else lo
+        cat = Category(slug=f"ic-{uuid.uuid4().hex[:8]}", name="C")
+        db.add(cat)
+        db.flush()
+        db.add(Task(id=task_id, category_id=cat.id, title="edge", prompt="p"))
+        db.flush()
+        calls = _spy_on_get(monkeypatch, db)
+        try:
+            out, created = ingest.register_output(
+                db, task_id, f"ic-{uuid.uuid4().hex}", _glb(), paradigm="text_native"
+            )
+            assert created and out.task_id == task_id
+            assert task_id in calls
+        finally:
+            db.rollback()
+
+
+@pytest.mark.parametrize(
+    ("dialect", "column_type", "bits"),
+    [
+        ("sqlite", "Integer", 64),
+        ("sqlite", "SmallInteger", 64),
+        ("sqlite", "BigInteger", 64),
+        ("postgresql", "Integer", 32),
+        ("postgresql", "SmallInteger", 16),
+        ("postgresql", "BigInteger", 64),
+        ("mysql", "Integer", 32),
+    ],
+)
+def test_the_id_width_follows_the_dialect_and_the_declared_type(dialect, column_type, bits):
+    import sqlalchemy
+
+    assert ingest._integer_bits(dialect, getattr(sqlalchemy, column_type)()) == bits
+
+
+def test_a_non_integer_column_has_no_id_width():
+    import sqlalchemy
+
+    with pytest.raises(TypeError, match="not an integer column"):
+        ingest._integer_bits("postgresql", sqlalchemy.String())
 
 
 def test_the_route_answers_400_for_a_task_id_beyond_the_column():

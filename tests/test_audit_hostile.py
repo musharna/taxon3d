@@ -354,11 +354,6 @@ def test_submit_cannot_restate_the_server_computed_provenance():
 # --------------------------------------------------------------------- admin ingest routes
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="register_output merges caller meta AFTER sha256, so meta.sha256 defeats the dedup",
-)
 def test_register_output_dedup_survives_a_meta_sha256(db_session):
     (out,) = make_outputs(db_session, 1)
     glb = _box_glb()

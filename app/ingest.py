@@ -18,7 +18,7 @@ import re
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import BigInteger, Integer, SmallInteger, select
 from sqlalchemy.orm import Session
 
 from . import config, paradigms
@@ -33,11 +33,6 @@ SDF_FORMATS = {"sdf", "mol"}  # rendered by 3Dmol.js (connection-table molfiles)
 MOLECULAR_FORMATS = PDB_FORMATS | SDF_FORMATS
 ALLOWED_FORMATS = MESH_FORMATS | MOLECULAR_FORMATS
 
-# The id columns are signed 64-bit integers (SQLite INTEGER, Postgres BIGINT/INTEGER). An id
-# outside that range names no row, but the driver raises OverflowError on it rather than
-# answering "no such row", so it is answered as unknown before it reaches the database.
-_ID_MIN, _ID_MAX = -(2**63), 2**63 - 1
-
 # MOL/SDF/PDB/mmCIF are line-oriented on \n, \r\n and \r, which is what 3Dmol.js splits on.
 # str.splitlines() also breaks on \x0b, \x0c, \x1c-\x1e, \x85, U+2028 and U+2029, which a
 # free-text title or REMARK line may hold.
@@ -50,6 +45,33 @@ class IngestError(ValueError):
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _integer_bits(dialect: str, column_type) -> int:
+    """How many bits a signed integer column of `column_type` holds on `dialect`.
+
+    SQLite stores every INTEGER value as a 64-bit signed integer, whatever width was declared.
+    Elsewhere the declared type sets it: Postgres and MySQL compile `Integer` to a 32-bit
+    INTEGER, `BigInteger` to BIGINT and `SmallInteger` to SMALLINT.
+    """
+    if dialect == "sqlite" or isinstance(column_type, BigInteger):
+        return 64
+    if isinstance(column_type, SmallInteger):
+        return 16
+    if isinstance(column_type, Integer):
+        return 32
+    raise TypeError(f"{column_type!r} is not an integer column type")
+
+
+def _id_fits(db: Session, column, value: int) -> bool:
+    """Whether `value` is an id `column` can hold on the database `db` is bound to.
+
+    An id outside the column's range names no row, but the database does not say so: SQLite's
+    driver raises OverflowError past 64 bits and Postgres raises "integer out of range" past 32
+    (and aborts the transaction). Asking the database is therefore not how such an id is found
+    to be unknown."""
+    bits = _integer_bits(db.get_bind(clause=column.table).dialect.name, column.type)
+    return -(2 ** (bits - 1)) <= value < 2 ** (bits - 1)
 
 
 def _text_lines(text: str) -> list[str]:
@@ -259,7 +281,7 @@ def register_output(
     text-to-3D run and a procedural sweep all arrive here, and guessing one for all of
     them is how the wrong board gets populated silently.
     """
-    task = db.get(Task, task_id) if _ID_MIN <= task_id <= _ID_MAX else None
+    task = db.get(Task, task_id) if _id_fits(db, Task.__table__.c.id, task_id) else None
     if task is None:
         raise IngestError(f"Unknown task_id {task_id}.")
     # Validate before the generator upsert: that upsert flushes a new row (or renames an

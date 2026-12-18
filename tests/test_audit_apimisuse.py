@@ -248,10 +248,6 @@ def test_register_output_twice_with_the_same_bytes_dedups(monkeypatch):
     assert len(rec.saved) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="register_output merges caller meta after its own sha256, so meta['sha256'] defeats dedup",
-)
 def test_register_output_dedup_cannot_be_overridden_by_caller_meta(monkeypatch):
     # A pipeline that forwards an upstream manifest's fields as `meta` (a source hash among
     # them) is ordinary use. The dedup key is the server's digest of the bytes; caller meta

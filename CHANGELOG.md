@@ -14,8 +14,10 @@ design spec (internal).
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
   again; the server's `sha256`, `ingested` flag and geometry stats now win
-  over `meta`, as they already did for `/api/submit`. A `task_id` beyond a
-  64-bit integer was a 500; it is now the 400 for an unknown task. A MOL/SDF
+  over `meta`, as they already did for `/api/submit`. A `task_id` the id
+  column cannot hold (past 64 bits on SQLite, past 32 bits on Postgres, where
+  the column is a plain `INTEGER`) was a 500; it is now the 400 for an unknown
+  task, answered without a query. A MOL/SDF
   whose title line held a vertical tab, form feed, `U+0085`, `U+2028` or
   `U+2029` was rejected as having no counts line, and in a PDB the same
   characters could start a phantom `ATOM` record; only `\n`, `\r\n` and `\r`
