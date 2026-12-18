@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
+  its dedup and its edge cases.** A `meta` object carrying a `sha256` key
+  replaced the computed digest, so re-posting identical bytes stored them
+  again; the server's `sha256`, `ingested` flag and geometry stats now win
+  over `meta`, as they already did for `/api/submit`. A `task_id` the id
+  column cannot hold (past 64 bits on SQLite, past 32 bits on Postgres, where
+  the column is a plain `INTEGER`) was a 500; it is now the 400 for an unknown
+  task, answered without a query. A MOL/SDF
+  whose title line held a vertical tab, form feed, `U+0085`, `U+2028` or
+  `U+2029` was rejected as having no counts line, and in a PDB the same
+  characters could start a phantom `ATOM` record; only `\n`, `\r\n` and `\r`
+  now split lines, as in 3Dmol.js. From Python, a rejected asset no longer
+  leaves a new or renamed generator in the session, and a `meta` that JSON
+  cannot encode fails before the upload is written to storage.
 - **An image-to-3D API key with a trailing newline was printed in full.** A
   key that no HTTP header can carry (a trailing newline, space or CR, a
   control character, non-ASCII) made h11 raise "Illegal header value" with

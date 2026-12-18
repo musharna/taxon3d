@@ -406,11 +406,6 @@ def test_python_client_drives_the_ingestion_api(env, tmp_path):
 # --------------------------------------------------------------------- reproduced bugs (xfail)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.register_output lets caller meta overwrite the computed sha256, so "
-    "re-posting identical bytes is not deduplicated",
-)
 def test_caller_meta_sha256_does_not_defeat_dedup(env):
     c, tag = env
     _cat, _cid, tid = _new_task(c, tag)
@@ -422,11 +417,6 @@ def test_caller_meta_sha256_does_not_defeat_dedup(env):
     assert (again["created"], again["id"]) == (False, first.json()["id"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.register_output lets caller meta set sha256, so new bytes are falsely "
-    "deduplicated against an unrelated output and silently dropped",
-)
 def test_caller_meta_sha256_cannot_make_new_bytes_vanish(env):
     c, tag = env
     _cat, _cid, tid = _new_task(c, tag)

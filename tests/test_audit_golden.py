@@ -740,10 +740,6 @@ def test_validate_asset_rejects_atomless_cif():
         ingest.validate_asset(b"data_x\nloop_\n_atom_site.id\n_atom_site.type_symbol\n", "cif")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.register_output lets caller meta overwrite the computed sha256/vertices, defeating dedup",
-)
 def test_register_output_meta_cannot_forge_sha256(mem_db):
     import hashlib
 
