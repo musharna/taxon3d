@@ -364,7 +364,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 GEN, OUT = os.environ["GEN_SCRIPT"], os.environ["OUT_GLB"]
 
 try:
-    src = open(GEN, encoding="utf-8").read()
+    with open(GEN, encoding="utf-8") as f:
+        src = f.read()
     exec(compile(src, "gen.py", "exec"), {"__name__": "__main__", "__file__": GEN})
 except SystemExit:
     pass  # a script calling sys.exit() after building its scene is fine

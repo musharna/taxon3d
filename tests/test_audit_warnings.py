@@ -472,11 +472,6 @@ def test_runner_reports_a_model_error_with_exit_3(stub_bpy, capsys):
     assert capsys.readouterr().err.endswith("ValueError: boom\n\n@@BIO3D_MODEL_ERROR@@\n")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission.RUNNER_SRC reads the model's script with open(GEN).read() and never "
-    "closes the file (ResourceWarning: unclosed file)",
-)
 def test_runner_closes_the_model_script_it_reads(stub_bpy):
     """RUNNER_SRC line 15 (app/commission.py:349) is `src = open(GEN).read()`. The file object
     is dropped unclosed, which CPython reports as `ResourceWarning: unclosed file` on every

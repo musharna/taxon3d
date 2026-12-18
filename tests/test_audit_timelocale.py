@@ -177,12 +177,6 @@ def _payload(out: dict) -> dict:
     ],
     ids=["ascii-model-script", "non-ascii-model-script"],
 )
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="commission.run_bpy writes gen.py/runner.py with the locale codec; RUNNER_SRC holds "
-    "an em dash, so under a non-UTF-8 locale every run raises UnicodeEncodeError",
-)
 def test_run_bpy_writes_scripts_as_utf8_under_a_non_utf8_locale(tmp_path, script):
     control = _payload(_run_child(_RUN_BPY_CHILD, utf8=True, data_dir=tmp_path, args=(script,)))
     _control(control == _EXPECTED_RUN, f"UTF-8 control: {control}")
