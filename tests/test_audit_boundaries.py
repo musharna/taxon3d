@@ -99,7 +99,6 @@ def task_id():
 BOX_GLB = trimesh.creation.box().export(file_type="glb")
 
 
-@bug("an output id past SQLite's INTEGER range reaches db.get and 500s (OverflowError)")
 def test_media_output_id_past_sqlite_int_max_is_404_not_500(client):
     at_max = client.get(f"/media/o/{MAX_ID}.glb", follow_redirects=False)
     control(at_max.status_code == 404, f"id 2**63-1 should be 404, got {at_max.status_code}")
@@ -107,7 +106,6 @@ def test_media_output_id_past_sqlite_int_max_is_404_not_500(client):
     assert past_max.status_code == 404, past_max.status_code
 
 
-@bug("a comparison_id past SQLite's INTEGER range reaches db.get and 500s (OverflowError)")
 def test_vote_comparison_id_past_sqlite_int_max_is_4xx_not_500(client):
     at_max = client.post("/api/vote", json={"comparison_id": MAX_ID, "winner": "a"})
     control(at_max.status_code == 404, f"id 2**63-1 should be 404, got {at_max.status_code}")
