@@ -30,11 +30,13 @@ design spec (internal).
   score with an error and an empty fidelity. It now leaves them alone and says in the
   `organ` tally (`disabled`) that scoring is off. On a scoring instance, a
   `/score_structure` answer whose `botanical_fidelity` was a word or a list, or whose
-  `n_attributes` did not fit a 64-bit integer, made the database write fail and stopped the
-  rescore (a 500) for every output after it. List-shaped `attributes` were stored and then
-  broke the `/benchmark` page. These answers, and fidelities outside [0, 1] (which used to be
-  shown), are now recorded as that one output's error. An error row no longer keeps the
-  fidelity of an earlier run, which the difficulty scorecard went on counting.
+  `n_attributes` did not fit the column (past 2^31 on Postgres), or whose species, or a
+  structure sidecar's, was longer than the 64-character slug column, made the database write
+  fail and stopped the rescore (a 500) for every output after it. List-shaped `attributes`
+  were stored and then broke the `/benchmark` page. These answers, and fidelities outside
+  [0, 1] (which used to be shown), are now recorded as that one output's error. An error
+  row no longer keeps the fidelity of an earlier run, which the difficulty scorecard went on
+  counting.
 - **An image-to-3D API key with a trailing newline was printed in full.** A
   key that no HTTP header can carry (a trailing newline, space or CR, a
   control character, non-ASCII) made h11 raise "Illegal header value" with

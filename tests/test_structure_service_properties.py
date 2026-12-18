@@ -91,9 +91,11 @@ _json = st.recursive(
 _cards = _json | st.fixed_dictionaries(
     {},
     optional={
-        "species": _json | st.sampled_from(["zea_mays", "Zea mays", ""]),
+        "species": _json
+        | st.sampled_from(["zea_mays", "Zea mays", ""])
+        | st.text(alphabet="z", min_size=63, max_size=66),
         "botanical_fidelity": _json | st.floats(0, 1) | st.integers(0, 1),
-        "n_attributes": _json | st.integers(0, 40),
+        "n_attributes": _json | st.integers(0, 40) | st.integers(2**31 - 2, 2**31 + 1),
         "attributes": _json | st.dictionaries(st.text(max_size=5), _json, max_size=3),
         "note": _json | st.text(max_size=12),
         "extra": _json,
@@ -109,9 +111,12 @@ def _result(m: OrganMetric) -> tuple:
 
 def _check_row(m: OrganMetric) -> None:
     assert m.status in {"scored", "no_reference", "error"}
-    assert isinstance(m.n_attributes, int) and 0 <= m.n_attributes < 2**63
+    # The widths Postgres enforces and SQLite does not: n_attributes is a 4-byte INTEGER and
+    # species_slug a VARCHAR(64), so a row past either would be refused at the flush there.
+    assert isinstance(m.n_attributes, int) and 0 <= m.n_attributes < 2**31
     assert isinstance(json.loads(m.attributes), dict)
     assert isinstance(m.note, str) and isinstance(m.species_slug, str)
+    assert len(m.species_slug) <= OrganMetric.__table__.c.species_slug.type.length
     if m.status == "scored":
         f = m.botanical_fidelity
         assert isinstance(f, float) and math.isfinite(f) and 0.0 <= f <= 1.0

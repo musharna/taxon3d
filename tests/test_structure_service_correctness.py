@@ -239,6 +239,80 @@ def test_a_count_n_attributes_is_still_stored(n_attributes):
         db.close()
 
 
+# OrganMetric.n_attributes is `Integer`, which Postgres compiles to a 4-byte INTEGER, and
+# species_slug is String(64). SQLite stores any int and ignores VARCHAR widths, so these tests
+# read the status the module assigns, not a database refusal this backend cannot produce.
+_INT4_MAX = 2**31 - 1
+_SLUG_WIDTH = OrganMetric.__table__.c.species_slug.type.length
+
+
+@pytest.mark.parametrize(
+    "n_attributes", [_INT4_MAX + 1, 3_000_000_000, 2**63 - 1], ids=["int4+1", "3e9", "int8-max"]
+)
+def test_an_n_attributes_past_the_postgres_integer_column_is_this_outputs_error(n_attributes):
+    """A count between 2**31 and 2**63 passed the 64-bit bound and reached the flush, where
+    Postgres refuses it ("integer out of range") outside any output's error handling, so
+    rescore_all stopped for every output after it."""
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, f"n-int4-{n_attributes}")
+        m = structure_service.score_and_store(
+            db, out, scorer=lambda r: _card(0.5, n_attributes=n_attributes)
+        )
+        assert m.status == "error"
+        assert m.botanical_fidelity is None and m.n_attributes == 0
+        assert m.detail == f"structure scorer n_attributes is not a count ({n_attributes!r})"
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_an_n_attributes_at_the_postgres_integer_maximum_is_still_stored():
+    """Positive control: the column's own maximum is a count it holds."""
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, "n-int4-max")
+        m = structure_service.score_and_store(
+            db, out, scorer=lambda r: _card(0.5, n_attributes=_INT4_MAX)
+        )
+        assert m.status == "scored" and m.n_attributes == _INT4_MAX
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_an_echoed_species_wider_than_the_slug_column_is_this_outputs_error():
+    """The echoed species is stored as species_slug, a VARCHAR(64): a longer one failed the
+    flush on Postgres, outside any output's error handling."""
+    species = "z" * (_SLUG_WIDTH + 1)
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, "echo-wide")
+        m = structure_service.score_and_store(db, out, scorer=lambda r: _card(species=species))
+        assert m.status == "error" and m.botanical_fidelity is None
+        assert m.species_slug == "zea_mays"
+        assert m.detail == (
+            f"structure scorer species is longer than its column ({_SLUG_WIDTH + 1} > "
+            f"{_SLUG_WIDTH})"
+        )
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_an_echoed_species_as_wide_as_the_slug_column_is_still_stored():
+    """Positive control: a species exactly the column's width is stored as the slug."""
+    species = "z" * _SLUG_WIDTH
+    db = SessionLocal()
+    try:
+        out = _mk_output(db, "echo-wide-ok")
+        m = structure_service.score_and_store(db, out, scorer=lambda r: _card(species=species))
+        assert m.status == "scored" and m.species_slug == species
+    finally:
+        db.rollback()
+        db.close()
+
+
 @pytest.mark.parametrize("attributes", [["leaf_axis_count"], "PASS", 3])
 def test_attributes_that_are_not_an_object_are_this_outputs_error(attributes):
     """The /benchmark template iterates organ_attributes.items(). A list was json.dumps'd into
@@ -420,6 +494,52 @@ def test_a_sidecar_whose_species_is_not_a_name_is_this_outputs_error(species):
         posted = []
         m = structure_service.score_and_store(db, out, scorer=posted.append)
         assert posted == [] and m.status == "error" and m.species_slug == ""
+    finally:
+        db.rollback()
+        db.close()
+
+
+def _sidecar_output(db, key, species):
+    out = _mk_output(db, key, species_slug=None)
+    out.asset_path = f"seed/ssc-sidecar-{out.id}.glb"
+    get_storage().save(
+        f"seed/ssc-sidecar-{out.id}__structure.json",
+        json.dumps({"species": species, "leaf_axis_count": 3}).encode(),
+    )
+    db.flush()
+    return out
+
+
+def test_a_sidecar_species_wider_than_the_slug_column_is_this_outputs_error():
+    """The sidecar's slug is stored as species_slug, a VARCHAR(64): a longer one was posted to
+    the scorer and then failed the flush on Postgres, outside any output's error handling."""
+    db = SessionLocal()
+    try:
+        out = _sidecar_output(db, "sidecar-wide", "Z" * (_SLUG_WIDTH + 1))
+        posted = []
+        m = structure_service.score_and_store(db, out, scorer=posted.append)
+        assert posted == [] and m.status == "error" and m.species_slug == ""
+        assert m.detail == (
+            f"output {out.id}: structure sidecar species is longer than the slug column "
+            f"({_SLUG_WIDTH + 1} > {_SLUG_WIDTH})"
+        )
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_a_sidecar_species_as_wide_as_the_slug_column_is_still_scored():
+    """Positive control: a sidecar species exactly the column's width (after the strip) is
+    slugged and posted."""
+    db = SessionLocal()
+    try:
+        out = _sidecar_output(db, "sidecar-wide-ok", "  " + "Z" * _SLUG_WIDTH + " ")
+        posted = []
+        m = structure_service.score_and_store(
+            db, out, scorer=lambda r: posted.append(r) or _card(species=None)
+        )
+        assert len(posted) == 1 and m.status == "scored"
+        assert m.species_slug == "z" * _SLUG_WIDTH
     finally:
         db.rollback()
         db.close()

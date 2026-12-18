@@ -38,6 +38,11 @@ class ScoringDisabled(RuntimeError):
     """Raised by the default scorer when SCORING_ENABLED is False (public instance)."""
 
 
+# OrganMetric.species_slug is a VARCHAR(64). SQLite ignores the width; Postgres refuses a longer
+# value at the flush, which is outside any output's error handling.
+_SLUG_WIDTH = OrganMetric.__table__.c.species_slug.type.length
+
+
 def _slug(species: str) -> str:
     """Canonical species slug — 'Zea mays' and 'zea_mays' both → 'zea_mays' (mirrors the
     AgriGen-side slugifier; the endpoint slugifies too, this keeps our stored slug consistent)."""
@@ -61,7 +66,13 @@ def resolve_record(db: Session, output: ModelOutput) -> tuple[dict | None, str]:
             raise ValueError(
                 f"output {output.id}: structure sidecar species is not a name ({species!r})"
             )
-        return sidecar, _slug(species)
+        slug = _slug(species)
+        if len(slug) > _SLUG_WIDTH:
+            raise ValueError(
+                f"output {output.id}: structure sidecar species is longer than the slug column "
+                f"({len(slug)} > {_SLUG_WIDTH})"
+            )
+        return sidecar, slug
 
     # Resolve species: prefer the recon Task's GT-bundle slug (authoritative), else the
     # procedural generator's declared variant.
@@ -105,9 +116,10 @@ def _get_or_create(db: Session, output_id: int) -> OrganMetric:
     return m
 
 
-# A SQLite INTEGER (and a Postgres BIGINT) is a signed 64-bit integer; a larger count fails the
-# flush, which is outside any output's error handling.
-_MAX_COUNT = 2**63 - 1
+# OrganMetric.n_attributes is `Integer`, which Postgres compiles to a 4-byte INTEGER (SQLite
+# stores any int, so a test database cannot show it); a larger count fails the flush, which is
+# outside any output's error handling.
+_MAX_COUNT = 2**31 - 1
 
 
 def _parse_card(card) -> dict:
@@ -154,6 +166,11 @@ def _parse_card(card) -> dict:
     species = card.get("species")
     if species is not None and not isinstance(species, str):
         raise ValueError(f"structure scorer species is not a name ({species!r})")
+    if species and len(species) > _SLUG_WIDTH:
+        # Stored as species_slug as it is (an empty echo falls back to the resolved slug).
+        raise ValueError(
+            f"structure scorer species is longer than its column ({len(species)} > {_SLUG_WIDTH})"
+        )
     return {
         "botanical_fidelity": None if fidelity is None else float(fidelity),
         "n_attributes": n,
@@ -254,8 +271,8 @@ def rescore_all(db: Session, *, scorer=_default_scorer) -> dict:
 
     When the scorer refuses because scoring is off (the public instance, whose scores are
     promoted, never recomputed) the run stops at the first output it would have scored, no
-    score is overwritten, and the tally carries a "disabled" key with the reason. Recording that as every output's error overwrote every
-    promoted score with status="error"."""
+    score is overwritten, and the tally carries a "disabled" key with the reason. (Recording the
+    refusal as each output's error would overwrite every promoted score with status="error".)"""
     outs = db.execute(select(ModelOutput).where(ModelOutput.is_gold.is_(False))).scalars().all()
     scored = errors = skipped = 0
     for o in outs:
