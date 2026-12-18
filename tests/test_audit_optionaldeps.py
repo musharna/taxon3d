@@ -545,11 +545,6 @@ def test_run_bpy_reports_an_unexecutable_blender_as_a_harness_error(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="preflight_sandbox catches only FileNotFoundError, so a Blender path that exists but "
-    "is not executable escapes as a bare PermissionError instead of HarnessError",
-)
 def test_preflight_reports_an_unexecutable_blender_as_a_harness_error(tmp_path):
     blender = _not_executable(tmp_path)
     with pytest.raises(commission.HarnessError):

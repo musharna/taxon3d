@@ -951,11 +951,6 @@ def test_bpy_sandbox_env_drops_secrets_and_the_database_url():
     assert commission._sandbox_env("/o.glb", base) == {"PATH": "/usr/bin", "OUT_GLB": "/o.glb"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission._sandbox_env passes credential-bearing URLs other than BIO3D_DATABASE_URL "
-    "(BIO3D_REDIS_URL, BIO3D_PUBLIC_DATABASE_URL) to the untrusted LLM-written bpy script",
-)
 def test_bpy_sandbox_env_drops_every_credential_bearing_url():
     from app import commission
 

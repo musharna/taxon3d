@@ -350,11 +350,6 @@ def test_recon_rescore_all_on_a_scoring_disabled_instance_refuses_and_keeps_scor
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="structure_service.score_and_store swallows ScoringDisabled, so /admin/rescore on a "
-    "public instance flips every scored OrganMetric to error and nulls its fidelity",
-)
 def test_structure_rescore_all_on_a_scoring_disabled_instance_keeps_scores(monkeypatch):
     from app import config, structure_service
     from app.models import OrganMetric

@@ -806,10 +806,6 @@ def test_extract_script_golden():
     assert extract_script("") == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission.extract_script leaves the fence in for ```py / ```Python / ```python3 / CRLF fences",
-)
 def test_extract_script_strips_common_fence_spellings():
     from app.commission import extract_script
 

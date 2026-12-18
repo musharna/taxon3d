@@ -24,6 +24,19 @@ design spec (internal).
   now split lines, as in 3Dmol.js. From Python, a rejected asset no longer
   leaves a new or renamed generator in the session, and a `meta` that JSON
   cannot encode fails before the upload is written to storage.
+- **Organ-fidelity rescoring keeps promoted scores and no longer stops on one bad card.**
+  On the public instance, where scoring is off, `/admin/rescore` stored "scoring disabled"
+  as every structure-known output's error, so it overwrote every promoted organ-fidelity
+  score with an error and an empty fidelity. It now leaves them alone and says in the
+  `organ` tally (`disabled`) that scoring is off. On a scoring instance, a
+  `/score_structure` answer whose `botanical_fidelity` was a word or a list, or whose
+  `n_attributes` did not fit the column (past 2^31 on Postgres), or whose species, or a
+  structure sidecar's, was longer than the 64-character slug column, made the database write
+  fail and stopped the rescore (a 500) for every output after it. List-shaped `attributes`
+  were stored and then broke the `/benchmark` page. These answers, and fidelities outside
+  [0, 1] (which used to be shown), are now recorded as that one output's error. An error
+  row no longer keeps the fidelity of an earlier run, which the difficulty scorecard went on
+  counting.
 - **An image-to-3D API key with a trailing newline was printed in full.** A
   key that no HTTP header can carry (a trailing newline, space or CR, a
   control character, non-ASCII) made h11 raise "Illegal header value" with
@@ -1431,6 +1444,22 @@ design spec (internal).
 - **`/media/o/{id}.lod.{ext}` served the full mesh of a non-GLB output.**
   No LOD exists for those formats, and the route is documented to 404 rather
   than fall back to the full asset; it now does.
+- **Commission harness: edge inputs no longer score the model for our failure.**
+  A script fenced as ```` ```py ````, ```` ```Python ```` or ```` ```python3 ````, or
+  with CRLF line ends, kept its fence line and failed on line 1 as the model's
+  `script_error`. A non-Python block before the script made the parser return the
+  prose between them. Both now read the script. One non-UTF-8 byte in the
+  script's output, or a non-ASCII character in the script under a non-UTF-8
+  locale, raised out of the sandbox and the cell was counted as
+  `dispatch_failed` (no row, re-billed on every resume). The sandbox now
+  passes text as UTF-8 both ways. A lone surrogate in a reply crashed the
+  attempt's database write and aborted the whole batch; it is now U+FFFD. A
+  run that exported nothing was scored on a GLB an earlier repair round left at
+  the same path; that file is now removed before each run. Any environment
+  variable whose value is a URL carrying a password (such as
+  `BIO3D_PUBLIC_DATABASE_URL` or `BIO3D_REDIS_URL`) is no longer passed to the
+  untrusted script. A Blender that is not executable now fails the preflight as
+  a `HarnessError`, the same way a missing one does.
 - **A failed `python -m app.seed --force` left an empty database.** The
   wipe was committed before the reseed began, so a reseed that failed
   part-way (for example, an unreachable remote storage bucket on the first
