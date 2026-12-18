@@ -13,11 +13,11 @@ import json
 import uuid
 from pathlib import Path
 
-from sqlalchemy import delete, func, insert, literal, select, text
+from sqlalchemy import delete, func, insert, literal, select, text, update
 from sqlalchemy.orm import Session
 
 from . import ingest
-from .models import ModelOutput, Submission, Task
+from .models import Generator, ModelOutput, Submission, Task
 from .storage import get_storage
 
 
@@ -99,18 +99,26 @@ def create_submission(
     """Validate + store a submitted asset and queue it for moderation.
 
     `slot` is a row from `reserve_slot`; it is filled in and becomes `pending`, rather than a
-    second row being added."""
+    second row being added.
+
+    Every check that can refuse the submission runs before the upload is written to storage:
+    storage has no delete, so a blob written ahead of a refusal is an orphan nothing reclaims."""
     task = db.get(Task, task_id)
     if task is None:
         raise ingest.IngestError(f"Unknown task_id {task_id}.")
     if not generator_slug:
         raise ingest.IngestError("generator_slug is required.")
+    sub = None
+    if slot is not None:
+        sub = db.get(Submission, slot)
+        if sub is None or sub.status != RESERVED:
+            raise ingest.IngestError("Submission slot is no longer reserved.")
     stats = ingest.validate_asset(data, ext)  # reject unparseable/empty up front
     # Submitter-supplied keys first, server-computed ones last: the moderator reads sha256 and
     # the geometry stats from this record, so the submitter must not be able to restate them.
     provenance = {**(meta or {}), "sha256": ingest.sha256(data), "submitted": True, **stats}
+    meta_json = json.dumps(provenance)
     rel = str(Path("submissions") / f"{uuid.uuid4().hex}.{ext.lower()}").replace("\\", "/")
-    get_storage().save(rel, data)
     fields = {
         "task_id": task_id,
         "generator_slug": generator_slug,
@@ -118,32 +126,56 @@ def create_submission(
         "title": title,
         "asset_path": rel,
         "asset_format": ext.lower(),
-        "meta_json": json.dumps(provenance),
+        "meta_json": meta_json,
         "submitter": submitter,
         "session_id": session_id,
         "status": "pending",
     }
-    if slot is None:
+    get_storage().save(rel, data)
+    if sub is None:
         sub = Submission(**fields)
         db.add(sub)
     else:
-        sub = db.get(Submission, slot)
-        if sub is None or sub.status != RESERVED:
-            raise ingest.IngestError("Submission slot is no longer reserved.")
         for name, value in fields.items():
             setattr(sub, name, value)
     db.flush()
     return sub
 
 
+def _claim_pending(db: Session, submission_id: int, status: str, note: str) -> Submission:
+    """Move one `pending` submission to `status` in a single conditional UPDATE.
+
+    Reading `status == "pending"` and writing afterwards let two moderators who both read the
+    row before either committed both act: two approvals made two ModelOutputs from one blob, and
+    an approval plus a rejection left a `rejected` row whose output was in the arena. The WHERE
+    clause makes the database the arbiter: the second UPDATE matches no row and is refused."""
+    claimed = db.execute(
+        update(Submission)
+        .where(Submission.id == submission_id, Submission.status == "pending")
+        .values(status=status, review_note=note, reviewed_at=_utcnow())
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        current = db.execute(
+            select(Submission.status).where(Submission.id == submission_id)
+        ).scalar()
+        if current is None:
+            raise ingest.IngestError("Unknown submission.")
+        raise ingest.IngestError(f"Submission already {current}.")
+    return db.get(Submission, submission_id, populate_existing=True)
+
+
 def approve(db: Session, submission_id: int, note: str = "") -> ModelOutput:
-    """Approve a pending submission → create a ModelOutput reusing the stored blob."""
-    sub = db.get(Submission, submission_id)
-    if sub is None:
-        raise ingest.IngestError("Unknown submission.")
-    if sub.status != "pending":
-        raise ingest.IngestError(f"Submission already {sub.status}.")
-    gen = ingest.upsert_generator(db, sub.generator_slug, name=sub.generator_name or None)
+    """Approve a pending submission → create a ModelOutput reusing the stored blob.
+
+    `generator_name` is the submitter's; it names a generator this approval creates and never
+    renames one that already exists under the slug."""
+    sub = _claim_pending(db, submission_id, "approved", note)
+    gen = db.execute(
+        select(Generator).where(Generator.slug == sub.generator_slug)
+    ).scalars().first() or ingest.upsert_generator(
+        db, sub.generator_slug, name=sub.generator_name or None
+    )
     task = db.get(Task, sub.task_id)
     output = ModelOutput(
         task_id=sub.task_id,
@@ -155,23 +187,12 @@ def approve(db: Session, submission_id: int, note: str = "") -> ModelOutput:
     )
     db.add(output)
     db.flush()
-    sub.status = "approved"
-    sub.review_note = note
     sub.model_output_id = output.id
-    sub.reviewed_at = _utcnow()
     return output
 
 
 def reject(db: Session, submission_id: int, note: str = "") -> Submission:
-    sub = db.get(Submission, submission_id)
-    if sub is None:
-        raise ingest.IngestError("Unknown submission.")
-    if sub.status != "pending":
-        raise ingest.IngestError(f"Submission already {sub.status}.")
-    sub.status = "rejected"
-    sub.review_note = note
-    sub.reviewed_at = _utcnow()
-    return sub
+    return _claim_pending(db, submission_id, "rejected", note)
 
 
 def list_submissions(db: Session, status: str | None = None) -> list[Submission]:

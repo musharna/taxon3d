@@ -103,6 +103,11 @@
       {% if m.caveat %}
       <div class="card-badge caveat-badge" title="{{ m.caveat }}">{{ m.caveat }}</div>
       {% endif %}
+      {% if m.meta_error %}
+      <div class="card-badge caveat-badge" title="{{ m.meta_error }}">
+        unreadable provenance record: {{ m.meta_error }}
+      </div>
+      {% endif %}
       <table class="metric-table">
         <tr>
           <td>chamfer</td>
@@ -128,9 +133,11 @@
         <tr>
           <td>GT band</td>
           <td>
-            {% if m.metrics.gt_band_lo is not none %}{{
-            "%.2f"|format(m.metrics.gt_band_lo) }}–{{
-            "%.2f"|format(m.metrics.gt_band_hi) }}{% else %}—{% endif %}
+            {# The scorer stores each side of the band on its own, so either can be missing. #}
+            {% set lo, hi = m.metrics.gt_band_lo, m.metrics.gt_band_hi %}
+            {% if lo is not none or hi is not none %}{{
+            "%.2f"|format(lo) if lo is not none else "?" }}–{{
+            "%.2f"|format(hi) if hi is not none else "?" }}{% else %}—{% endif %}
           </td>
         </tr>
       </table>

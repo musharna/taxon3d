@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -25,26 +26,68 @@ from app.models import (  # noqa: E402
 )
 from app.sourcing import is_reference_scan, untextured_flag  # noqa: E402
 
+logger = logging.getLogger(__name__)
+
 GRID_CONDITION = "multi4"
 JUDGE_MODEL = judge.JUDGE_MODEL
+
+
+def _malformed_traits(traits) -> str | None:
+    """Why a parsed, non-empty traits_json cannot be judged, or None when it can. A verdict
+    row needs each trait's `key` and `trait_class` as strings (TraitVerdict.trait_key and
+    .trait_class); run_batch and the dry-run read `key` from every trait."""
+    if not isinstance(traits, list):
+        return f"traits_json is a {type(traits).__name__}, not a list of traits"
+    for i, t in enumerate(traits):
+        if not isinstance(t, dict):
+            return f"trait {i} is a {type(t).__name__}, not an object"
+        for field in ("key", "trait_class"):
+            if not isinstance(t.get(field), str):
+                return f"trait {i} has no string {field!r}"
+    return None
+
+
+def _rubric_traits(rubric) -> list[dict]:
+    """The rubric's traits, or [] for a rubric with none or one that cannot be read.
+
+    An unreadable rubric is that one task's failure, so it is logged at ERROR naming the rubric
+    and its task is left out of this run; raising here (or in run_batch, which used to hit the
+    bad trait outside its per-output try) ended the whole batch over one row."""
+    try:
+        traits = json.loads(rubric.traits_json or "[]")
+    except ValueError as e:
+        why = f"traits_json is not valid JSON ({e})"
+    else:
+        if not traits:  # [] and the factories' {}: nothing to judge, not a corrupt row
+            return []
+        why = _malformed_traits(traits)
+        if why is None:
+            return traits
+    logger.error(
+        "trait rubric %s (%r, task %s): %s; its outputs are not judged until it is repaired",
+        rubric.id,
+        rubric.taxon,
+        rubric.task_id,
+        why,
+    )
+    return []
 
 
 def enumerate_work(db, task_ids) -> list[dict]:
     """One work row per (output, rubric) for non-gold, non-reference-scan, non-untextured
     outputs of tasks that HAVE a TraitRubric. Each row carries everything check_fn needs:
-    output_id, task_id, rubric_id, species (taxon), prompt, traits (parsed rubric list)."""
+    output_id, task_id, rubric_id, species (taxon), prompt, traits (parsed rubric list).
+    A task named more than once is queued once; a rubric that cannot be read is logged and
+    its task left out (see _rubric_traits)."""
     items: list[dict] = []
-    for tid in task_ids:
+    for tid in dict.fromkeys(task_ids):
         rubric = db.execute(select(TraitRubric).where(TraitRubric.task_id == tid)).scalars().first()
         if rubric is None:
             continue
         task = db.get(Task, tid)
         if task is None:
             continue
-        try:
-            traits = json.loads(rubric.traits_json or "[]")
-        except (ValueError, TypeError):
-            traits = []
+        traits = _rubric_traits(rubric)
         if not traits:
             continue
         for out in task.outputs:
@@ -87,7 +130,12 @@ def run_batch(
     """For each work output, call check_fn(species, prompt, sheet_b64(output_id), traits) and
     persist one TraitVerdict per returned trait (skipping (output_id, trait_key, judge_model)
     already stored). Per-output commit; counts written/skipped/errors. Outputs whose sheet
-    fails to render (sheet_b64 raises) are counted as errors and skipped, not crashed on."""
+    fails to render (sheet_b64 raises) are counted as errors and skipped, not crashed on.
+
+    max_outputs caps the outputs sent to check_fn (the paid call), whatever the call returned:
+    an output whose answer recorded nothing new, or failed to parse, was still paid for. An
+    output whose sheet failed to render made no call and does not count. `written` counts only
+    rows that were committed."""
     if work is None:
         work = enumerate_work(db, task_ids or [])
     seen = existing_keys(db)
@@ -106,12 +154,17 @@ def run_batch(
             continue
         try:
             b64 = sheet_b64(oid)
+            outputs_done += 1  # counted before the call: a call that then raises was still made
             results = check_fn(item["species"], item["prompt"], b64, item["traits"])
-            wrote_here = 0
+            # Staged, and folded into `seen`/`written` only once the commit lands: a bad row
+            # part-way through, or a commit that loses a race on uq_trait_verdict, rolls the
+            # whole output back, and none of its rows were stored.
+            staged: set = set()
+            skipped_here = 0
             for r in results:
                 key = (oid, r["trait_key"], judge_model)
-                if key in seen:
-                    skipped += 1
+                if key in seen or key in staged:
+                    skipped_here += 1
                     continue
                 db.add(
                     TraitVerdict(
@@ -124,12 +177,11 @@ def run_batch(
                         judge_model=judge_model,
                     )
                 )
-                seen.add(key)
-                written += 1
-                wrote_here += 1
+                staged.add(key)
             db.commit()
-            if wrote_here:
-                outputs_done += 1
+            seen |= staged
+            written += len(staged)
+            skipped += skipped_here
         except Exception as e:  # noqa: BLE001 — best-effort batch: count + continue
             db.rollback()
             errors += 1
@@ -146,11 +198,13 @@ def _real_sheet_b64_factory(db, capture_multi):
         )
         from app import config
 
+        # A failed re-render leaves the previous sheet on disk, a picture of the mesh before
+        # its last rewrite, so this output's failure is checked first, not the file.
+        detail = next((f["error"] for f in res["failures"] if f["oid"] == output_id), None)
         path = Path(config.ASSET_DIR) / judge_render.contact_sheet_path(output_id, GRID_CONDITION)
-        if not (path.exists() and path.stat().st_size > 0):
-            detail = next(
-                (f["error"] for f in res["failures"] if f["oid"] == output_id), "no sheet written"
-            )
+        if detail is None and not (path.exists() and path.stat().st_size > 0):
+            detail = "no sheet written"
+        if detail is not None:
             raise RuntimeError(f"render failed for output {output_id}: {detail}")
         return base64.b64encode(path.read_bytes()).decode()
 

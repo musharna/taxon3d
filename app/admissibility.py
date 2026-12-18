@@ -109,9 +109,13 @@ def assert_rubric_coverage(
     discovering it in a diff afterwards."""
     reg = _registry()
     names = _effective_rubric() if rubric is None else rubric
+    # Built ONCE, before the loop: every predicate must be asked about the same ids. Rebuilding it
+    # per predicate let a one-shot iterator be used up by the first one, so every later predicate
+    # was asked about nothing and passed.
+    wanted = set(output_ids)
     missing: dict[str, list[int]] = {}
     for name in names:
-        gap = sorted(reg[name].unevaluated_output_ids(db) & set(output_ids))
+        gap = sorted(reg[name].unevaluated_output_ids(db) & wanted)
         if gap:
             missing[name] = gap
     if missing:

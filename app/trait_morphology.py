@@ -9,8 +9,12 @@ the taxon's Wikispecies page (resolve-verified at load). See the 2026-06-30 spec
 
 from __future__ import annotations
 
+import logging
+
 from .trait_sources import wikidata_traits
 from .traits import judgeable_reason
+
+log = logging.getLogger(__name__)
 
 WIKISPECIES = "https://species.wikimedia.org/wiki/"
 
@@ -237,7 +241,9 @@ def build_morphology_rubric(taxon: str, *, sparql_fn) -> list[dict]:
     """Assemble taxon's rubric: Wikidata db-tier traits first, then authored ref-tier
     traits, deduped on (trait_class, expected.lower()) with db preferred. Every trait is
     stamped with source_tier+citation and validated (schema-judgeable). Raises on an
-    unknown taxon or a non-judgeable authored trait (author bug)."""
+    unknown taxon or a non-judgeable authored trait (author bug). A non-judgeable Wikidata
+    value is external data, not an author bug: that one db trait is logged and dropped, and
+    it does not claim the dedup slot of an authored trait."""
     if taxon not in MORPHOLOGY_TRAITS:
         raise ValueError(f"no authored morphology for {taxon!r}")
     out: list[dict] = []
@@ -247,6 +253,16 @@ def build_morphology_rubric(taxon: str, *, sparql_fn) -> list[dict]:
         taxon, sparql_fn=sparql_fn
     ):  # stamp source_tier=db (wikidata_traits omits it)
         t = {**t, "source_tier": "db"}
+        reason = judgeable_reason({**t, "taxon": taxon})
+        if reason is not None:
+            log.error(
+                "dropped Wikidata trait %r=%r for %r: not judgeable (%s)",
+                t["key"],
+                t["expected"],
+                taxon,
+                reason,
+            )
+            continue
         key = (t["trait_class"], (t["expected"] or "").strip().lower())
         if key in seen:
             continue

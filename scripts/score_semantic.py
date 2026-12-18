@@ -32,7 +32,25 @@ _RENDER_ONE = str(Path(__file__).resolve().parent / "render_one_sheet.py")
 # recovery, stalling the whole batch (observed: 8 min hung on one big recon mesh). So render each
 # output in an ISOLATED subprocess (own process group) with a hard OS timeout; a wedge is force-
 # killed (whole group, incl. chromium) and the output skipped instead of hanging the run.
-_RENDER_TIMEOUT_S = int(os.environ.get("BIO3D_RENDER_TIMEOUT_S", "180"))
+
+
+def _render_timeout_s(raw: str) -> int:
+    """BIO3D_RENDER_TIMEOUT_S as a positive whole number of seconds. 0 or less would make
+    Popen.wait time out at once, so every uncached output would be killed as 'wedged'."""
+    try:
+        seconds = int(raw)
+    except ValueError:
+        raise ValueError(
+            f"BIO3D_RENDER_TIMEOUT_S must be a positive integer (seconds), got {raw!r}"
+        ) from None
+    if seconds <= 0:
+        raise ValueError(
+            f"BIO3D_RENDER_TIMEOUT_S must be a positive integer (seconds), got {raw!r}"
+        )
+    return seconds
+
+
+_RENDER_TIMEOUT_S = _render_timeout_s(os.environ.get("BIO3D_RENDER_TIMEOUT_S", "180"))
 
 
 def _sheet_provider():
@@ -49,14 +67,20 @@ def _sheet_provider():
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            rc = None
             try:
                 rc = proc.wait(timeout=_RENDER_TIMEOUT_S)
             except subprocess.TimeoutExpired:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                proc.wait()
                 raise RuntimeError(
                     f"render wedged (> {_RENDER_TIMEOUT_S}s) for output {output_id} — killed + skipped"
                 ) from None
+            finally:
+                # Still running: a timeout, or Ctrl-C / any other exception during the wait. The
+                # render is in its own session, so the terminal's SIGINT never reaches it or its
+                # chromium; unless killed here they outlive this process.
+                if rc is None:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    proc.wait()
             if rc != 0:
                 raise RuntimeError(f"render failed (exit {rc}) for output {output_id}")
         with open(path, "rb") as f:
@@ -74,9 +98,17 @@ def _build_client():
 _CHUNK = 25  # commit every N outputs -> durable + resumable (a kill loses at most one chunk)
 
 
+def _limit(raw: str) -> int:
+    """--limit: a whole number >= 0. A negative N would slice work[:-N], scoring all but N."""
+    n = int(raw)
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0 (0 = all), got {n}")
+    return n
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Batch-score semantic admissibility.")
-    ap.add_argument("--limit", type=int, default=0, help="score at most N outputs (0 = all)")
+    ap.add_argument("--limit", type=_limit, default=0, help="score at most N outputs (0 = all)")
     ap.add_argument(
         "--generator",
         action="append",
@@ -104,6 +136,9 @@ def main() -> int:
             db.commit()  # durable per chunk: progress survives a kill, run is resumable
             for k in total:
                 total[k] += summary[k]
+            # Name each failed output and its error: the count alone left no way to find them.
+            for f in summary["failures"]:
+                print(f"  failed: output {f['output_id']}: {f['error']}", file=sys.stderr)
             print(
                 f"chunk {i // _CHUNK + 1}: +{summary['scored']} scored, +{summary['errors']} err "
                 f"(cum {total['scored']}/{len(work)})",

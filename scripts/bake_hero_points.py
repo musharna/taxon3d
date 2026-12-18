@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -67,15 +68,48 @@ def _top_reconstruction_glb(db, kingdom: str) -> tuple[str, int] | None:
             continue
         try:
             positions, triangles = hero_points.mesh_arrays(path.read_bytes())
-        except Exception:
-            continue  # points-mode or unparseable — skip, want a mesh to sample
+        except Exception as e:
+            # Points-mode, unparseable or unreadable (a reader can also raise RecursionError on
+            # a deeply nested JSON chunk): skip to the next candidate, but name it, so a
+            # lower-ranked pick is never a silent one.
+            print(f"skip {kingdom} {out.asset_path}: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
         if len(positions) >= 200 and len(triangles) >= 100:
             return out.asset_path, len(positions)
     return None
 
 
+def _write_cloud(path: Path, cloud: list[list[float]]) -> None:
+    """Write `cloud` as compact JSON, replacing `path` only once the new file is complete.
+
+    `allow_nan=False`: hero_points.js reads the file with `Response.json()`, which refuses
+    the NaN / Infinity tokens `json.dumps` writes by default, so a non-finite coordinate is a
+    ValueError here and the previous file stays. The temp file sits beside `path` so the
+    `os.replace` is atomic, and a failed write removes it instead of truncating `path`.
+    """
+    text = json.dumps(cloud, separators=(",", ":"), allow_nan=False)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _publish(kingdom: str, src: str, cloud: list[list[float]]) -> bool:
+    """Write one kingdom's cloud; a cloud that is not valid JSON fails that kingdom only."""
+    try:
+        _write_cloud(OUT_DIR / f"{kingdom}.json", cloud)
+    except ValueError as e:
+        print(f"FATAL: {kingdom} cloud from {src} not written: {e}", file=sys.stderr)
+        return False
+    return True
+
+
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    status = 0
     root = Path(str(config.ASSET_DIR))
 
     # plants: GT scan
@@ -84,8 +118,10 @@ def main() -> int:
         print(f"FATAL: plant GT scan missing: {gt}", file=sys.stderr)
         return 1
     cloud = hero_points.prepare_cloud(hero_points.points_arrays(gt.read_bytes()), None)
-    (OUT_DIR / "plants.json").write_text(json.dumps(cloud, separators=(",", ":")))
-    print(f"plants  <- {PLANT_GT} (GT scan) -> {len(cloud)} pts")
+    if _publish("plants", PLANT_GT, cloud):
+        print(f"plants  <- {PLANT_GT} (GT scan) -> {len(cloud)} pts")
+    else:
+        status = 1
 
     # fungi / animals: curated (or top) reconstruction mesh, surface-sampled + cleaned
     with SessionLocal() as db:
@@ -113,10 +149,12 @@ def main() -> int:
                 # crop the sparse stem base/foot that reads as a stray tail (fungi only)
                 crop_base_frac=0.15 if iso else 0.0,
             )
-            (OUT_DIR / f"{kingdom}.json").write_text(json.dumps(cloud, separators=(",", ":")))
-            print(f"{kingdom:7s} <- {rel} (recon, {nverts} verts) -> {len(cloud)} pts")
+            if _publish(kingdom, rel, cloud):
+                print(f"{kingdom:7s} <- {rel} (recon, {nverts} verts) -> {len(cloud)} pts")
+            else:
+                status = 1
 
-    return 0
+    return status
 
 
 if __name__ == "__main__":
