@@ -11,7 +11,9 @@ traceback lines, A/B answers, image sniffing, content types, client IPs, the tes
 Every test asserts an exact value or an exact exception type and carries a positive control, so
 a change that refuses everything cannot pass. Each bug this pass found is a minimal reproduction
 marked `xfail(strict=True)`: when the bug is fixed the test XPASSes, which fails the run, and
-the marker comes off.
+the marker comes off. Master fixed four of them while this file was in review (the over-long
+`meta` integer, non-object `meta_json` in `untextured_flag`, fal's missing `response_url`, and
+non-object manifest entries) and bounded the admin routes' ids; those tests now pin the fix.
 
 Nothing here reaches the network, a subprocess, Blender or a GPU: provider and scorer HTTP goes
 through `httpx.MockTransport`, the OpenRouter `post` is a stand-in, and `time.sleep` is
@@ -93,9 +95,10 @@ def _json(keys: list[str]):
 # ============================================================ 1. integer ids from a request
 
 # One past the largest SQLite INTEGER (a signed 64-bit value). FastAPI and pydantic accept any
-# Python int for an `int` parameter, so this reaches `db.get` unchanged.
+# Python int for an `int` parameter, so unless a route bounds it this reaches `db.get` unchanged.
 _TOO_BIG = 2**63
-_ABSENT = 2**63 - 1  # the largest id SQLite can hold, and one no test row has
+# The largest Postgres INTEGER id, the range the admin routes now accept, and one no test row has.
+_ABSENT = 2**31 - 1
 
 
 def _id_requests(n: int) -> dict[str, tuple[str, str, dict]]:
@@ -147,7 +150,7 @@ def _send(route: str, n: int):
 
 @pytest.mark.parametrize("route", sorted(_NOT_FOUND))
 def test_an_id_no_row_has_is_a_client_error(route):
-    """Positive control for the xfail below: the largest storable id is answered as unknown."""
+    """Positive control for the tests below: the largest storable id is answered as unknown."""
     r = _send(route, _ABSENT)
     status, detail = _NOT_FOUND[route]
     assert r.status_code == status, r.text[:300]
@@ -155,11 +158,25 @@ def test_an_id_no_row_has_is_a_client_error(route):
         assert r.json()["detail"] == detail
 
 
-@pytest.mark.xfail(
+def test_an_admin_route_refuses_an_id_past_the_integer_column_with_a_422():
+    """Admin path ids are bounded to a Postgres INTEGER, so FastAPI refuses before the handler."""
+    r = _send("admin_hide", _TOO_BIG)
+    assert r.status_code == 422, r.text[:300]
+    assert [(e["loc"], e["type"]) for e in r.json()["detail"]] == [
+        (["path", "output_id"], "less_than_equal")
+    ]
+
+
+_UNBOUNDED = pytest.mark.xfail(
     strict=True,
     reason="an integer id >= 2**63 reaches db.get unchecked; SQLite raises OverflowError -> 500",
 )
-@pytest.mark.parametrize("route", sorted(_NOT_FOUND))
+
+
+@pytest.mark.parametrize(
+    "route",
+    [pytest.param(r, marks=_UNBOUNDED) for r in sorted(_NOT_FOUND) if r != "admin_hide"],
+)
 def test_an_id_past_the_integer_column_is_a_client_error_not_a_500(route):
     r = _send(route, _TOO_BIG)
     assert r.status_code < 500, f"{route}: {r.status_code} {r.text[:200]}"
@@ -208,27 +225,20 @@ def test_meta_text_is_an_object_or_a_400(text):
     assert got == 400 or isinstance(got, dict)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_parse_meta catches JSONDecodeError, not the ValueError json raises for a "
-    "number over 4300 digits, so /api/submit answers 500",
-)
 def test_meta_with_an_over_long_integer_is_a_400():
+    """json raises a plain ValueError (not JSONDecodeError) past Python's 4300-digit limit."""
     meta = '{"n": ' + "9" * 4301 + "}"
     with pytest.raises(HTTPException) as exc:
         _parse_meta(meta)
     assert exc.value.status_code == 400
+    assert exc.value.detail.startswith("meta must be valid JSON: Exceeds the limit (4300 digits)")
 
 
 def test_meta_at_the_integer_digit_limit_still_parses():
-    """Positive control for the xfail above: 4300 digits is within Python's limit."""
+    """Positive control for the test above: 4300 digits is within Python's limit."""
     assert _parse_meta('{"n": ' + "9" * 4300 + "}") == {"n": int("9" * 4300)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the public /api/submit route answers 500 for a meta holding a >4300-digit number",
-)
 def test_submit_route_refuses_an_over_long_integer_meta_with_a_400():
     integrity.reset_rate_limits()
     r = TestClient(app, raise_server_exceptions=False).post(
@@ -241,6 +251,7 @@ def test_submit_route_refuses_an_over_long_integer_meta_with_a_400():
         files={"file": ("x.glb", b"glTF", "model/gltf-binary")},
     )
     assert r.status_code == 400, r.text[:200]
+    assert r.json()["detail"].startswith("meta must be valid JSON: ")
 
 
 def test_submit_route_reads_a_valid_meta_then_checks_the_task():
@@ -273,13 +284,10 @@ def test_untextured_flag_scopes_an_unparseable_row_to_none():
     assert untextured_flag(NS(id=9, meta_json="")) is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="untextured_flag lets AttributeError escape for meta_json that parses to a "
-    "non-object (null, [], 3), so one such row aborts the vote-pool and leaderboard passes",
-)
 @pytest.mark.parametrize("meta_json", ["null", "[]", "3", '"x"'])
 def test_untextured_flag_scopes_a_non_object_row_to_none(meta_json):
+    """JSON that parses to a non-object is as unreadable as JSON that does not parse: the batch
+    wrapper scopes it to the row instead of letting AttributeError abort the whole pass."""
     assert untextured_flag(NS(id=1, meta_json=meta_json)) is None
 
 
@@ -320,14 +328,10 @@ def _leaderboard_status(meta_json: str) -> tuple[int, int]:
 
 
 def test_leaderboard_renders_beside_an_output_with_object_meta():
-    """Positive control for the xfail below."""
+    """Positive control for the test below."""
     assert _leaderboard_status('{"untextured": false}') == (200, 200)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="one output whose meta_json is the JSON null 500s /leaderboard and /api/leaderboard",
-)
 def test_leaderboard_renders_beside_an_output_with_null_meta():
     assert _leaderboard_status("null") == (200, 200)
 
@@ -480,14 +484,16 @@ def test_fal_poll_without_a_status_url_is_an_image3derror():
         _poll_fal({"status": "COMPLETED"}, handle={"response_url": "https://q/r"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FalTransport.poll guards a missing status_url but indexes response_url, so a "
-    "submit handle without it raises KeyError on completion",
-)
 def test_fal_poll_without_a_response_url_is_an_image3derror():
-    with pytest.raises(Image3DError):
+    with pytest.raises(
+        Image3DError, match="^fal: job COMPLETED but no response_url in submit response$"
+    ):
         _poll_fal({"status": "COMPLETED"}, handle={"status_url": "https://q/s"})
+    # an unfinished job never needs the response_url, so its absence is not yet an error
+    assert _poll_fal({"status": "IN_PROGRESS"}, handle={"status_url": "https://q/s"}) == (
+        "IN_PROGRESS",
+        None,
+    )
 
 
 @pytest.mark.xfail(
@@ -923,12 +929,10 @@ def test_load_manifest_positive_control(tmp_path):
         benchmarks.load_manifest(_manifest(tmp_path, {"entries": []}))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="load_manifest checks fields with `f in entry`, so a string entry naming every "
-    "field passes validation and a number entry raises TypeError, not IngestError",
+@pytest.mark.parametrize(
+    "entry,kind", [(" ".join(benchmarks.REQUIRED_FIELDS), "str"), (5, "int")], ids=["str", "int"]
 )
-@pytest.mark.parametrize("entry", [" ".join(benchmarks.REQUIRED_FIELDS), 5], ids=["str", "int"])
-def test_load_manifest_refuses_an_entry_that_is_not_an_object(tmp_path, entry):
-    with pytest.raises(IngestError):
+def test_load_manifest_refuses_an_entry_that_is_not_an_object(tmp_path, entry, kind):
+    """A string naming every field used to pass `f in entry`, and a number raised TypeError."""
+    with pytest.raises(IngestError, match=rf"^Manifest entry 0 is a {kind}, not an object\.$"):
         benchmarks.load_manifest(_manifest(tmp_path, [entry]))
