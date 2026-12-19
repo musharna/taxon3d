@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Dataset exports: dangling votes, timestamps, LOD stamping and the
+  release tarball.** The Hugging Face preference table skips a vote whose
+  output or generator row is gone, as the boards do, instead of the whole
+  build dying with `AttributeError`. Every HF dataset timestamp now names its
+  UTC offset (`+00:00`); a naive string read as the consumer's local time. The
+  public bundle's LOD stamp refuses a `meta_json` that is not JSON or not a
+  JSON object with a `ValueError` naming the output, where it used to write
+  `{"lod": true}` over the stored provenance (or raise a bare `TypeError`).
+  `build_dataset_release` writes a byte-identical `.tar.gz` for identical
+  inputs: the gzip header carries no timestamp or temp-file name, and members
+  carry no build-time mtime.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
