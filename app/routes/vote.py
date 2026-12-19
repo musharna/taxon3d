@@ -455,15 +455,29 @@ def _build_calibration_comparison(db: Session, session_id: str) -> dict | None:
     has no FK cascade, so a data purge can leave them) are skipped: excluded from `total` AND
     never selected as target, so they can't 500 this path the way the gold path once did."""
     all_pairs = db.execute(select(CalibrationPair)).scalars().all()
+
+    # Every row the pairs reference, and this session's voted pairs per criterion, are read in a
+    # fixed number of statements up front. Reading them inside the loop cost four row lookups
+    # and one voted-pairs query PER pair, so this ballot grew with the size of the set.
+    def _by_id(model, ids: set[int]) -> dict:
+        if not ids:
+            return {}
+        return {r.id: r for r in db.execute(select(model).where(model.id.in_(ids))).scalars()}
+
+    crits = _by_id(Criterion, {cp.criterion_id for cp in all_pairs})
+    tasks = _by_id(Task, {cp.task_id for cp in all_pairs})
+    outputs = _by_id(ModelOutput, {i for cp in all_pairs for i in (cp.output_a_id, cp.output_b_id)})
+    voted_pairs = {cid: integrity.voted_pairs_for(db, session_id, cid) for cid in crits}
+
     total = 0
     voted = 0
     target = None
     target_rows = None
     for cp in all_pairs:
-        crit = db.get(Criterion, cp.criterion_id)
-        task = db.get(Task, cp.task_id)
-        out_a = db.get(ModelOutput, cp.output_a_id)
-        out_b = db.get(ModelOutput, cp.output_b_id)
+        crit = crits.get(cp.criterion_id)
+        task = tasks.get(cp.task_id)
+        out_a = outputs.get(cp.output_a_id)
+        out_b = outputs.get(cp.output_b_id)
         if crit is None or task is None or out_a is None or out_b is None:
             continue  # dangling pair — unusable; exclude from progress + target selection
         if out_a.hidden_at is not None or out_b.hidden_at is not None:
@@ -473,10 +487,9 @@ def _build_calibration_comparison(db: Session, session_id: str) -> dict | None:
             # the open pool); withholding is the one rule every serving path must share.
             continue
         total += 1
-        already = integrity.already_voted_pair(
-            db, session_id, cp.output_a_id, cp.output_b_id, cp.criterion_id
-        )
-        if already:
+        # The same set integrity.already_voted_pair consults, so "voted" here is exactly what
+        # the /api/vote guard 409s.
+        if frozenset((cp.output_a_id, cp.output_b_id)) in voted_pairs[cp.criterion_id]:
             voted += 1
         elif target is None:
             target = cp
@@ -697,6 +710,10 @@ def api_vote(
     # 2. Human verification (no-op unless REQUIRE_CAPTCHA is enabled).
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
+    # Commit the verification on its own: the token is single-use and already spent at the
+    # provider, so a refusal below (unknown, foreign or already-voted ballot) must not roll it
+    # back with the vote, or the next process to serve this session locks the voter out.
+    db.commit()
 
     comparison = _get_by_request_id(db, Comparison, vote_in.comparison_id)
     if comparison is None:
@@ -777,6 +794,7 @@ def api_kvote(
         raise HTTPException(429, "Rate limit exceeded — slow down")
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
+    db.commit()  # the spent token's verification outlives a refusal below; see api_vote
     ballot = _get_by_request_id(db, KBallot, kvote_in.ballot_id)
     if ballot is None:
         raise HTTPException(404, "Unknown ballot")
@@ -937,7 +955,17 @@ def media_asset(
         raise HTTPException(404, "Unknown output")
     ctype = content_type_for(o.asset_path)
     if getattr(storage, "remote", False):
-        body = storage.read(o.asset_path)
+        try:
+            body = storage.read(o.asset_path)
+        except Exception:
+            # A row whose blob was never uploaded (or was deleted) is the same "Asset missing"
+            # the local branch answers, not a 500. Each backend raises its own error for an
+            # absent key (botocore ClientError on S3/R2), so ask the backend rather than parse
+            # the error — and only on failure, so the hot path stays one round trip per mesh.
+            # Any other read failure still raises.
+            if not storage.exists(o.asset_path):
+                raise HTTPException(404, "Asset missing") from None
+            raise
         # Hash the bytes we already had to fetch. Deriving the validator from the output id
         # instead would keep matching after a re-export replaced the blob, and voters would hold
         # the superseded mesh until max-age expired.
