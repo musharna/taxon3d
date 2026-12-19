@@ -35,6 +35,7 @@ from . import (
     dataset,
     difficulty,
     fidelity,
+    ingest,
     integrity,
     kingdoms,
     indexnow,
@@ -2312,7 +2313,8 @@ def trait_scorecard_page(output_id: int, request: Request, db: Session = Depends
     """Per-output Mode-C scorecard: each verdict joined to its rubric trait + the score."""
     from .models import TraitRubric, TraitScore, TraitVerdict
 
-    output = db.get(ModelOutput, output_id)
+    fits = ingest._id_fits(db, ModelOutput.__table__.c.id, output_id)
+    output = db.get(ModelOutput, output_id) if fits else None
     if output is None:
         raise HTTPException(404, "Unknown output")
 
