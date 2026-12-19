@@ -166,7 +166,9 @@ def downscale_glb(
 
     Raises ValueError for bytes that are not a readable GLB, `gltf_shape.MalformedGLB` among
     them for a JSON chunk the walk cannot read; the public export names the asset on it. Also
-    raises ValueError for a `max_dim` below 1 or a `quality` outside WebP's 0..100.
+    raises ValueError for a `max_dim` below 1 or a `quality` outside WebP's 0..100. A texture
+    that cannot be decoded is `skipped`; a WebP encoder that cannot run here (KeyError('WEBP')
+    from a Pillow built without it) raises, since it would skip every texture in the corpus.
     """
     from PIL import Image
 
@@ -211,13 +213,18 @@ def downscale_glb(
             # Pillow opens that as P, L or RGB with the transparency in `info`.
             im = _eight_bit(im)
             im = im.convert("RGBA" if im.has_transparency_data else "RGB")
-            out = io.BytesIO()
-            # method=6 is the slowest/best WebP search. This runs offline at release time, so
-            # encode cost is irrelevant next to every future visitor's download.
-            im.resize(new_size, Image.LANCZOS).save(out, "WEBP", quality=quality, method=6)
+            im = im.resize(new_size, Image.LANCZOS)
         except Exception:
             skipped += 1  # unreadable or unsupported codec: ship the original bytes
             continue
+        # The encode stays outside the skip above. Its input is a decoded RGB(A) image at most
+        # `max_dim` on a side, so a failure here is this machine's (a Pillow built without WebP
+        # raises KeyError('WEBP')), not the texture's: read as a skip, it returned every file
+        # unchanged and silently turned downscaling off for the whole corpus.
+        out = io.BytesIO()
+        # method=6 is the slowest/best WebP search. This runs offline at release time, so
+        # encode cost is irrelevant next to every future visitor's download.
+        im.save(out, "WEBP", quality=quality, method=6)
         replacement[bv] = out.getvalue()
         image["mimeType"] = "image/webp"
 
