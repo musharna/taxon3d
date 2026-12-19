@@ -65,6 +65,7 @@ def test_every_rating_row_the_call_log_and_the_counts(db, monkeypatch):
         players=[g3.id, g1.id],
         matches=[(g1.id, g2.id), (g2.id, g4.id), (g2.id, g1.id)],
         groups=[9, -2, 9],
+        ties=[True, False, True],
     )
     bt = record_bt(
         monkeypatch,
@@ -86,7 +87,7 @@ def test_every_rating_row_the_call_log_and_the_counts(db, monkeypatch):
         (
             [g1.id, g2.id, g3.id, g4.id],
             [(g1.id, g2.id), (g2.id, g4.id), (g2.id, g1.id)],
-            {"bootstrap": 11, "groups": [9, -2, 9]},
+            {"bootstrap": 11, "groups": [9, -2, 9], "ties": [True, False, True]},
         )
     ]
     db.rollback()  # the default commit=True made the rows durable

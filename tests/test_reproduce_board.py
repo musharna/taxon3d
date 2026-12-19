@@ -52,9 +52,9 @@ def test_ties_split_and_bad_votes_are_dropped(tmp_path):
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     board = rebuild(load_preferences(p), criterion="overall", bootstrap=0)
     by = {r["slug"]: r for r in board}
-    # A tie is credited as one win EACH WAY and app/ranking.py counts every credited match, so
-    # 4 ties are 8 games per side — the same figure the site's board shows. 'bad' adds nothing.
-    assert by["A"]["n_games"] == 8 and by["B"]["n_games"] == 8
+    # A tie is credited as one win EACH WAY in the fit but counted as ONE game, so 4 ties are
+    # 4 games per side — the same figure the site's board shows. 'bad' adds nothing.
+    assert by["A"]["n_games"] == 4 and by["B"]["n_games"] == 4
     assert abs(by["A"]["bt_score"] - by["B"]["bt_score"]) < 1e-6
 
 

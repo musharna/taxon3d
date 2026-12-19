@@ -55,6 +55,7 @@ def test_the_whole_board_and_every_call(db, monkeypatch):
         players=[g1.id, g2.id, g3.id, g4.id, 999],
         matches=[(g1.id, g2.id), (g2.id, 999)],
         groups=[-1, 4],
+        ties=[False, False],
         names={g1.id: "Alpha label"},
     )
     bt = record_bt(
@@ -80,7 +81,7 @@ def test_the_whole_board_and_every_call(db, monkeypatch):
         (
             [g1.id, g2.id, g3.id, g4.id, 999],
             [(g1.id, g2.id), (g2.id, 999)],
-            {"bootstrap": 17, "groups": [-1, 4]},
+            {"bootstrap": 17, "groups": [-1, 4], "ties": [False, False]},
         )
     ]
     assert seen == [

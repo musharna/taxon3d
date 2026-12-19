@@ -466,12 +466,6 @@ def test_bt_n_games_counts_one_decisive_vote_once():
         close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ranking.bradley_terry (app/ranking.py:248) counts each half of a split tie as a game, "
-    "so after recompute_scope a tie vote is 2 n_games, not the 1 BTResult documents; 15 ties "
-    "make a model 'firm' (threshold 30 votes)",
-)
 def test_bt_n_games_counts_a_tie_vote_once_as_documented():
     """BTResult.n_games: "games played (ties count as 1)"; config.py: firm is `n_games >= 30`,
     "a vote count"; apply_vote counts a tie as one game."""
