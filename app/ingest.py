@@ -19,8 +19,8 @@ import uuid
 from pathlib import Path
 
 from sqlalchemy import BigInteger, Integer, SmallInteger, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import config, paradigms
@@ -211,12 +211,10 @@ def upsert_generator(
     alone.
 
     A concurrent request can create the same slug between the read and the insert here (two
-    moderators approving submissions under one new slug), and `slug` is UNIQUE. The insert is
-    ON CONFLICT (slug) DO NOTHING, so the request that loses reads back and uses the row the
-    other one committed, without renaming it. A plain ORM flush raised IntegrityError into the
-    caller, which no route answers, so it was a 500. Not a SAVEPOINT: on SQLite through pysqlite
-    a released outermost SAVEPOINT commits, which would keep the row even when the caller then
-    rolls back; this INSERT stays in the caller's transaction on both backends.
+    moderators approving submissions under one new slug), and `slug` is UNIQUE. A plain ORM
+    flush raised IntegrityError into the caller, which no route answers, so it was a 500. Now the
+    request that loses reads back and uses the row the other one committed, without renaming it
+    (see `_insert_generator`).
     """
 
     def _by_slug() -> Generator | None:
@@ -224,25 +222,19 @@ def upsert_generator(
 
     gen = _by_slug()
     if gen is None:
-        db.flush()  # the caller's pending writes go first, as the ORM insert used to flush them
-        insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
-        values = {
-            "slug": slug,
-            "name": name or slug,
-            "kind": kind,
-            "description": description,
-            "is_anonymous": True,
+        db.flush()  # the caller's pending writes go first, never inside the conflict handling
+        row = Generator(
+            slug=slug,
+            name=name or slug,
+            kind=kind,
+            description=description,
+            is_anonymous=True,
             # Omitted, not NULL, when unknown: the column is NOT NULL with a "" default.
             **({"paradigm": paradigm} if paradigm else {}),
-        }
-        created = db.execute(
-            insert(Generator)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=[Generator.slug])
-            .returning(Generator.id)
-        ).scalar()
+        )
+        created = _insert_generator(db, row)
         gen = _by_slug()
-        if created is not None:
+        if created:
             if not paradigm and config.ARENA_VOTE_PARADIGMS:
                 logger.warning(
                     "generator %r created with no paradigm — it is OFF the arena vote roster "
@@ -258,6 +250,38 @@ def upsert_generator(
     if paradigm and not gen.paradigm:
         gen.paradigm = paradigm
     return gen
+
+
+def _insert_ignores_conflict(dialect: str) -> bool:
+    """Whether `_insert_generator` uses SQLite's INSERT ... ON CONFLICT DO NOTHING."""
+    return dialect == "sqlite"
+
+
+def _insert_generator(db: Session, row: Generator) -> bool:
+    """Insert `row` unless its slug already exists. True when this call created it.
+
+    Every other dialect (Postgres, MySQL, ...) gets the portable form: the ORM insert inside a
+    SAVEPOINT, so losing the UNIQUE race costs only the savepoint and the caller's transaction
+    survives, as in `integrity.get_or_create_session`. SQLite cannot use that: through pysqlite
+    a released outermost SAVEPOINT commits, so the row would be kept even when the caller then
+    rolls back. There ON CONFLICT DO NOTHING keeps the insert in the caller's transaction."""
+    if _insert_ignores_conflict(db.get_bind().dialect.name):
+        values = {c.key: getattr(row, c.key) for c in Generator.__table__.c if c.key != "id"}
+        values = {k: v for k, v in values.items() if v is not None}  # unset: column default
+        stmt = (
+            sqlite_insert(Generator)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=[Generator.slug])
+        )
+        return db.execute(stmt).rowcount == 1
+    try:
+        with db.begin_nested():
+            db.add(row)
+    except IntegrityError:
+        if db.execute(select(Generator.id).where(Generator.slug == row.slug)).first() is None:
+            raise  # the conflict was not this slug after all
+        return False
+    return True
 
 
 def create_task(

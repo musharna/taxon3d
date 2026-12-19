@@ -267,12 +267,19 @@ def test_concurrent_moderation_of_one_submission_lets_exactly_one_win(
     assert outputs == (1 if final.status == "approved" else 0)
 
 
+@pytest.mark.parametrize("insert_path", ["on_conflict", "savepoint"])
 @pytest.mark.parametrize("target", ["same", "sibling"])
-def test_concurrent_approvals_creating_one_new_generator_slug(tmp_path, target):
+def test_concurrent_approvals_creating_one_new_generator_slug(
+    tmp_path, monkeypatch, target, insert_path
+):
     """Two approvals that both find a slug's generator missing both try to INSERT it, and
     `Generator.slug` is UNIQUE. The loser's IntegrityError is not an IngestError, so it was a 500
     instead of "Submission already approved." (same submission), or a lost approval (a sibling
-    submission under the same new slug, which must succeed too)."""
+    submission under the same new slug, which must succeed too).
+
+    `insert_path` runs both of ingest._insert_generator's forms on this SQLite file: the SQLite
+    ON CONFLICT one, and the portable SAVEPOINT one every other dialect (Postgres, MySQL) gets."""
+    monkeypatch.setattr(ingest, "_insert_ignores_conflict", lambda _d: insert_path == "on_conflict")
     a, b = _file_db(tmp_path)
 
     # Positive control: sequential approvals under one new slug share one generator.
