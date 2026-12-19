@@ -574,12 +574,6 @@ def test_aprime_ballots_when_the_cap_never_binds(monkeypatch, tmp_path, capsys):
     assert (row["voters_for_80pct"], row["ballots_at_that_n"]) == (640, 13120)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="aprime_power reports ballots_at_that_n = n * MEAN_CLUSTER, ignoring the per-voter "
-    "cap the simulation applies (820 reported vs 639 simulated at n=40)",
-)
 def test_aprime_ballots_respect_the_per_voter_cap(monkeypatch, tmp_path, capsys):
     from scripts.paper import aprime_power as ap
 
@@ -620,12 +614,6 @@ def test_analyse_wave_top_share_just_over_threshold_is_flagged(db):
     assert "ABOVE the 20% pre-registered threshold" in format_report(r)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="analyse_wave median_votes takes the upper middle element for an even count "
-    "([1, 2, 3, 100] -> 3, not 2.5)",
-)
 def test_analyse_wave_median_even_count(db):
     r = _wave(db, [1, 2, 3, 100])
     _control(r["votes"] == 106, "ballot total")

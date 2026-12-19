@@ -1006,10 +1006,6 @@ def test_analyse_wave_report_golden(mem_db):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="analyse_wave reports the upper-middle ballot count as the median for an even number of voters",
-)
 def test_analyse_wave_median_of_even_cohort(mem_db):
     from scripts import analyse_wave as aw
 
