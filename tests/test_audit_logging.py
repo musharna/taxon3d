@@ -178,10 +178,6 @@ def test_successful_login_logs_no_token_code_or_session(monkeypatch, caplog):
         assert leaked not in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main.auth_callback swallows AuthError with no log: a broken OAuth exchange is invisible",
-)
 def test_failed_token_exchange_is_logged_without_the_client_secret(monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
 

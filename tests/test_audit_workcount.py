@@ -330,10 +330,6 @@ def _judge_ratings(db, n: int):
     return {g.name: 1100.0 + i for i, g in enumerate(gens)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main._judge_leaderboard_rows issues one generator SELECT per JudgeRating row",
-)
 def test_judge_leaderboard_rows_does_not_query_generator_per_rating(db_session):
     from app import main
 

@@ -342,11 +342,6 @@ def test_leaderboard_card_redraws_when_a_vote_lands(db, lb_card):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main.leaderboard_og_card memo is keyed on the vote count only, so a recompute that "
-    "adds a model to the board leaves the shared card showing the old model count",
-)
 def test_leaderboard_card_redraws_after_a_recompute(db, lb_card):
     route = lb_card.main.leaderboard_og_card
     c = crit(db, "overall")
