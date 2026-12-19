@@ -282,10 +282,6 @@ def _judge_scope(db, n: int):
     return crit.id, task.category_id, expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_judge_matches_for_scope issues two model_output SELECTs per judge vote",
-)
 def test_judge_matches_for_scope_does_not_query_per_vote(db_session):
     db = db_session
     crit_id, cat_s, expected_s = _judge_scope(db, SMALL)
@@ -374,10 +370,6 @@ def _kingdom_judge_ratings(db, kingdom: str, n: int):
     return {g.name: 1200.0 + i for i, g in enumerate(gens)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cached_kingdom_judge_leaderboard_rows issues one generator SELECT per cached row",
-)
 def test_cached_kingdom_judge_board_does_not_query_generator_per_row(db_session):
     db = db_session
     k_small, k_big = f"ks{_tag()}", f"kb{_tag()}"
@@ -418,10 +410,6 @@ def _kingdom_ratings(db, kingdom: str, n: int):
     return {g.name: 1300.0 + i for i, g in enumerate(gens)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cached_kingdom_leaderboard_rows (kingdom /leaderboard) does a generator SELECT per row",
-)
 def test_cached_kingdom_board_does_not_query_generator_per_row(db_session):
     db = db_session
     k_small, k_big = f"ks{_tag()}", f"kb{_tag()}"
@@ -457,10 +445,6 @@ def _vote_scope(db, n: int):
     return task.category_id, {g.id for g in gens}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="kingdom_leaderboard_rows (live kingdom board) does a generator SELECT per player",
-)
 def test_kingdom_leaderboard_rows_does_not_query_generator_per_player(db_session):
     db = db_session
     cat_s, players_s = _vote_scope(db, SMALL)
@@ -571,9 +555,11 @@ def test_perceptual_tier_ranking_is_flat_and_memoised(db_session, monkeypatch):
     assert {r["generator"] for r in easy["rows"]} == names_s
 
     _, hit = _count(db, lambda: service.tier_perceptual_ranking(db, "overall", "wc-cond"))
+    _, excluded = _count(db, lambda: service.mode_a_excluded_generator_ids(db))
     # criterion + (count, max id) + the tier map, which is part of the signature so a re-tiered
-    # task moves (#318); nothing else on a memo hit, and no more as the corpus grows
-    assert hit.n == 3
+    # task moves (#318), + the Mode-A exclusion set's reads, part of it so a generator flagged
+    # untextured drops out; nothing else on a memo hit, and no more as the corpus grows
+    assert hit.n == 3 + excluded.n
 
     seed(BIG)
     blocks_b, big = _count(db, lambda: service.tier_perceptual_ranking(db, "overall", "wc-cond"))

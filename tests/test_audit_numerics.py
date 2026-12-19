@@ -178,11 +178,6 @@ def test_apply_vote_moves_elo_by_half_k_between_two_generators(db):
     assert _elo_after(db, same_generator=False, winner="a") == (1016.0, 1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="apply_vote on a same-generator pair moves that generator's Elo by -K/2 on an 'a' win",
-)
 def test_apply_vote_same_generator_pair_leaves_elo_alone(db):
     # Calibration pairs are built from every output pair on a task (calibration.py
     # _all_pairs_by_task), so two outputs of ONE generator can be served and voted on. The Elo

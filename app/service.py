@@ -86,6 +86,12 @@ def apply_vote(db: Session, vote: Vote) -> None:
 
     score_a = {"a": 1.0, "b": 0.0, "tie": 0.5}[vote.winner]
     ra = get_or_create_rating(db, out_a.generator_id, comparison.criterion_id)
+    if out_a.generator_id == out_b.generator_id:
+        # Both outputs came from ONE generator (calibration pairs span every output pair on a
+        # task). A model beating itself is not a game, as _scope_rows already rules for the
+        # Bradley-Terry fit; here ra and rb would be the same Rating row, so the second
+        # assignment below would win and move that generator by -K/2 on an 'a' win.
+        return
     rb = get_or_create_rating(db, out_b.generator_id, comparison.criterion_id)
     new_a, new_b = ranking.elo_update(ra.elo, rb.elo, score_a, k=config.ELO_K)
     ra.elo, rb.elo = new_a, new_b
@@ -163,6 +169,18 @@ def _output_asset_formats(db: Session, pairs) -> dict[int, str]:  # noqa: ANN001
         select(ModelOutput.id, ModelOutput.asset_format).where(ModelOutput.id.in_(ids))
     ).all()
     return {oid: fmt for oid, fmt in rows}
+
+
+def _generators_by_id(db: Session, ids: Iterable[int]) -> dict[int, Generator]:
+    """{generator_id: Generator} for the given ids, in ONE query. Same N+1 removal as
+    _output_generator_ids: the board builders used to `db.get(Generator, ...)` once per row,
+    a network round trip each on Postgres. An id with no row (deleted) is simply absent."""
+    wanted = set(ids)
+    if not wanted:
+        return {}
+    return {
+        g.id: g for g in db.execute(select(Generator).where(Generator.id.in_(wanted))).scalars()
+    }
 
 
 def reference_scan_generator_ids(db: Session) -> set[int]:
@@ -668,16 +686,36 @@ def finalize_rows(rows: list[dict]) -> list[dict]:
 
 #: (scope, vote watermark) -> rows. The verified board is a full Bradley-Terry refit with
 #: BT_BOOTSTRAP resamples on every request, on an uncacheable /api/ path, on one shared CPU. The
-#: fit only changes when a vote lands, so it is keyed on the vote table's (count, max id).
+#: fit only changes when its inputs change, so it is keyed on a watermark over them: the vote
+#: table, and the signed-in sessions whose votes it admits (see _vote_watermark).
 _VERIFIED_BOARD_MEMO: dict[tuple, list[dict]] = {}
 _VERIFIED_BOARD_MEMO_MAX = 64
 
 
 def _vote_watermark(db: Session) -> tuple:
-    # count + max id + newest timestamp: ids are reused after a rollback (SQLite autoincrement
-    # is not monotonic across aborted transactions), the timestamp is not.
+    """The verified board memo's key over its database inputs, read in ONE statement.
+
+    Votes: count + max id + newest timestamp. Ids are reused after a rollback (SQLite
+    autoincrement is not monotonic across aborted transactions), the timestamp is not.
+
+    Signed-in sessions: count + newest `updated`. The fit admits a vote by its session's
+    user_id, trust and cohort, and a sign-in or sign-out (/auth/callback, /auth/logout) changes
+    user_id without casting a vote, so a watermark over votes alone kept a fresh sign-in off the
+    board and a sign-out on it. A sign-in or sign-out moves the count; a sign-out paired with
+    another sign-in, or a trust or cohort change, moves the newest `updated` (an ORM onupdate)."""
+    signed_in = VoterSession.user_id.is_not(None)
+    n_signed_in = select(func.count(VoterSession.session_id)).where(signed_in).scalar_subquery()
+    last_change = select(func.max(VoterSession.updated)).where(signed_in).scalar_subquery()
     return tuple(
-        db.execute(select(func.count(Vote.id), func.max(Vote.id), func.max(Vote.created))).one()
+        db.execute(
+            select(
+                func.count(Vote.id),
+                func.max(Vote.id),
+                func.max(Vote.created),
+                n_signed_in,
+                last_change,
+            )
+        ).one()
     )
 
 
@@ -736,11 +774,12 @@ def _verified_leaderboard_rows_uncached(
     )
     result = ranking.bradley_terry(players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups)
     names = generator_display_names(db)
+    gens = _generators_by_id(db, players)
     rows = []
     for gid in players:
         if result.n_games.get(gid, 0) <= 0:
             continue  # only generators with an actual verified game appear on the verified board
-        gen = db.get(Generator, gid)
+        gen = gens.get(gid)
         rows.append(
             {
                 "generator": names.get(gid, gen.name if gen else str(gid)),
@@ -775,6 +814,7 @@ def kingdom_leaderboard_rows(
     matches, groups = _matches_for_scope(db, crit.id, category_ids=category_ids)
     result = ranking.bradley_terry(players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups)
     names = generator_display_names(db)
+    gens = _generators_by_id(db, players)
     rows = []
     for gid in players:
         # A count, as recompute_kingdom_scope caches it: the fit tallies games as floats (3.0),
@@ -782,7 +822,7 @@ def kingdom_leaderboard_rows(
         n_games = int(result.n_games.get(gid, 0))
         if n_games <= 0:
             continue  # only generators with an actual game in this kingdom appear
-        gen = db.get(Generator, gid)
+        gen = gens.get(gid)
         rows.append(
             {
                 "generator": names.get(gid, gen.name if gen else str(gid)),
@@ -838,9 +878,9 @@ def generator_trend_series(
 
     ref_gens = mode_a_excluded_generator_ids(db)
     records: list[tuple[dt.datetime, int, int, str]] = []  # (created, gen_a, gen_b, winner)
-    gen_rows: dict[int, Generator | None] = {}
     pairs = db.execute(stmt).all()
     out_gen = _output_generator_ids(db, pairs)
+    gen_rows = _generators_by_id(db, out_gen.values())
     for vote, comparison in pairs:
         if vote.winner == "bad":
             continue
@@ -853,12 +893,9 @@ def generator_trend_series(
         if gen_a == gen_b:
             continue  # a model beating itself is not history — identical guard in
             # _matches_for_scope; same_paradigm(p, p) below is trivially true and can't catch it
-        for gid in (gen_a, gen_b):
-            if gid not in gen_rows:
-                gen_rows[gid] = db.get(Generator, gid)
         # Judged on the ROW, not a stand-in paradigm: "" is an untagged generator's paradigm and
         # a healed database can hold a NULL one, so neither value can also mean "deleted".
-        if gen_rows[gen_a] is None or gen_rows[gen_b] is None:
+        if gen_a not in gen_rows or gen_b not in gen_rows:
             continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
         if not same_paradigm(gen_rows[gen_a].paradigm, gen_rows[gen_b].paradigm):
             continue  # never blend cross-paradigm votes into one generator's trend
@@ -1003,9 +1040,10 @@ def cached_kingdom_leaderboard_rows(
     if not cached:
         return None
     names = generator_display_names(db)
+    gens = _generators_by_id(db, (r.generator_id for r in cached))
     rows = []
     for r in cached:
-        gen = db.get(Generator, r.generator_id)
+        gen = gens.get(r.generator_id)
         if gen is None:
             continue  # stale cache row (generator deleted); skip rather than crash
         rows.append(
@@ -1075,26 +1113,37 @@ def _judge_matches_for_scope(
 
     category_ids, when given (a kingdom's category-id set), restricts to JudgeVotes whose
     task belongs to one of those categories — same "kingdom" convention as _matches_for_scope,
-    but JudgeVote carries task_id directly (no Comparison join needed)."""
-    stmt = select(JudgeVote).where(
-        JudgeVote.criterion_id == criterion_id,
-        JudgeVote.view_condition == view_condition,
+    but JudgeVote carries task_id directly (no Comparison join needed).
+
+    ONE query: the outputs and generators are joined in, as `_scope_rows` does for human votes,
+    instead of four `db.get`s per judge vote. Both joins are OUTER so a dangling vote (output or
+    generator deleted) is skipped, not raised. Ordered by JudgeVote.id, the order the previous
+    unordered scan returned in practice, because the bootstrap resamples this list."""
+    out_a, out_b = aliased(ModelOutput), aliased(ModelOutput)
+    g_a, g_b = aliased(Generator), aliased(Generator)
+    stmt = (
+        select(JudgeVote.winner, g_a.id, g_a.paradigm, g_b.id, g_b.paradigm)
+        .outerjoin(out_a, JudgeVote.output_a_id == out_a.id)
+        .outerjoin(out_b, JudgeVote.output_b_id == out_b.id)
+        .outerjoin(g_a, out_a.generator_id == g_a.id)
+        .outerjoin(g_b, out_b.generator_id == g_b.id)
+        .where(
+            JudgeVote.criterion_id == criterion_id,
+            JudgeVote.view_condition == view_condition,
+        )
     )
     if category_ids is not None:
         stmt = stmt.join(Task, JudgeVote.task_id == Task.id).where(
             Task.category_id.in_(category_ids)
         )
+    stmt = stmt.order_by(JudgeVote.id)
     ref_gens = mode_a_excluded_generator_ids(db)
     matches: list[tuple[int, int]] = []
-    for jv in db.execute(stmt).scalars():
-        if jv.winner == "bad":
+    for winner, gen_a, par_a, gen_b, par_b in db.execute(stmt).all():
+        if winner == "bad":
             continue
-        out_a = db.get(ModelOutput, jv.output_a_id)
-        out_b = db.get(ModelOutput, jv.output_b_id)
-        if out_a is None or out_b is None:
-            continue  # dangling vote (output deleted) — not a valid comparison
-        gen_a = out_a.generator_id
-        gen_b = out_b.generator_id
+        if gen_a is None or gen_b is None:
+            continue  # dangling vote (output or generator deleted) — as _scope_rows skips it
         if gen_a in ref_gens or gen_b in ref_gens:
             continue  # GT/reference scans are not perceptual competitors (Mode-A exclusion)
         if gen_a == gen_b:
@@ -1104,16 +1153,13 @@ def _judge_matches_for_scope(
             # DB (audit trail) — they are just inert here. The same_paradigm() guard below can't
             # catch this: same_paradigm(p, p) is trivially true.
             continue
-        g_a, g_b = db.get(Generator, gen_a), db.get(Generator, gen_b)
-        if g_a is None or g_b is None:
-            continue  # dangling vote (generator deleted) — skipped, as _scope_rows skips it
-        if not same_paradigm(g_a.paradigm, g_b.paradigm):
+        if not same_paradigm(par_a, par_b):
             continue  # never rank across paradigms
-        if jv.winner == "a":
+        if winner == "a":
             matches.append((gen_a, gen_b))
-        elif jv.winner == "b":
+        elif winner == "b":
             matches.append((gen_b, gen_a))
-        elif jv.winner == "tie" and include_ties:
+        elif winner == "tie" and include_ties:
             matches.append((gen_a, gen_b))
             matches.append((gen_b, gen_a))
     return matches
@@ -1283,9 +1329,10 @@ def cached_kingdom_judge_leaderboard_rows(
     if not cached:
         return None
     names = generator_display_names(db)
+    gens = _generators_by_id(db, (r.generator_id for r in cached))
     rows = []
     for r in cached:
-        gen = db.get(Generator, r.generator_id)
+        gen = gens.get(r.generator_id)
         if gen is None:
             continue  # stale cache row (generator deleted); skip rather than crash
         rows.append(
@@ -1304,7 +1351,18 @@ def cached_kingdom_judge_leaderboard_rows(
 
 def recompute_judge_all(db: Session, view_condition: str = "multi4") -> dict:
     """Recompute the VLM leaderboard for every criterion under one view condition, plus every
-    (criterion × kingdom) scope for the kingdom judge-board cache."""
+    (criterion × kingdom) scope for the kingdom judge-board cache.
+
+    `view_condition` arrives as operator input (/admin/recompute_judge, scripts/refit_boards.py),
+    so it is checked against the conditions the judge can render (judge_render.CONDITIONS)
+    before anything is written: a typo used to report ok and cache a board of 0-game rows under
+    a condition no judge vote carries."""
+    from .judge_render import CONDITIONS
+
+    if view_condition not in CONDITIONS:
+        raise ValueError(
+            f"unknown view_condition {view_condition!r}; expected one of {sorted(CONDITIONS)}"
+        )
     criteria = db.execute(select(Criterion)).scalars().all()
     for criterion in criteria:
         recompute_judge_scope(db, criterion, view_condition, commit=False)
@@ -1343,13 +1401,14 @@ def kingdom_judge_leaderboard_rows(
         prior_floor=config.JUDGE_PRIOR_FLOOR,
     )
     names = generator_display_names(db)
+    gens = _generators_by_id(db, players)
     rows = []
     for gid in players:
         # A count, as recompute_kingdom_judge_scope caches it (see kingdom_leaderboard_rows).
         n_games = int(result.n_games.get(gid, 0))
         if n_games <= 0:
             continue  # only generators with an actual judge game in this kingdom appear
-        gen = db.get(Generator, gid)
+        gen = gens.get(gid)
         rows.append(
             {
                 "generator": names.get(gid, gen.name if gen else str(gid)),
@@ -1392,7 +1451,12 @@ def tier_perceptual_ranking(
     # or when a task is re-tiered. Both are cheap to read, so a repeat load returns the memoized
     # result instantly. The tier map used to be left out, and a task re-tiered by
     # difficulty.set_task_difficulty kept its votes in the old tier until a judge vote landed.
+    # The Mode-A exclusion set was left out the same way: a generator newly flagged untextured
+    # (scripts/flag_untextured.py casts no judge vote) kept its place until one landed. It is
+    # dearer than the other two (a scan of the outputs), but flat in the vote count and far
+    # below the refit it saves.
     tier_by_task = {td.task_id: td.tier for td in db.execute(select(TaskDifficulty)).scalars()}
+    excluded = mode_a_excluded_generator_ids(db)
     sig = (
         *db.execute(
             select(func.count(JudgeVote.id), func.max(JudgeVote.id)).where(
@@ -1400,13 +1464,13 @@ def tier_perceptual_ranking(
             )
         ).one(),
         tuple(sorted(tier_by_task.items())),
+        tuple(sorted(excluded)),
     )
     ckey = (criterion_slug, view_condition)
     hit = _perceptual_cache.get(ckey)
     if hit is not None and hit[0] == sig:
         return hit[1]
 
-    excluded = mode_a_excluded_generator_ids(db)
     names = generator_display_names(db)
     # Batch what was an N+1 over every judge vote (~4 db.get each): output→generator and
     # generator→paradigm, one query apiece.

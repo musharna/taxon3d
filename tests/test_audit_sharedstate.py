@@ -171,11 +171,6 @@ def test_verified_board_memo_refits_when_a_verified_vote_lands(db, monkeypatch):
     assert rows == _cold_verified(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.verified_leaderboard_rows memo is keyed on the Vote table only, so a voter "
-    "signing in (VoterSession.user_id set) stays off the verified board until someone votes",
-)
 def test_verified_board_memo_sees_a_voter_sign_in(db, monkeypatch):
     monkeypatch.setattr(service, "_VERIFIED_BOARD_MEMO", {})
     _two_generators_one_vote(db, "sv")
@@ -190,11 +185,6 @@ def test_verified_board_memo_sees_a_voter_sign_in(db, monkeypatch):
     assert service.verified_leaderboard_rows(db) == cold
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.verified_leaderboard_rows memo is keyed on the Vote table only, so a voter "
-    "signing out (/auth/logout clears user_id) keeps counting on the verified board",
-)
 def test_verified_board_memo_sees_a_voter_sign_out(db, monkeypatch):
     monkeypatch.setattr(service, "_VERIFIED_BOARD_MEMO", {})
     _two_generators_one_vote(db, "sv")
@@ -274,11 +264,6 @@ def test_perceptual_memo_sees_a_task_retiered(db, monkeypatch):
     assert _shape(stale) == _shape(cold)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.tier_perceptual_ranking memo is keyed on judge-vote count/max id only, so a "
-    "generator newly flagged untextured (Mode-A excluded) keeps its place on /difficulty",
-)
 def test_perceptual_memo_sees_a_generator_excluded(db, monkeypatch):
     monkeypatch.setattr(service, "_perceptual_cache", {})
     _t, _o1, o2, _c = _one_judged_pair(db)

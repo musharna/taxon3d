@@ -417,11 +417,6 @@ def _judge_world(monkeypatch):
     return db
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.recompute_judge_all (/admin/recompute_judge) accepts any view_condition, "
-    "reports ok and writes a judge board of 0-game rows under the typo",
-)
 def test_recompute_judge_all_rejects_an_unknown_view_condition(monkeypatch):
     from app import service
     from app.models import JudgeRating
