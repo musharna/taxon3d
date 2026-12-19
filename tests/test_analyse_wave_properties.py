@@ -129,8 +129,8 @@ def _oracle(cohort: str, specs: list[dict]) -> dict:
         "abstention_rate": round(len(abstained) / len(answered), 3) if answered else 0.0,
         "top_voter_share": round(max(ballots) / total, 3) if total else 0.0,
         "top_voter_above_threshold": bool(total) and Fraction(max(ballots), total) > Fraction(1, 5),
-        # Current definition: the UPPER median for an even count (see the PR's owner notes).
-        "median_votes": statistics.median_high(ballots) if ballots else 0,
+        # The median: the mean of the two middle ballots for an even count.
+        "median_votes": statistics.median(ballots) if ballots else 0,
         "low_trust": len([s for s in voters if s["trust"] is not None and s["trust"] < 1.0]),
     }
 

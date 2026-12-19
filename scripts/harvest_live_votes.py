@@ -132,7 +132,14 @@ def plan(study_path: Path, public_url: str) -> dict:
     con = sqlite3.connect(_ro_uri(study_path), uri=True)
     try:
         max_vote = con.execute("select coalesce(max(id), 0) from vote").fetchone()[0]
-        have_votes = {r[0] for r in con.execute("select id from vote")}
+        # What each study vote IS, by id, so a public vote that reuses an id can be told apart
+        # from the same vote harvested earlier. comparison_id is unique per vote, so with the
+        # winner and the session it identifies the judgement (`created` is left out: its
+        # representation differs between a Postgres and a SQLite public instance).
+        have_votes = {
+            r[0]: tuple(r[1:])
+            for r in con.execute("select id, comparison_id, winner, session_id from vote")
+        }
         have_comps = {r[0] for r in con.execute("select id from comparison")}
         have_sessions = {r[0] for r in con.execute("select session_id from voter_session")}
         # Every session holding a vote internally, not just the sessions of the votes moving in
@@ -146,11 +153,18 @@ def plan(study_path: Path, public_url: str) -> dict:
     eng = create_engine(normalize_database_url(public_url))
     try:
         with eng.connect() as c:
+            # Every public vote, not only ids above the study's max: vote ids are per-database
+            # sequences, so a live vote can carry an id the study already used for a DIFFERENT
+            # vote (or one below the max the study never had). Reading `id > max` skipped both,
+            # silently, and left `vote_collisions` unable to ever be non-empty. A vote the study
+            # already holds unchanged is what an earlier harvest moved, and is not planned again.
             vote_rows = [
-                dict(r._mapping)
-                for r in c.execute(
-                    text("select * from vote where id > :m order by id"), {"m": max_vote}
+                row
+                for row in (
+                    dict(r._mapping) for r in c.execute(text("select * from vote order by id"))
                 )
+                if have_votes.get(row["id"])
+                != (row["comparison_id"], row["winner"], row["session_id"])
             ]
             comp_ids = sorted({r["comparison_id"] for r in vote_rows})
             # `IN` with an expanding bindparam, not Postgres's `= any(:ids)`. The public
@@ -186,7 +200,7 @@ def plan(study_path: Path, public_url: str) -> dict:
         "votes": vote_rows,
         "comparisons": new_comps,
         "voter_sessions": sess_rows,
-        "vote_collisions": sorted({r["id"] for r in vote_rows} & have_votes),
+        "vote_collisions": sorted({r["id"] for r in vote_rows} & have_votes.keys()),
         "comparison_collisions": sorted({r["id"] for r in comp_rows} & have_comps),
         # Printed as "gold among them" under "new comparisons needed", so it counts the new
         # comparisons only — not ones the study already holds (those are collisions).

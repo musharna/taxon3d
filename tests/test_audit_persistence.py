@@ -521,12 +521,6 @@ def test_harvest_plan_finds_a_live_vote_above_the_study_range(tmp_path):
     assert (p["vote_collisions"], p["comparison_collisions"]) == ([], [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="harvest_live_votes.plan only reads public votes with id > the study's max id, so a "
-    "live vote whose id the study already used for a different vote is neither harvested nor "
-    "reported as a collision: it is silently left behind",
-)
 def test_harvest_plan_reports_a_live_vote_whose_id_the_study_already_used(tmp_path):
     study, public = tmp_path / "study.db", tmp_path / "public.db"
     # Vote 2 in the study is an internal vote the public instance never saw.
