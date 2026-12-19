@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -190,8 +191,13 @@ def openrouter_complete(
     sleep_fn=None,
 ) -> str:
     """One chat completion via OpenRouter (OpenAI-compatible). `post` injected (httpx.post) for
-    testing. Retries up to max_retries times with exponential backoff on any dispatch failure
-    (covers transient 429/5xx/transport errors); re-raises the last error if all attempts fail.
+    testing. Retries up to max_retries times with exponential backoff on a transient dispatch
+    failure (429/408/5xx, transport errors, an error body in a 200); re-raises the last error if
+    all attempts fail. Any other 4xx (bad request, bad key, no credit) is raised at once: asking
+    again cannot change the answer, and each retry is another billed call and more backoff.
+
+    An error object returned with a 200 (OpenRouter's shape for a failed upstream provider) is a
+    RuntimeError naming the model and the provider's message, not a bare KeyError 'choices'.
 
     `temperature` is sent only when set. The first sweep sent none at all, so every cell ran at
     whatever default its provider happened to use and the board was partly ranking sampling noise —
@@ -216,14 +222,41 @@ def openrouter_complete(
                 timeout=180,
             )
             resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"]
+            return _completion_text(resp.json(), model_id)
         except Exception as e:  # noqa: BLE001 — bounded retry on transient dispatch failures
+            if not _is_retryable(e):
+                raise
             last_exc = e
             if attempt < max_retries - 1:
                 sleep(2**attempt)
     if last_exc is not None:
         raise last_exc
     raise RuntimeError("openrouter_complete: max_retries must be >= 1")
+
+
+# 4xx statuses that can succeed on a retry: request timeout and rate limit. Every other 4xx is the
+# request itself (400 bad model id), our key (401/403) or our credit (402), which a retry repeats.
+_RETRYABLE_CLIENT_STATUSES = frozenset({408, 429})
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """False for an HTTP 4xx other than 408/429; True for everything else (5xx, transport errors,
+    an error body). Duck-typed on the response's status code, as _is_account_failure is."""
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(code, int) and 400 <= code < 500:
+        return code in _RETRYABLE_CLIENT_STATUSES
+    return True
+
+
+def _completion_text(body, model_id: str) -> str:
+    """The first choice's text. OpenRouter reports a failed upstream provider as a 200 whose body
+    is `{"error": {...}}` with no choices: that is a RuntimeError naming the model and the
+    provider's message. Indexing into it was a bare KeyError 'choices' that named neither."""
+    if isinstance(body, dict) and "error" in body and not body.get("choices"):
+        err = body["error"]
+        detail = f"error {err.get('code')}: {err.get('message')}" if isinstance(err, dict) else err
+        raise RuntimeError(f"OpenRouter returned no completion for {model_id!r} — {detail}")
+    return body["choices"][0]["message"]["content"]
 
 
 def _carries_password(value: str) -> bool:
@@ -313,7 +346,11 @@ def preflight_sandbox(
     rows, so a broken sandbox would publish itself as a model's score. Fail loud here instead."""
     cmd = [*(sandbox_prefix or []), blender_bin, "--version"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        # UTF-8 with replacement, as in run_bpy: the locale codec (ASCII under LANG=C) turned one
+        # non-ASCII byte in Blender's stderr into a UnicodeDecodeError instead of this report.
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60
+        )
     except OSError as e:  # missing, not executable, not a binary: the same stop as run_bpy's
         raise HarnessError(f"sandbox preflight: cannot execute {cmd!r} — {e}") from None
     except subprocess.TimeoutExpired:
@@ -404,6 +441,23 @@ def classify_exit(returncode: int, *, stderr: str) -> str | None:
     return None
 
 
+def _kill_run_group(pid_r: int, pid_w: int) -> None:
+    """SIGKILL the process group run_bpy's child led (its pid, read from the pipe it wrote to
+    before exec), then close the pipe. Nothing to do when nothing was published or the group is
+    already empty."""
+    os.close(pid_w)  # our copy: with it closed, the read below sees EOF instead of blocking
+    try:
+        published = os.read(pid_r, 32)
+    finally:
+        os.close(pid_r)
+    if not published:
+        return
+    try:
+        os.killpg(int(published), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # every process of the run has already exited
+
+
 def run_bpy(
     script_text: str,
     *,
@@ -445,6 +499,17 @@ def run_bpy(
         env = _sandbox_env(out_glb)
         env["GEN_SCRIPT"] = str(script_path)
         cmd = [*prefix, blender_bin, "--background", "--python", str(runner_path)]
+        # The command leads its own session, so everything it starts (the model's subprocesses, or
+        # Blender itself under a wrapper that forks instead of exec'ing) shares one process group,
+        # and the whole group is killed when the run ends, however it ends. subprocess.run's
+        # timeout kills only its direct child: the rest kept running, OUT_GLB in hand, after the
+        # run was reported as a timeout. subprocess.run does not expose the child's pid, which is
+        # the group's id, so the child writes it to a pipe before it execs.
+        pid_r, pid_w = os.pipe()
+
+        def _publish_pid() -> None:
+            os.write(pid_w, str(os.getpid()).encode())
+
         try:
             proc = subprocess.run(
                 cmd,
@@ -455,6 +520,8 @@ def run_bpy(
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout_s,
+                start_new_session=True,
+                preexec_fn=_publish_pid,
             )
         except subprocess.TimeoutExpired:
             return {
@@ -473,6 +540,8 @@ def run_bpy(
                 f"cannot execute {[*prefix, blender_bin]!r} — {e}. The model's script never ran: "
                 "this is OUR sandbox, not the model, so there is nothing to record."
             ) from None
+        finally:
+            _kill_run_group(pid_r, pid_w)
         dur = int((time.monotonic() - start) * 1000)
         status = classify_exit(proc.returncode, stderr=proc.stderr)  # raises on OUR export failing
         if status is not None:
@@ -837,6 +906,15 @@ def run_batch(
                             "re-run (the run is resumable)."
                         ) from e
                     counts["dispatch_failed"] += 1  # transient: no row, so the pair stays retryable
+                    # No row is written, so this line is the only place the cause is kept: a sweep
+                    # of identical dispatch_failed cells could not tell a typo'd model id from an
+                    # outage.
+                    print(
+                        f"dispatch failed for {model_id!r} on task {task_id}: "
+                        f"{type(e).__name__}: {e}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     processed += 1
                     if on_progress is not None:
                         on_progress(processed, total, model_id, task_id, "dispatch_failed")
