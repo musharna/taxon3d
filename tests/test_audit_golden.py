@@ -1458,10 +1458,6 @@ def test_readme_stats_golden(mem_db):
     assert compute(mem_db) == {"outputs_votable": 3, "entrants": 1, "tasks_active": 1, "votes": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="readme_stats counts app-hidden generators (e.g. trellis) and their outputs in the README headline",
-)
 def test_readme_stats_excludes_app_hidden_generators(mem_db):
     from app import service
     from scripts.readme_stats import compute
@@ -1471,10 +1467,6 @@ def test_readme_stats_excludes_app_hidden_generators(mem_db):
     assert compute(mem_db) == {"outputs_votable": 2, "entrants": 1, "tasks_active": 1, "votes": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="web_common._hero_stats counts app-hidden generators in the home page's 'N generators'",
-)
 def test_hero_stats_excludes_app_hidden_generators(mem_db):
     from app.web_common import _hero_stats
 

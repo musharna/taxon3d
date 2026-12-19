@@ -25,14 +25,21 @@ from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.models import Generator, ModelOutput, Task, Vote  # noqa: E402
+from app.service import app_hidden_generator_ids  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "stats" / "readme.json"
 
 
 def compute(db: Session) -> dict:
     """What the public board shows: visible, non-gold outputs; the model generators behind
-    them (the decoy is a control, not an entrant); active tasks; votes cast."""
-    visible = ModelOutput.is_gold.is_(False) & ModelOutput.hidden_at.is_(None)
+    them (the decoy is a control, not an entrant); active tasks; votes cast. App-hidden
+    generators (service.app_hidden_generator_ids) are not on the board, so their outputs are not
+    visible either."""
+    visible = (
+        ModelOutput.is_gold.is_(False)
+        & ModelOutput.hidden_at.is_(None)
+        & ModelOutput.generator_id.notin_(app_hidden_generator_ids(db))
+    )
     return {
         "outputs_votable": db.execute(
             select(func.count(ModelOutput.id)).where(visible)
