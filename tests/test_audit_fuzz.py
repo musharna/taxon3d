@@ -491,11 +491,11 @@ def test_tripo_envelope_answers_its_data_or_raises_image3derror(body):
     try:
         data = image3d._ok(resp)
     except Image3DError as e:
+        if body.get("code") == 0 and "data" not in body:
+            assert str(e) == "tripo: success envelope has no data"
+            return
         assert body.get("code") != 0
         assert str(e) == f"tripo error {body.get('code')}: {body.get('message')}"
-        return
-    except KeyError:
-        assert body.get("code") == 0 and "data" not in body
         return
     assert body.get("code") == 0 and data == body["data"]
 
@@ -518,11 +518,6 @@ def test_fal_poll_without_a_response_url_is_an_image3derror():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the fal, Replicate and NVS pollers call .lower() on the body's status, so a null "
-    "status raises AttributeError (generate_* already reads a None status as pending)",
-)
 @pytest.mark.parametrize(
     "poll", [_poll_fal, _poll_replicate, _poll_nvs], ids=["fal", "replicate", "nvs"]
 )
@@ -594,11 +589,6 @@ def test_a_sheet_detiles_into_exactly_n_views_of_one_tile_each(cols, rows, n_vie
     assert {Image.open(io.BytesIO(v)).size for v in views} == {(8, 6)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_normalize_views lets PIL's UnidentifiedImageError escape for a single provider "
-    "output that is not an image, where every other bad NVS output is an Image3DError",
-)
 def test_an_undecodable_sheet_is_an_image3derror():
     with pytest.raises(Image3DError):
         image3d._normalize_views([b"<html>Service Unavailable</html>"], 6, (2, 3))

@@ -1212,10 +1212,6 @@ def test_generate_fal_with_a_zero_interval_times_out_on_the_clock(monkeypatch):
     assert t.polls < 1000
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_tripo counts only nominal sleep toward its timeout, so poll_interval_s=0 polls forever",
-)
 def test_generate_tripo_with_a_zero_interval_still_times_out(monkeypatch):
     from app import image3d
 

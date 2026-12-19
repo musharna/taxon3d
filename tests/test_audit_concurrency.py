@@ -564,10 +564,6 @@ def test_fal_submit_is_retried_after_a_connect_failure(monkeypatch):
     assert ([r.method for r in wire.sent], slept) == (["POST", "POST"], [2.0])
 
 
-@race(
-    "image3d._send_with_retry re-sends a fal submit POST after a ReadTimeout, when the "
-    "request already reached the queue: the provider runs (and bills) the job twice"
-)
 def test_fal_submit_is_not_resent_after_the_request_was_delivered(monkeypatch):
     slept: list[float] = []
     monkeypatch.setattr(image3d.time, "sleep", slept.append)
