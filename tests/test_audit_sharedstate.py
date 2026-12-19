@@ -412,7 +412,10 @@ def test_run_bpy_hands_no_credential_url_to_the_models_script(monkeypatch, tmp_p
     # Positive control: the named secrets are already gone, and the sandbox still runs.
     assert {"FAL_KEY", "BIO3D_ADMIN_TOKEN", "BIO3D_DATABASE_URL"} & env.keys() == set()
     assert (env["PATH"], env["HOME"]) == ("/usr/bin", "/home/u")
-    assert sorted(k for k, v in env.items() if "pw" in v) == []
+    # Match the planted passwords as they sit in their URLs (`:pwN@`), not a bare "pw": the env
+    # also carries GEN_SCRIPT, a path under a randomly named temp dir that can contain "pw".
+    planted = (":pw1@", ":pw2@", ":pw3@")
+    assert sorted(k for k, v in env.items() if any(p in v for p in planted)) == []
 
 
 # ------------------------------------------------------------------ .env into an environment
