@@ -1598,11 +1598,6 @@ def _vote_on_a_deleted_generator(db):
     return t, (o1, o2), gone
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dataset.build_preference_records reads .slug off db.get(Generator) with no None "
-    "check, so /api/export.json 500s on one vote whose generator is gone (sibling of 6d145e5)",
-)
 def test_the_public_preference_export_skips_a_vote_on_a_deleted_generator(mem_db):
     """Sibling of 6d145e5 (LESSONS 2026-12-12, an attribute read off a lookup that can miss),
     still open: app/dataset.py:79-80 is `db.get(Generator, out_a.generator_id).slug`, and lines
