@@ -148,6 +148,37 @@ def test_a_timed_out_run_leaves_no_process_of_the_script_running(tmp_path, monke
             os.kill(helper_pid, signal.SIGKILL)
 
 
+@pytest.mark.parametrize(
+    ("refusal", "reported"),
+    [(ProcessLookupError, False), (PermissionError, True)],
+    ids=["group-already-gone", "kill-refused"],
+)
+def test_a_refused_group_kill_is_reported_not_taken_for_a_clean_exit(
+    tmp_path, monkeypatch, capsys, refusal, reported
+):
+    """`killpg` fails with ESRCH when the run's group is empty, which is the normal case, and with
+    EPERM when processes remain but none may be signalled (one changed its uid): those are still
+    running, so the run must say so rather than read that as "everything has exited"."""
+    fake = tmp_path / "fake_blender.py"
+    fake.write_text("import sys\nsys.exit(3)\n")
+    tried = []
+
+    def killpg(pgid, sig):
+        tried.append((pgid, sig))
+        raise refusal(1, "stand-in")
+
+    monkeypatch.setattr(commission.os, "killpg", killpg)
+    res = commission.run_bpy(
+        "import bpy\n", out_glb=tmp_path / "out.glb", timeout_s=30,
+        blender_bin=str(fake), sandbox_prefix=[sys.executable],
+    )  # fmt: skip
+    # Positive control: the run's own result is unaffected, and the kill really was attempted.
+    assert res["status"] == "script_error"
+    assert len(tried) == 1 and tried[0][1] == signal.SIGKILL and tried[0][0] > 1
+    err = capsys.readouterr().err
+    assert (f"process group {tried[0][0]}" in err and "may still be running" in err) is reported
+
+
 _FAKE_BLENDER_INTERRUPTIBLE = textwrap.dedent(
     """\
     # Stands in for Blender. AUDIT_MODE=fail: the model's script raised (the runner exits 3).

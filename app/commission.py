@@ -444,7 +444,11 @@ def classify_exit(returncode: int, *, stderr: str) -> str | None:
 def _kill_run_group(pid_r: int, pid_w: int) -> None:
     """SIGKILL the process group run_bpy's child led (its pid, read from the pipe it wrote to
     before exec), then close the pipe. Nothing to do when nothing was published or the group is
-    already empty."""
+    already empty.
+
+    A refused kill (EPERM: processes remain, but none may be signalled, e.g. one changed its uid)
+    is printed, not raised: this runs in run_bpy's `finally`, where a raise would replace the
+    run's own result or a Ctrl+C on its way out."""
     os.close(pid_w)  # our copy: with it closed, the read below sees EOF instead of blocking
     try:
         published = os.read(pid_r, 32)
@@ -452,10 +456,18 @@ def _kill_run_group(pid_r: int, pid_w: int) -> None:
         os.close(pid_r)
     if not published:
         return
+    pgid = int(published)
     try:
-        os.killpg(int(published), signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
         pass  # every process of the run has already exited
+    except PermissionError as e:
+        print(
+            f"run_bpy: could not kill process group {pgid} ({e}); processes the model's script "
+            "started may still be running",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def run_bpy(
