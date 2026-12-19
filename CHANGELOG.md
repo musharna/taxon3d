@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **`validate_completeness.py` and `backfill_paradigms.py --commit` report instead of
+  tracebacking.** With no output in both the human GT and the metric, the completeness report
+  crashed formatting a `None` kappa; it now writes the report, says nothing was compared, and
+  exits 2. A failing kappa is described as "below" the 0.6 gate, no longer "just below" (a
+  kappa of 0.000 was called that). `backfill_paradigms.py --commit` with an unmapped generator
+  raised `ValueError`; it now prints the UNMAPPED list, writes nothing, and exits 1.
+
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

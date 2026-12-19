@@ -497,17 +497,44 @@ def test_backfill_paradigms_commit_writes_a_classified_generator(monkeypatch, tm
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backfill_paradigms.py --commit with an unmapped generator tracebacks (ValueError); "
-    "its clean 'UNMAPPED ... exit 1' branch is unreachable",
-)
 def test_backfill_paradigms_commit_refuses_unmapped_with_exit_1(monkeypatch, tmp_path, capsys):
     backfill_paradigms, _ = _backfill_db(tmp_path, monkeypatch, slug="mystery-gen", source="weird")
     assert backfill_paradigms.main(["--commit"]) == 1
     assert capsys.readouterr().out == (
         "\nUNMAPPED (1): ['mystery-gen']\nAdd rules for these before --commit.\n"
     )
+
+
+def test_backfill_paradigms_commit_with_any_unmapped_writes_nothing(monkeypatch, tmp_path, capsys):
+    """Was a bug: --commit raised ValueError here instead of the clean refusal. The refusal is
+    all-or-nothing: a classifiable generator beside an unmapped one is not written either."""
+    import sqlite3
+
+    backfill_paradigms, path = _backfill_db(
+        tmp_path, monkeypatch, slug="mystery-gen", source="weird"
+    )
+    with sqlite3.connect(path) as c:
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (6, 'fal:hyper3d', 'H', '', 'model', 0, '')"
+        )
+        c.execute(
+            "INSERT INTO model_output (id, task_id, generator_id, title, asset_path, "
+            "asset_format, meta_json, n_comparisons, is_gold, created, source) "
+            "VALUES (10, 1, 6, 'o', 'b.glb', 'glb', '{}', 0, 0, '2026-01-01', 'api:fal:hyper3d')"
+        )
+        c.commit()
+    assert backfill_paradigms.main(["--commit"]) == 1
+    out = capsys.readouterr().out
+    assert f"  {'fal:hyper3d':40s} -> image_recon\n" in out  # positive control: it was classified
+    assert out.endswith("\nUNMAPPED (1): ['mystery-gen']\nAdd rules for these before --commit.\n")
+    with sqlite3.connect(path) as c:
+        assert c.execute(
+            "SELECT id, paradigm FROM generator WHERE id IN (5, 6) ORDER BY id"
+        ).fetchall() == [
+            (5, ""),
+            (6, ""),
+        ]
 
 
 def _verify_inputs_setup(monkeypatch):
@@ -589,11 +616,6 @@ def test_validate_completeness_writes_a_passing_report(monkeypatch, tmp_path):
     assert "- Binary agreement kappa=0.750 — MODERATE, clearing the preregistered 0.6 gate" in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="validate_completeness.py --apply crashes (TypeError formatting None) when no "
-    "output has both a human label and a prediction",
-)
 def test_validate_completeness_with_no_eval_set_reports_and_exits_2(monkeypatch, tmp_path):
     from app.completeness_validation import agreement
 
