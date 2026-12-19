@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **Reference-gallery QA reads recon-input sidecars as UTF-8 under any locale.**
+  `reference_qa.recon_input_photo_ids` (used by `scripts/qa_reference_gallery.py`)
+  decoded each `*_ref*.json` sidecar with the locale's codec, so under a non-UTF-8
+  locale (`LC_ALL=C`, many cron and container shells) a valid sidecar with a
+  non-ASCII author name raised `UnicodeDecodeError` and stopped the QA run. The
+  sidecars are now read as UTF-8, as `reference_provenance` already reads them.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
