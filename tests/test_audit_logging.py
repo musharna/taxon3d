@@ -210,11 +210,6 @@ def test_failed_token_exchange_is_logged_without_the_client_secret(monkeypatch, 
 # --------------------------------------------------------------------------- captcha
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.verify_captcha swallows a siteverify failure with no log; every voter is "
-    "refused silently",
-)
 def test_captcha_siteverify_failure_is_logged_without_secret_or_token(monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     monkeypatch.setattr(config, "REQUIRE_CAPTCHA", True)
@@ -265,11 +260,6 @@ def test_write_target_banner_redacts_the_userinfo_password(monkeypatch, capsys):
     assert out.err == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dbguard.redact_url leaves a ?password= query parameter (which SQLAlchemy sends to "
-    "the driver) in clear",
-)
 def test_redact_url_masks_a_password_given_as_a_query_parameter():
     query_form = f"postgresql+psycopg2://arena@db.internal/study?password={SECRET}&sslmode=require"
     # The oracle: SQLAlchemy hands the query parameter to psycopg2 as the connection password.
