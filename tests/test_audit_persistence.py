@@ -626,12 +626,6 @@ def test_a_complete_contact_sheet_is_reused_and_decodes(tmp_path, monkeypatch):
     assert _decodes(tmp_path / "renders" / "7_multi4.png") == (32, 32)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_render.render_contact_sheets writes the sheet in place, so a write cut short "
-    "(ENOSPC) leaves a truncated PNG newer than its mesh, which sheet_is_current then accepts "
-    "forever: the next run skips it and the judge is handed a corrupt image",
-)
 def test_a_partially_written_contact_sheet_is_rendered_again(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ASSET_DIR", tmp_path)
     _mesh(tmp_path)
