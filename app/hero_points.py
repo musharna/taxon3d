@@ -189,6 +189,22 @@ def _mesh_instances(js: dict) -> list[tuple[int, np.ndarray]]:
         ]
         for i, n in enumerate(nodes)
     ]
+    # glTF's nodes form a forest: one parent at most, no cycles. Check the whole graph here,
+    # not only what the walk below reaches: a cycle holds each of its nodes as a child, so no
+    # walk from a root ever enters it, and its meshes would be dropped without a word.
+    parent: dict[int, int] = {}
+    for i, cs in enumerate(kids):
+        for c in cs:
+            if c in parent:
+                _need(False, f"nodes[{c}] is a child of nodes[{parent[c]}] and nodes[{i}]")
+            parent[c] = i
+    reached, todo = set(), [i for i in range(len(nodes)) if i not in parent]
+    while todo:
+        i = todo.pop()
+        reached.add(i)
+        todo.extend(kids[i])
+    loop = [i for i in range(len(nodes)) if i not in reached]
+    _need(not loop, f"nodes {loop} lie on a cycle; glTF nodes form a tree")
     scenes = _items(js, "scenes", dict, "glTF")
     if scenes:
         si = _index(js.get("scene", 0), scenes, "scene")
@@ -197,8 +213,7 @@ def _mesh_instances(js: dict) -> list[tuple[int, np.ndarray]]:
             for k, r in enumerate(_items(scenes[si], "nodes", object, f"scenes[{si}]"))
         ]
     else:
-        held = {c for cs in kids for c in cs}
-        roots = [i for i in range(len(nodes)) if i not in held]
+        roots = [i for i in range(len(nodes)) if i not in parent]
     out, seen = [], set()
     stack = [(r, np.eye(4)) for r in reversed(roots)]
     while stack:

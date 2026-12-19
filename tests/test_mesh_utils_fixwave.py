@@ -102,7 +102,18 @@ def test_a_trimesh_scene_with_a_rotated_part_comes_back_in_scene_space():
 @pytest.mark.parametrize(
     "nodes,scenes,message",
     [
-        ([{"mesh": 0, "children": [0]}], [{"nodes": [0]}], "nodes[0] is reached twice"),
+        ([{"mesh": 0, "children": [0]}], [{"nodes": [0]}], "nodes [0] lie on a cycle"),
+        ([{"mesh": 0}], [{"nodes": [0, 0]}], "nodes[0] is reached twice"),
+        # A cycle no root reaches: the walk never enters it, so only a check of the whole
+        # graph sees it (review of #508). With no scenes, and with a scene that skips it.
+        ([{"mesh": 0}, {"children": [2]}, {"children": [1], "mesh": 0}], None, "nodes [1, 2]"),
+        ([{"mesh": 0, "children": [1]}, {"children": [0]}], None, "nodes [0, 1] lie on a cycle"),
+        ([{"mesh": 0}, {"children": [2]}, {"children": [1]}], [{"nodes": [0]}], "nodes [1, 2]"),
+        (
+            [{"children": [2]}, {"children": [2]}, {"mesh": 0}],
+            None,
+            "nodes[2] is a child of nodes[0] and nodes[1]",
+        ),
         ([{"mesh": 0, "matrix": [1.0] * 15}], [{"nodes": [0]}], "nodes[0].matrix is not 16"),
         ([{"mesh": 0, "translation": [1, "x", 0]}], [{"nodes": [0]}], "translation is not 3"),
         ([{"mesh": 3}], [{"nodes": [0]}], "nodes[0].mesh 3 is not an index"),
