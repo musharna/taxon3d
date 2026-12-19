@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **The public preference export (`/api/export.json`) survives a dangling
+  vote and names its timezone.** One vote whose output or generator row was
+  gone raised `AttributeError` and took the route down; it is now skipped, as
+  every leaderboard already skips it. `voted_at` carried no offset although
+  the stored value is UTC, so a consumer outside UTC read it hours off; it now
+  ends in `+00:00`.
+- **Benchmark manifest provenance reaches the output row.** A manifest
+  entry's `source`, `license` and `attribution` were kept only in
+  `meta_json`, so the row read `source=bio3d-arena` with no licence and the
+  release LICENSE declared the third-party asset our own CC-BY-4.0 work. They
+  are now written to the row's columns; a value the column cannot hold, or
+  one that is not a string, fails that entry instead of being truncated.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
