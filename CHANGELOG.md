@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **The trait boards on `/coverage` and `/difficulty` and `/api/completeness.json`
+  no longer issue a query per scored output.** `trait_leaderboard` and
+  `tier_trait_accuracy` fetched each `TraitScore`'s output one at a time, and
+  `completeness_rows` fetched each row's output and its task's rubric, so these
+  pages cost one or two Postgres round trips per scored model. Each now loads
+  its rows in a fixed number of statements; the numbers they show are unchanged.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

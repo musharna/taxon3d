@@ -171,10 +171,6 @@ def _trait_scope(db, n: int, *, tier: str = "hard"):
     return [g.name for g in gens]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="trait_leaderboard (on public /coverage) issues one model_output SELECT per TraitScore",
-)
 def test_trait_leaderboard_does_not_query_per_trait_score(db_session):
     db = db_session
     small_names = _trait_scope(db, SMALL)
@@ -200,10 +196,6 @@ def _tier_n(rows: list[dict], tier: str) -> int:
     return next((r["n_outputs"] for r in rows if r["tier"] == tier), 0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="tier_trait_accuracy (/difficulty) issues one model_output SELECT per TraitScore",
-)
 def test_tier_trait_accuracy_does_not_query_per_trait_score(db_session):
     db = db_session
     before, _ = _count(db, lambda: service.tier_trait_accuracy(db))
@@ -220,10 +212,6 @@ def test_tier_trait_accuracy_does_not_query_per_trait_score(db_session):
     assert big.from_table("model_output") == small.from_table("model_output")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="completeness_rows issues a model_output and a trait_rubric SELECT per Completeness row",
-)
 def test_completeness_rows_does_not_query_per_row(db_session):
     db = db_session
 
