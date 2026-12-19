@@ -437,12 +437,6 @@ def test_dataset_voted_at_names_its_utc_offset(db_session, process_tz):
     assert real_dt.datetime.fromisoformat(voted_at).timestamp() == VOTED_EPOCH
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="scripts/export_hf_dataset._iso serialises the naive UTC columns without an offset, "
-    "so every HF dataset timestamp reads as local time to its consumer",
-)
 def test_hf_export_timestamps_name_their_utc_offset(process_tz):
     from scripts import export_hf_dataset
 

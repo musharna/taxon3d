@@ -554,11 +554,6 @@ def test_stamp_lod_keeps_every_existing_meta_value():
     assert json.loads(empty["meta_json"]) == {"lod": True}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="export_public._stamp_lod reads unparseable meta_json as {} and writes back "
-    '{"lod": true}, silently discarding the row\'s stored provenance in the bundle',
-)
 def test_stamp_lod_refuses_unparseable_meta_instead_of_overwriting_it():
     ok = {"id": 4243, "meta_json": '{"sha256": "x"}'}
     _stamp_lod(ok)
@@ -568,11 +563,6 @@ def test_stamp_lod_refuses_unparseable_meta_instead_of_overwriting_it():
         _stamp_lod(row)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="export_public._stamp_lod crashes with a bare TypeError naming no row when "
-    "meta_json is a JSON array or string",
-)
 @pytest.mark.parametrize("meta_json", ["[1]", '"x"'])
 def test_stamp_lod_names_the_row_when_meta_is_not_an_object(meta_json):
     ok = {"id": 4243, "meta_json": "{}"}

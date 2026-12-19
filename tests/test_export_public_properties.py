@@ -5,7 +5,8 @@
    dangling reference refuses the whole import.
 2. The gallery copy ships only judged-and-passed photos, only from inside their own gallery,
    and its count and shipped manifests agree with the files on disk.
-3. `_stamp_lod` always leaves a JSON object carrying `lod: true`, keeping any object it was given.
+3. `_stamp_lod` leaves a JSON object carrying `lod: true`, keeping any object it was given, and
+   refuses (naming the row, writing nothing) a meta that is not JSON or not an object.
 4. Uncompressed staging is a byte-identical copy, and its byte counters say so.
 
 Derandomized, no example database, so every run checks the same cases. The rows are transient
@@ -377,18 +378,23 @@ _JSON = st.recursive(
 @_settings(300)
 @given(st.one_of(st.none(), st.text(max_size=30), _JSON.map(json.dumps)))
 def test_stamp_lod_always_leaves_an_object_with_the_flag(meta_json):
-    row = {"meta_json": meta_json}
+    row = {"id": 5, "meta_json": meta_json}
+    try:
+        before = json.loads(meta_json) if meta_json else {}
+    except ValueError:
+        before = None
+    if not isinstance(before, dict):
+        # Not JSON, or JSON that is not an object: refused naming the row, never overwritten.
+        with pytest.raises(ValueError, match="output 5: "):
+            _stamp_lod(row)
+        assert row["meta_json"] == meta_json
+        return
     _stamp_lod(row)
     meta = json.loads(row["meta_json"])
     assert isinstance(meta, dict) and meta["lod"] is True
-    try:
-        before = json.loads(meta_json) if meta_json else None
-    except ValueError:
-        before = None
-    if isinstance(before, dict):
-        assert {k: v for k, v in meta.items() if k != "lod"} == {
-            k: v for k, v in before.items() if k != "lod"
-        }
+    assert {k: v for k, v in meta.items() if k != "lod"} == {
+        k: v for k, v in before.items() if k != "lod"
+    }
 
 
 # --------------------------------------------------------------------------- staging

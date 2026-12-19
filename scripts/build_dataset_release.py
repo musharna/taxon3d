@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import sys
@@ -81,9 +82,12 @@ def _assert_no_leak(root: Path) -> None:
 
 
 def _anonymous(member: tarfile.TarInfo) -> tarfile.TarInfo:
-    """Drop the builder's account from a tar header (the leak gate keeps it out of the text)."""
+    """Drop the builder's account and clock from a tar header (the leak gate keeps them out of the
+    text). A member's mtime is when THIS build wrote the file, not a property of the data, so it is
+    pinned: identical inputs must give a byte-identical tarball."""
     member.uid = member.gid = 0
     member.uname = member.gname = ""
+    member.mtime = 0
     return member
 
 
@@ -97,7 +101,14 @@ def _write_tarball(src: Path, tarball: Path, arcname: str) -> None:
     os.close(fd)
     tmp = Path(tmp_name)
     try:
-        with tarfile.open(tmp, "w:gz") as tf:
+        # gzip is opened here rather than through tarfile's "w:gz", which stamps the gzip header
+        # with the build's wall clock and the temporary file's random name. mtime=0 is gzip's
+        # "no timestamp"; filename="" writes no name.
+        with (
+            open(tmp, "wb") as raw,
+            gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
+            tarfile.open(fileobj=gz, mode="w") as tf,
+        ):
             tf.add(src, arcname=arcname, filter=_anonymous)
         os.replace(tmp, tarball)
     except BaseException:
