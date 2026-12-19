@@ -871,10 +871,6 @@ def test_commission_arena_sandbox_argv_golden(monkeypatch, mem_db):
     assert seen[1][5] == "--python" and seen[1][6].endswith("runner.py")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission_arena splits --sandbox-prefix on whitespace, so a wrapper path with a space breaks",
-)
 def test_commission_arena_sandbox_prefix_honours_quoting(monkeypatch, mem_db):
     seen = _commission_argv(
         monkeypatch,
@@ -1178,10 +1174,6 @@ def test_flag_untextured_apply_golden(monkeypatch, mem_db):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="flag_untextured --dry-run prints 'cleared N' (past tense) although nothing was cleared",
-)
 def test_flag_untextured_dry_run_says_would_clear(monkeypatch, mem_db):
     outs = _untextured_rows(mem_db)
     out = _flag_untextured(monkeypatch, mem_db, ["--dry-run"], {"grey1.glb", "grey2.glb"})
