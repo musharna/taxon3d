@@ -1250,10 +1250,6 @@ def test_validate_completeness_pass_golden(monkeypatch, mem_db, tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="validate_completeness calls a kappa of 0.000 'LOW, just below the preregistered 0.6 gate'",
-)
 def test_validate_completeness_zero_kappa_is_not_just_below(monkeypatch, mem_db, tmp_path):
     rows = [
         ("present_correct", "", "complete"),
@@ -1271,11 +1267,6 @@ def test_validate_completeness_zero_kappa_is_not_just_below(monkeypatch, mem_db,
     assert "just below" not in interp
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="validate_completeness crashes formatting a None kappa when no output is in both GT and the metric",
-)
 def test_validate_completeness_with_nothing_to_compare_writes_a_report(
     monkeypatch, mem_db, tmp_path
 ):
