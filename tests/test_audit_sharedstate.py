@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from types import SimpleNamespace as NS
 
 import pytest
@@ -404,15 +405,23 @@ def test_run_bpy_hands_no_credential_url_to_the_models_script(monkeypatch, tmp_p
         "BIO3D_REDIS_URL": "redis://:pw3@redis.internal:6379/0",
     }.items():
         monkeypatch.setenv(k, v)
+    # GEN_SCRIPT and OUT_GLB are temp paths, and a random temp name holds "pw" about one run
+    # in thirty: that failed CI with GEN_SCRIPT named as a leak. Pin the temp root to such a
+    # name, so the check below must tell a path from a credential on every run.
+    (tmp_path / "xpwx").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "xpwx"))
 
-    result = commission.run_bpy("import bpy", out_glb=tmp_path / "o.glb")
+    result = commission.run_bpy("import bpy", out_glb=tmp_path / "xpwx" / "o.glb")
     assert result["status"] == "script_error"
     assert len(seen) == 1
     env = seen[0]
     # Positive control: the named secrets are already gone, and the sandbox still runs.
     assert {"FAL_KEY", "BIO3D_ADMIN_TOKEN", "BIO3D_DATABASE_URL"} & env.keys() == set()
     assert (env["PATH"], env["HOME"]) == ("/usr/bin", "/home/u")
-    assert sorted(k for k, v in env.items() if "pw" in v) == []
+    assert "xpwx" in env["GEN_SCRIPT"] and "xpwx" in env["OUT_GLB"]
+    # A URL's password follows the colon of its userinfo (`arena:pw2@`, `:pw3@`); a path or a
+    # temp name never has one.
+    assert sorted(k for k, v in env.items() if ":pw" in v) == []
 
 
 # ------------------------------------------------------------------ .env into an environment
