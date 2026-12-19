@@ -378,11 +378,6 @@ def test_import_bundle_closes_the_target_database(ledger, tmp_path):
     assert ledger.open_after_call() == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="rederive_completeness._rederive leaves its sqlite connection open when a query "
-    "raises (no try/finally)",
-)
 def test_rederive_closes_its_database_when_the_query_fails(ledger, tmp_path):
     """`_rederive` (scripts/rederive_completeness.py:32) opens the DB and closes it only at the
     two `return`s. Pointed at a DB without the `completeness` table, e.g. a wrong `--db`, its
@@ -398,11 +393,6 @@ def test_rederive_closes_its_database_when_the_query_fails(ledger, tmp_path):
     assert ledger.open_after_call() == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="tag_cohorts_from_study.apply_tags leaves the prod-copy sqlite connection open when "
-    "a statement on it raises (no try/finally)",
-)
 def test_tag_cohorts_closes_the_prod_copy_when_a_statement_fails(ledger, tmp_path):
     """`apply_tags` (scripts/tag_cohorts_from_study.py:33) opens the prod copy and closes it
     only after the last statement. A copy without `voter_session` (a wrong path) raises on the
