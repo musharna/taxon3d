@@ -748,7 +748,8 @@ def test_a_slot_swap_does_not_move_the_board(rows, seed):
     scores = [v[0] for v in cached0.values()]
     assert len(scores) == 4
     assert sum(scores) / len(scores) == pytest.approx(ranking.BT_BASE, abs=1e-6)
-    assert sum(v[3] for v in cached0.values()) == 2 * len(m0)
+    # A tie is fitted as a win each way but is ONE game: games are twice the comparisons.
+    assert sum(v[3] for v in cached0.values()) == 2 * len(_admissible(rows))
 
 
 def test_slot_swap_positive_control():

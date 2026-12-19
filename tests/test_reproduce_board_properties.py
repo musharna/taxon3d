@@ -86,9 +86,9 @@ def test_board_shape_and_game_counts_follow_the_site_rules(prefs, criterion):
     board = rb.rebuild(prefs, criterion=criterion, bootstrap=0)
     expected = Counter()
     for r in _counted(prefs, criterion):
-        credit = 2 if r["winner"] == "tie" else 1
-        expected[r["a_generator_slug"]] += credit
-        expected[r["b_generator_slug"]] += credit
+        # One game per counted vote, a tie included (it is fitted as a win each way).
+        expected[r["a_generator_slug"]] += 1
+        expected[r["b_generator_slug"]] += 1
     assert {r["slug"]: r["n_games"] for r in board} == dict(expected)
     assert board == sorted(board, key=lambda r: (-r["bt_score"], r["slug"]))
     # No bootstrap: the interval collapses onto the point estimate.
@@ -324,7 +324,7 @@ def test_main_prints_a_table(tmp_path, monkeypatch, capsys):
     assert out[0] == "criterion=overall  preferences=13  cluster=voter"
     assert out[1].split() == ["#", "generator", "BT", "lo", "hi", "games"]
     assert [line.split()[1] for line in out[2:]] == ["A", "B", "C"]
-    assert [int(line.split()[-1]) for line in out[2:]] == [7, 10, 7]
+    assert [int(line.split()[-1]) for line in out[2:]] == [6, 10, 6]
 
 
 def test_main_emits_json(tmp_path, monkeypatch, capsys):

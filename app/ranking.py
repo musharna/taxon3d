@@ -126,15 +126,16 @@ def _fit_strengths(
          pairwise board is unchanged; only the judge path opts in).
     Returns multiplicative strengths (un-normalized).
     """
-    if not players:
-        return {}
     # Every id a match names must be a player: the MM update below looks up each opponent's
     # strength, so an unlisted id is not a game it can score. Name the ids instead of letting
     # a bare KeyError take down the whole leaderboard (a stale generator id in the vote log).
+    # Checked before the empty-board return: with no players, every id is unlisted.
     listed = set(players)
     unknown = sorted({pid for m in matches for pid in m if pid not in listed}, key=repr)
     if unknown:
         raise ValueError(f"matches reference ids not in players: {unknown}")
+    if not players:
+        return {}
     matches, _ = _decisive_matches(matches)
 
     wins: dict[int, float] = defaultdict(float)  # total wins per player
@@ -252,28 +253,39 @@ def bradley_terry(
     groups: list[int] | None = None,
     prior_frac: float = 0.0,
     prior_floor: float = 0.0,
+    ties: list[bool] | None = None,
 ) -> BTResult:
     """Fit Bradley-Terry and bootstrap a 95% CI on the Elo-scaled scores.
 
     players: all generator ids that should appear (even with 0 games).
-    matches: decisive (winner, loser) pairs; ties/bad excluded by caller. Self-matches
-        (G, G) are dropped from the fit, the game counts and the bootstrap.
+    matches: (winner, loser) pairs; a tie arrives split into one win each way (see `ties`),
+        bad votes are excluded by the caller. Self-matches (G, G) are dropped from the fit,
+        the game counts and the bootstrap.
     groups: one ballot label per match, or None (each match its own group).
     prior_frac / prior_floor: evidence-scaled neutral-center prior — see
         `_fit_strengths`. Both default to 0.0 (OFF → exact MLE) so the human
         pairwise board is unchanged; the VLM-judge path opts in to keep its
         disconnected-by-construction, near-deterministic fit finite.
+    ties: one flag per match, True where the match is one half of a tie the caller split into
+        a win each way (`service._bt_matches_for_scope`). Both halves are fitted and resampled as
+        given, but a tie is ONE game, so each half adds 1/2 to `n_games`. Without the flags a
+        split tie is indistinguishable from two decisive votes and counted as two games.
     """
+    matches = list(matches)  # read twice below (game counts, then the fit): take any iterable
+    if ties is not None and len(ties) != len(matches):
+        raise ValueError(f"ties has {len(ties)} flags for {len(matches)} matches")
+    # Game counts: one per decisive vote, one per tie (1/2 per half). A self-match is no game.
+    n_games: dict[int, float] = defaultdict(float)
+    for i, (w, loser) in enumerate(matches):
+        if w != loser:
+            share = 0.5 if ties is not None and ties[i] else 1.0
+            n_games[w] += share
+            n_games[loser] += share
+
     matches, groups = _decisive_matches(matches, groups)
     point = _strength_to_elo(
         _fit_strengths(players, matches, reg=reg, prior_frac=prior_frac, prior_floor=prior_floor)
     )
-
-    # Game counts (decisive games only).
-    n_games: dict[int, float] = defaultdict(float)
-    for w, loser in matches:
-        n_games[w] += 1.0
-        n_games[loser] += 1.0
 
     lower: dict[int, float] = dict(point)
     upper: dict[int, float] = dict(point)

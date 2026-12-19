@@ -10,7 +10,7 @@ from __future__ import annotations
 from app import service
 
 
-def stub_scope(monkeypatch, *, players, matches, groups=None, names=None):
+def stub_scope(monkeypatch, *, players, matches, groups=None, ties=None, names=None):
     log = []
 
     def fake_players(db, category_id=None, *, category_ids=None):
@@ -31,11 +31,17 @@ def stub_scope(monkeypatch, *, players, matches, groups=None, names=None):
         )
         return list(matches), list(groups if groups is not None else [])
 
+    def fake_bt_matches(*args, **kwargs):
+        # The board builders take the tie flags (`_bt_matches_for_scope`); same log entry.
+        m, g = fake_matches(*args, **kwargs)
+        return m, g, list(ties if ties is not None else [])
+
     def fake_names(db):
         log.append(("names", db))
         return dict(names or {})
 
     monkeypatch.setattr(service, "_players_for_scope", fake_players)
     monkeypatch.setattr(service, "_matches_for_scope", fake_matches)
+    monkeypatch.setattr(service, "_bt_matches_for_scope", fake_bt_matches)
     monkeypatch.setattr(service, "generator_display_names", fake_names)
     return log

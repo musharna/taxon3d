@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A tie vote counts as one game on the Bradley-Terry boards.** The fit
+  credits a tie as one win each way, and the game count counted both halves,
+  so after a recompute one tie showed as 2 games per generator (on the global,
+  category, kingdom and verified-only boards, and in
+  `scripts/reproduce_board.py`). Since a model turns "firm" at 30 games,
+  15 ties made one firm. Ties now count once, as the per-vote Elo count and the
+  head-to-head record already did. Scores and intervals are unchanged. Also, a
+  fit with no players now names unknown generator ids in the vote log, as it
+  already did when the board had players, instead of returning an empty board.
+
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
