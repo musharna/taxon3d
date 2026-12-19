@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **Research and ingestion routes answer bad ids and unknown tasks as client errors.**
+  `POST /api/submit` with a `task_id`, and `/trait/{output_id}` with an id, past what the id
+  column holds (64 bits on SQLite, 32 on Postgres) was a 500; they are now the route's own 400
+  and 404 for an unknown id. `GET /api/benchmark?task_id=` for a task that does not exist
+  answered 200 with an empty board, which looked like a real task with no scores; it is now a
+  404. `POST /api/generators` and `Taxon3DClient.upsert_generator` now take `paradigm`: the
+  field was silently dropped, so every generator created through the documented ingestion API
+  was off the arena vote roster and never served for voting.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

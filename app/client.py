@@ -49,12 +49,17 @@ class Taxon3DClient:
         )
 
     def upsert_generator(
-        self, slug: str, name: str | None = None, kind: str = "model", description: str = ""
+        self,
+        slug: str,
+        name: str | None = None,
+        kind: str = "model",
+        description: str = "",
+        paradigm: str | None = None,
     ) -> dict:
-        return self._post(
-            "/api/generators",
-            json={"slug": slug, "name": name or slug, "kind": kind, "description": description},
-        )
+        body = {"slug": slug, "name": name or slug, "kind": kind, "description": description}
+        if paradigm is not None:
+            body["paradigm"] = paradigm
+        return self._post("/api/generators", json=body)
 
     def create_task(self, category: str, title: str, prompt: str, criteria_note: str = "") -> dict:
         return self._post(

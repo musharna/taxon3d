@@ -1424,11 +1424,6 @@ def test_media_on_remote_storage_with_a_missing_blob_is_404(client, monkeypatch)
     assert client.get(f"/media/o/{oid}.glb").status_code == 404
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="/api/benchmark?task_id=<unknown> answers 200 with an empty board, "
-    "indistinguishable from a real task with no scores",
-)
 def test_api_benchmark_for_an_unknown_task_is_404(client, monkeypatch):
     from app import config
 

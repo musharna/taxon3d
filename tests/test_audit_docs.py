@@ -740,12 +740,6 @@ def test_ingest_upsert_generator_with_a_paradigm_is_on_the_vote_roster(client_ru
     assert client_run["paradigm"]["my-rose-gen"] == ["", True]  # stored blank: off-roster
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="POST /api/generators (README 'Ingesting real generator outputs', app/schemas.py:35 "
-    "GeneratorIn) silently drops `paradigm`, so every generator the documented ingestion API or "
-    "app.client creates is off the arena vote roster and never served for voting",
-)
 def test_readme_ingestion_api_can_put_a_generator_on_the_vote_roster(client_run):
     assert client_run["api_gen_status"] == 200  # the request itself succeeds
     assert client_run["paradigm"]["api-gen"] == ["image_recon", False]

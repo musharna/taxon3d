@@ -168,24 +168,9 @@ def test_an_admin_route_refuses_an_id_past_the_integer_column_with_a_422():
     ]
 
 
-_UNBOUNDED = pytest.mark.xfail(
-    strict=True,
-    reason="an integer id >= 2**63 reaches db.get unchecked; SQLite raises OverflowError -> 500",
-)
-# Routes that still hand an out-of-range id to db.get. vote, kvote, media and media_lod now
-# answer it as unknown (app/routes/vote.py `_get_by_request_id`), and api_outputs does too
-# (app/ingest.py `_id_fits`), so those run as ordinary regression tests.
-_STILL_UNBOUNDED = {"submit", "trait"}
-
-
-@pytest.mark.parametrize(
-    "route",
-    [
-        pytest.param(r, marks=_UNBOUNDED) if r in _STILL_UNBOUNDED else r
-        for r in sorted(_NOT_FOUND)
-        if r != "admin_hide"
-    ],
-)
+# vote, kvote, media and media_lod answer an out-of-range id as unknown (app/routes/vote.py
+# `_get_by_request_id`), and api_outputs, submit and trait do too (app/ingest.py `_id_fits`).
+@pytest.mark.parametrize("route", [r for r in sorted(_NOT_FOUND) if r != "admin_hide"])
 def test_an_id_past_the_integer_column_is_a_client_error_not_a_500(route):
     r = _send(route, _TOO_BIG)
     assert r.status_code < 500, f"{route}: {r.status_code} {r.text[:200]}"
