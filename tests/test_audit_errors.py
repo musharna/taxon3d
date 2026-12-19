@@ -268,10 +268,6 @@ def test_backup_main_names_the_missing_secret(monkeypatch, tmp_path):
     assert ei.value.code == "BACKUP_S3_BUCKET is not set"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backup_to_r2 size-mismatch exit names neither the object key nor the two sizes",
-)
 def test_backup_main_size_mismatch_names_the_key_and_sizes(monkeypatch, tmp_path):
     main, calls = _backup_main(monkeypatch, tmp_path, remote_size=7)
     with pytest.raises(SystemExit) as ei:
