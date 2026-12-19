@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Maintenance scripts honour `--help` and report failure in their exit code.**
+  `readme_stats.py`, `fetch_benchmarks.py`, `gen_og_image.py` and `render_gt.py`
+  never read their arguments, so `--help` (or any flag) ran the job: it
+  overwrote `docs/stats/readme.json` or the tracked `og-default.png`, downloaded
+  from RCSB, or re-baked every ground-truth GLB. They now print usage for
+  `--help` and refuse an unknown flag before touching anything.
+  `fetch_benchmarks.py` exited 0 when a download failed, and
+  `generate_blender.py` exited 0 when every ingest raised; both now exit 1 when
+  any item failed, so a cron job or an `&&` chain sees the failure.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

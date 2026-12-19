@@ -10,6 +10,7 @@ this only to regenerate it.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -21,6 +22,9 @@ OUT = Path(__file__).resolve().parent.parent / "app" / "static" / "og-default.pn
 
 
 def main() -> None:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     og.render_default_card().save(OUT, "PNG")
     print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")
 
