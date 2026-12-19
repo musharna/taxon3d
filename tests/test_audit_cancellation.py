@@ -110,11 +110,6 @@ _FAKE_BLENDER = textwrap.dedent(
 
 
 @pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads process state from /proc")
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_bpy's timeout kills only the process it started; processes the untrusted script "
-    "(or a non-exec sandbox wrapper) started keep running after status=timeout",
-)
 def test_a_timed_out_run_leaves_no_process_of_the_script_running(tmp_path, monkeypatch):
     """`run_bpy` is the wall-clock fence around LLM-authored code. `subprocess.run(timeout=)`
     kills only its direct child, so anything that child started (the model's own subprocesses,

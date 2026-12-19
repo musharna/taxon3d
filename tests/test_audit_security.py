@@ -301,8 +301,8 @@ def test_openrouter_key_travels_in_the_header_only_and_not_in_errors(which):
                 post, "m/x", "prompt", b"\x89PNG", api_key=key, sleep_fn=sleeps.append
             )
 
-    assert sleeps == [1, 2]
-    assert len(calls) == 3
+    assert sleeps == []  # a 401 is raised at once: a retry repeats it and bills again
+    assert len(calls) == 1
     for c in calls:
         assert c["url"] == "https://openrouter.ai/api/v1/chat/completions"
         assert c["headers"] == {"Authorization": f"Bearer {key}"}

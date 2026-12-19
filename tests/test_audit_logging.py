@@ -326,7 +326,7 @@ def test_model_script_stderr_cannot_carry_connection_secrets(monkeypatch, tmp_pa
     monkeypatch.setenv("BIO3D_REDIS_URL", f"redis://default:{SECRET}-redis@cache.internal:6379")
     monkeypatch.setenv("AUDIT_PLAIN_VAR", "plain-value-kept")
 
-    def _fake_run(cmd, *, env, cwd, capture_output, text, encoding, errors, timeout):
+    def _fake_run(cmd, *, env, **_kw):
         # Only the variables under test: run_bpy keeps the last 4000 characters of stderr, and
         # the host's own environment would push these out of that window.
         prefixes = ("BIO3D_", "OPENROUTER_", "AUDIT_")
@@ -367,7 +367,7 @@ def test_openrouter_failure_message_carries_no_api_key():
             commission.openrouter_complete(
                 client.post, "m/x", "p", api_key="sk-or-AUDIT", sleep_fn=lambda _s: None
             )
-    assert seen == ["Bearer sk-or-AUDIT"] * 4  # one good call, then three tries
+    assert seen == ["Bearer sk-or-AUDIT"] * 2  # one good call, then one try: a 401 is not retried
     msg = str(ei.value)
     assert msg.startswith("Client error '401 Unauthorized' for url ")
     assert "sk-or-AUDIT" not in msg
