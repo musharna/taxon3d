@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A bare string where a list belongs is refused, and a completeness rescore
+  in one transaction keeps one row.** `calibration.build_calibration_set`
+  given `criteria_slugs="overall"` deleted the whole calibration set, then
+  read the string one letter at a time and drew no pairs; it now raises
+  `TypeError` before anything is deleted. `paradigms.classify_paradigm` given
+  `sources="api:text:meshy"` matched no source rule and returned `None`; it
+  now raises `TypeError` too. `completeness.upsert_completeness` called twice
+  for one output before a commit added a second row, which the unique
+  `output_id` refused at commit; it now flushes before its lookup and updates
+  the pending row.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
