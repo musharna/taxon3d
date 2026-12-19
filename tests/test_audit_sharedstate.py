@@ -412,7 +412,21 @@ def test_run_bpy_hands_no_credential_url_to_the_models_script(monkeypatch, tmp_p
     # Positive control: the named secrets are already gone, and the sandbox still runs.
     assert {"FAL_KEY", "BIO3D_ADMIN_TOKEN", "BIO3D_DATABASE_URL"} & env.keys() == set()
     assert (env["PATH"], env["HOME"]) == ("/usr/bin", "/home/u")
-    assert sorted(k for k, v in env.items() if "pw" in v) == []
+
+    # Match the planted passwords, not a bare "pw": GEN_SCRIPT and OUT_GLB are paths under a
+    # random temp dir, and about 1 in 250 of those names contains "pw" (a CI flake on #510).
+    def leaks(mapping):
+        return sorted(
+            k for k, v in mapping.items() if any(s in v for s in ("pw1@", "pw2@", "pw3@"))
+        )
+
+    # Positive control: the check sees every credential URL the parent process held.
+    assert leaks(dict(os.environ)) == [
+        "BIO3D_DATABASE_URL",
+        "BIO3D_PUBLIC_DATABASE_URL",
+        "BIO3D_REDIS_URL",
+    ]
+    assert leaks(env) == []
 
 
 # ------------------------------------------------------------------ .env into an environment
