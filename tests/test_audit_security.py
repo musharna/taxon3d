@@ -469,11 +469,6 @@ def test_glb_with_an_external_image_uri_is_refused(uri):
 # --- withheld outputs and the /assets static mount -------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="with the local storage backend /assets/<asset_path> is a StaticFiles mount that "
-    "never checks hidden_at, so a withheld output's bytes stay public at the URL /models shows",
-)
 def test_hidden_output_is_not_served_from_the_assets_mount(tmp_path):
     from fastapi.testclient import TestClient
 

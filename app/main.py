@@ -24,6 +24,7 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy import text as sa_text
@@ -39,6 +40,7 @@ from . import (
     kingdoms,
     indexnow,
     matchmaking,
+    mesh_lod,
     og,
     organisms,
     paradigms,
@@ -53,6 +55,7 @@ from .models import (
     Criterion,
     Generator,
     JudgeRating,
+    KingdomRating,
     ModelOutput,
     Rating,
     Task,
@@ -165,9 +168,42 @@ _OUTAGE_PAGE = """<!doctype html>
 
 app = FastAPI(title="Taxon3D", version="0.2.0")
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+
+
+def _asset_withheld(rel: str, admin_token: str | None) -> bool:
+    """Is `rel` (a path under ASSET_DIR) the file, or the LOD companion, of an output withheld from
+    this requester? The same rule /media/o applies (vote_routes._withheld): hidden, and no admin
+    cookie. Any other file under ASSET_DIR (galleries, thumbnails) is not an output and passes."""
+    from .database import SessionLocal
+
+    candidates = {rel}
+    if mesh_lod.is_lod_path(rel):
+        stem = rel[: -len(mesh_lod.LOD_SUFFIX)]
+        candidates |= {stem + ".glb", stem + ".GLB"}
+    with SessionLocal() as db:
+        outs = db.execute(
+            select(ModelOutput).where(
+                ModelOutput.asset_path.in_(candidates), ModelOutput.hidden_at.is_not(None)
+            )
+        ).scalars()
+        return any(vote_routes._withheld(o, admin_token) for o in outs)
+
+
+class _AssetFiles(StaticFiles):
+    """The local backend's /assets mount. A plain StaticFiles serves every file under ASSET_DIR,
+    so hiding an output withheld it at /media/o/{id} while its bytes stayed public here, at the
+    path the asset_path names. A withheld output answers 404 here too, like a missing file."""
+
+    async def get_response(self, path: str, scope) -> Response:
+        token = Request(scope).cookies.get(admin_routes.ADMIN_COOKIE)
+        if await run_in_threadpool(_asset_withheld, path, token):
+            raise HTTPException(status_code=404)
+        return await super().get_response(path, scope)
+
+
 # Local backend serves assets from disk; the S3 backend serves them from the bucket/CDN.
 if not storage.remote:
-    app.mount("/assets", StaticFiles(directory=str(config.ASSET_DIR)), name="assets")
+    app.mount("/assets", _AssetFiles(directory=str(config.ASSET_DIR)), name="assets")
 
 SESSION_COOKIE = "bio3d_session"
 
@@ -310,6 +346,7 @@ async def ensure_session(request: Request, call_next):
             with SessionLocal() as _stats_db:
                 request.state.kingdom_stats = service.kingdom_scope_stats(_stats_db, _kingdom)
         except Exception:  # noqa: BLE001 — never let stats computation break a page
+            logger.exception("kingdom stats strip failed for kingdom=%s", _kingdom)
             request.state.kingdom_stats = None
     response = await call_next(request)
     # A `?kingdom=` request writes a preference cookie, so it is personalized by definition and
@@ -388,7 +425,10 @@ def auth_callback(request: Request, code: str = "", state: str = "", db: Session
         redirect_uri = f"{config.PUBLIC_BASE_URL}/auth/callback"
         token = auth.exchange_code(code, redirect_uri)
         info = auth.fetch_userinfo(token)
-    except auth.AuthError:
+    except auth.AuthError as e:
+        # The message names the failing step and the provider's status, never the code, token or
+        # client secret (auth.py builds it); without this line every login could fail unseen.
+        logger.warning("OAuth login failed: %s", e)
         resp = RedirectResponse("/?login=error", status_code=302)
         resp.delete_cookie(OAUTH_STATE_COOKIE)
         return resp
@@ -726,7 +766,10 @@ def _momentum(values: list[float | None]) -> str:
     vals = [v for v in values if v is not None]
     if len(vals) < 2:
         return "flat"
-    delta = vals[-1] - vals[0]
+    # Rounded before the dead-band comparison: the trend values are win rates on a 0.001 grid, and
+    # a raw float difference of an exact 3-point move lands either side of 0.03 depending on where
+    # it starts (0.533 - 0.503 == 0.030000000000000027), so the same move read "up" or "flat".
+    delta = round(vals[-1] - vals[0], 9)
     if delta > 0.03:
         return "up"
     if delta < -0.03:
@@ -897,11 +940,18 @@ def _judge_leaderboard_rows(
     )
     ref_gens = service.mode_a_excluded_generator_ids(db)
     names = service.generator_display_names(db)
+    # One bulk load instead of a db.get() per rating row, as _leaderboard_rows does.
+    gens = {
+        g.id: g
+        for g in db.execute(
+            select(Generator).where(Generator.id.in_({r.generator_id for r in ratings}))
+        ).scalars()
+    }
     rows = []
     for r in ratings:
         if r.generator_id in ref_gens:
             continue  # GT/reference scans don't compete in the Mode-A perceptual board
-        gen = db.get(Generator, r.generator_id)
+        gen = gens.get(r.generator_id)
         if gen is None:
             continue  # stale rating row (generator deleted); skip rather than crash
         rows.append(
@@ -1626,7 +1676,10 @@ def _leaderboard_card_facts(db: Session, kingdom: str) -> tuple[str, int, int, i
         if kingdom == "all"
         else kingdoms.KINGDOM_LABEL.get(kingdom, config.SITE_NAME)
     )
-    return scope_label, len(rows), n_methods, matchmaking.total_votes(db)
+    # "Models ranked" counts the rated set only: an entrant with no game carries just the default
+    # prior and is not a rung on the ladder (same rule as `rank_of` in _model_share_context).
+    n_models = sum(1 for r in rows if (r.get("n_games") or 0) > 0)
+    return scope_label, n_models, n_methods, matchmaking.total_votes(db)
 
 
 def _leaderboard_share_context(scope_label: str, kingdom: str) -> dict:
@@ -1647,9 +1700,24 @@ def _leaderboard_share_context(scope_label: str, kingdom: str) -> dict:
 
 
 # Cached like the per-model card: the BT refit inside _leaderboard_card_facts is not free, and an
-# unfurl bot may hit this repeatedly. Keyed on (kingdom, total_votes) so it self-invalidates the
-# moment a vote lands.
-_LB_OG_CACHE: dict[str, tuple[int, bytes]] = {}
+# unfurl bot may hit this repeatedly. Keyed per kingdom on everything the card's facts are read
+# from: the vote total (moves per vote) and the rating table the board reads (moves on a recompute,
+# which can rate a model with no new vote), so it self-invalidates when either changes.
+_LB_OG_CACHE: dict[str, tuple[tuple, bytes]] = {}
+
+
+def _leaderboard_card_key(db: Session, kingdom: str) -> tuple:
+    """The watermark of the rows behind `_leaderboard_card_facts`: the site vote total plus the
+    (count, newest `updated`) of the rating cache `_leaderboard_rows` reads for this scope —
+    `Rating` for the all-kingdoms board, that kingdom's `KingdomRating` rows otherwise (a kingdom
+    with no cached rows is fitted live from the votes, which the vote total already covers)."""
+    if kingdom == "all":
+        ratings = select(func.count(Rating.id), func.max(Rating.updated))
+    else:
+        ratings = select(func.count(KingdomRating.id), func.max(KingdomRating.updated)).where(
+            KingdomRating.kingdom == kingdom
+        )
+    return (matchmaking.total_votes(db), *db.execute(ratings).one())
 
 
 @app.get("/og/leaderboard.png")
@@ -1660,16 +1728,16 @@ def leaderboard_og_card(scope: str = "all", db: Session = Depends(get_db)):
     `?kingdom=` query param on every request and persists it to a cookie, so naming it `kingdom`
     here would let an unfurl of one kingdom's card flip the viewer's own board scope."""
     kingdom = kingdoms.normalize_kingdom(scope)
-    total = matchmaking.total_votes(db)
+    key = _leaderboard_card_key(db, kingdom)
     cached = _LB_OG_CACHE.get(kingdom)
-    if cached is not None and cached[0] == total:
+    if cached is not None and cached[0] == key:
         png = cached[1]
     else:
         scope_label, n_models, n_methods, votes = _leaderboard_card_facts(db, kingdom)
         png = og.render_leaderboard_card(
             scope_label=scope_label, n_models=n_models, n_methods=n_methods, votes=votes
         )
-        _LB_OG_CACHE[kingdom] = (total, png)
+        _LB_OG_CACHE[kingdom] = (key, png)
     return Response(
         content=png,
         media_type="image/png",

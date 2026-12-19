@@ -204,12 +204,6 @@ def test_momentum_dead_band_documented_cases():
     assert _momentum([0.6, 0.5]) == "down"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="_momentum compares a float difference with 0.03, so an exact 3-point move is "
-    "'up' or 'flat' depending on where it starts",
-)
 def test_momentum_exact_three_point_move_is_flat_everywhere():
     from app.main import _momentum
 
