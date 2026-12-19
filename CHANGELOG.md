@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The recon scorer client no longer leaks a scorer password and always fails as
+  `ScorerError`.** A `BIO3D_RECON_SCORER_URL` of the form `https://user:password@host`
+  printed its password in every scorer error, and `score_and_store` stored that text in
+  `Metric.detail`, a column the public export ships. The credential is now sent as Basic auth
+  (the same header as before) and kept out of the request URL, so no error text carries it.
+  A 2xx answer that is not JSON (a proxy's HTML page, an empty body) escaped as a bare
+  `JSONDecodeError` that stopped a batch; it is now a `ScorerError` naming the scorer.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
