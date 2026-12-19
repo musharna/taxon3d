@@ -41,6 +41,7 @@ from app.models import (
     CommissionAttempt,
     DGenIteration,
     DGenRun,
+    Generator,
     KBallot,
     Metric,
     ModelOutput,
@@ -264,6 +265,57 @@ def test_concurrent_moderation_of_one_submission_lets_exactly_one_win(
     # Exactly one moderation may take effect; the loser must be told.
     assert errors == 1, (final.status, final.review_note, outputs)
     assert outputs == (1 if final.status == "approved" else 0)
+
+
+@pytest.mark.parametrize("target", ["same", "sibling"])
+def test_concurrent_approvals_creating_one_new_generator_slug(tmp_path, target):
+    """Two approvals that both find a slug's generator missing both try to INSERT it, and
+    `Generator.slug` is UNIQUE. The loser's IntegrityError is not an IngestError, so it was a 500
+    instead of "Submission already approved." (same submission), or a lost approval (a sibling
+    submission under the same new slug, which must succeed too)."""
+    a, b = _file_db(tmp_path)
+
+    # Positive control: sequential approvals under one new slug share one generator.
+    c1, c2 = _pending_submission(a, slug="ctl-gen"), _pending_submission(a, slug="ctl-gen")
+    a.commit()
+    o1 = submissions.approve(a, c1.id)
+    o2 = submissions.approve(a, c2.id)
+    a.commit()
+    assert o1.generator_id == o2.generator_id
+
+    sub = _pending_submission(a, slug="brand-new-gen")
+    sibling = _pending_submission(a, slug="brand-new-gen")
+    a.commit()
+    other = sub if target == "same" else sibling
+
+    # Interleave: request A has read that no generator exists and is about to INSERT one;
+    # request B approves (creating the generator) and commits in between.
+    fired = {"n": 0}
+
+    @event.listens_for(a.get_bind(), "before_cursor_execute")
+    def _race(_conn, _cursor, statement, *_rest):  # noqa: ANN001
+        # Request A issues the first generator INSERT; B's own INSERT runs after `fired` is set.
+        if fired["n"] == 0 and statement.lstrip().upper().startswith("INSERT INTO GENERATOR"):
+            fired["n"] += 1
+            submissions.approve(b, other.id, note="second")
+            b.commit()
+
+    errors = 0
+    try:
+        submissions.approve(a, sub.id, note="first")
+        a.commit()
+    except ingest.IngestError:
+        errors += 1
+        a.rollback()
+    assert fired["n"] == 1
+
+    a.expire_all()
+    gens = a.query(Generator).filter_by(slug="brand-new-gen").all()
+    assert len(gens) == 1
+    approved = [s for s in (sub, sibling) if a.get(Submission, s.id).status == "approved"]
+    assert errors == (1 if target == "same" else 0)
+    assert len(approved) == (1 if target == "same" else 2)
+    assert a.query(ModelOutput).filter_by(generator_id=gens[0].id).count() == len(approved)
 
 
 # ----------------------------------------------------------------- KBallot lifecycle

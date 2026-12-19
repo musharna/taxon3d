@@ -18,7 +18,9 @@ design spec (internal).
   `{"lod": true}` made the ballot advertise a `/media/o/{id}.lod.glb` that
   404s; `lod` is now server-owned and dropped from submitted meta. Approving
   or rejecting an unknown submission answered 400 `Unknown submission.`; it
-  is now a 404 naming the id, like the other admin routes.
+  is now a 404 naming the id, like the other admin routes. Two approvals
+  racing to create the same new generator slug no longer end in a 500 for the
+  second: it reuses the generator the first created.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

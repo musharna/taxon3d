@@ -19,6 +19,8 @@ import uuid
 from pathlib import Path
 
 from sqlalchemy import BigInteger, Integer, SmallInteger, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from . import config, paradigms
@@ -207,32 +209,54 @@ def upsert_generator(
     paradigm: the row is already there, so the warning never fires again and the row stays
     off-roster forever. A row that already carries a deliberate, non-blank paradigm is left
     alone.
+
+    A concurrent request can create the same slug between the read and the insert here (two
+    moderators approving submissions under one new slug), and `slug` is UNIQUE. The insert is
+    ON CONFLICT (slug) DO NOTHING, so the request that loses reads back and uses the row the
+    other one committed, without renaming it. A plain ORM flush raised IntegrityError into the
+    caller, which no route answers, so it was a 500. Not a SAVEPOINT: on SQLite through pysqlite
+    a released outermost SAVEPOINT commits, which would keep the row even when the caller then
+    rolls back; this INSERT stays in the caller's transaction on both backends.
     """
-    gen = db.execute(select(Generator).where(Generator.slug == slug)).scalars().first()
+
+    def _by_slug() -> Generator | None:
+        return db.execute(select(Generator).where(Generator.slug == slug)).scalars().first()
+
+    gen = _by_slug()
     if gen is None:
-        if not paradigm and config.ARENA_VOTE_PARADIGMS:
-            logger.warning(
-                "generator %r created with no paradigm — it is OFF the arena vote roster "
-                "(config.ARENA_VOTE_PARADIGMS=%s) and will never be served for voting. "
-                "Pass paradigm= to make it votable.",
-                slug,
-                sorted(config.ARENA_VOTE_PARADIGMS),
-            )
-        gen = Generator(
-            slug=slug,
-            name=name or slug,
-            kind=kind,
-            description=description,
-            is_anonymous=True,
-            paradigm=paradigm,
-        )
-        db.add(gen)
-        db.flush()
-    else:
-        if name:
-            gen.name = name
-        if paradigm and not gen.paradigm:
-            gen.paradigm = paradigm
+        db.flush()  # the caller's pending writes go first, as the ORM insert used to flush them
+        insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+        values = {
+            "slug": slug,
+            "name": name or slug,
+            "kind": kind,
+            "description": description,
+            "is_anonymous": True,
+            # Omitted, not NULL, when unknown: the column is NOT NULL with a "" default.
+            **({"paradigm": paradigm} if paradigm else {}),
+        }
+        created = db.execute(
+            insert(Generator)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=[Generator.slug])
+            .returning(Generator.id)
+        ).scalar()
+        gen = _by_slug()
+        if created is not None:
+            if not paradigm and config.ARENA_VOTE_PARADIGMS:
+                logger.warning(
+                    "generator %r created with no paradigm — it is OFF the arena vote roster "
+                    "(config.ARENA_VOTE_PARADIGMS=%s) and will never be served for voting. "
+                    "Pass paradigm= to make it votable.",
+                    slug,
+                    sorted(config.ARENA_VOTE_PARADIGMS),
+                )
+            return gen
+        name = None  # a concurrent request created and named it; this call did not
+    if name:
+        gen.name = name
+    if paradigm and not gen.paradigm:
+        gen.paradigm = paradigm
     return gen
 
 
