@@ -238,11 +238,8 @@ def test_an_array_verdict_is_recorded_as_that_outputs_error_naming_the_tool():
     [
         ({"verdict": "multiple", "note": "two"}, {"verdict": "multiple", "note": "two"}),
         ({"verdict": "ok"}, {"verdict": "ok", "note": ""}),
-        ({}, {"verdict": "uncertain", "note": ""}),
-        (None, {"verdict": "uncertain", "note": ""}),
-        # Scalars that are not a code stay as they were: admitted, precision-first (see the PR's
-        # "Needs owner decision"); only the values that crashed changed.
-        ({"verdict": None}, {"verdict": None, "note": ""}),
+        # Scalars that are not a code stay as they were: admitted, precision-first (see #353's
+        # "Needs owner decision"); only the values that crashed, and a missing verdict, changed.
         ({"verdict": 3}, {"verdict": 3, "note": ""}),
         ({"verdict": True}, {"verdict": True, "note": ""}),
     ],
@@ -251,6 +248,44 @@ def test_a_string_or_scalar_verdict_still_parses_as_before(payload, expected):
     """Positive control: every verdict the old parser read without crashing reads the same."""
     assert _parse(_resp(payload)) == expected
     assert verdict_from_code(expected["verdict"]).admit is (expected["verdict"] != "multiple")
+
+
+@pytest.mark.parametrize("payload", [{}, None, {"verdict": None}, {"note": "cut off"}])
+def test_a_call_without_a_verdict_is_a_valueerror_naming_the_field(payload):
+    """Regression: `_parse` defaulted an absent or null verdict to "uncertain", which admits, so
+    an empty or truncated call was stored as evaluated-and-admitted and never scored again."""
+    with pytest.raises(ValueError, match=r"^record_admissibility: 'verdict' is missing$"):
+        _parse(_resp(payload))
+
+
+def test_a_call_without_a_verdict_is_that_outputs_error_and_writes_no_verdict():
+    """The batch path: the empty call is its own output's error, no admitting verdict is stored
+    for it (so the next run asks again), and the next output is scored."""
+    with SessionLocal() as db:
+        bad, good = (o.id for o in make_outputs(db, 2))
+        db.commit()
+
+        class _Two(_Client):
+            def create(self, **kw):
+                super().create(**kw)
+                return _resp({} if self.sheets[-1] == b"bad" else {"verdict": "ok"})
+
+        summary = evaluate_outputs(
+            db,
+            [{"output_id": bad}, {"output_id": good}],
+            client=_Two(None),
+            sheet_for=lambda oid: b"bad" if oid == bad else b"good",
+            emit_flags=False,
+        )
+        db.commit()
+        assert (summary["scored"], summary["errors"]) == (1, 1)
+        assert summary["failures"] == [
+            {
+                "output_id": bad,
+                "error": "ValueError(\"record_admissibility: 'verdict' is missing\")",
+            }
+        ]
+        assert _verdicts(db, [bad, good]) == {good: (True, "", VERSION)}
 
 
 def test_score_semantic_hands_a_string_verdict_through():
