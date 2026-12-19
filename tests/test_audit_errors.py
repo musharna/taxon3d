@@ -496,11 +496,6 @@ def test_config_names_the_variable_for_a_bad_enum_setting(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="app/config.py parses ~15 numeric env vars with bare int()/float(): a malformed "
-    "value stops boot with an error that never names the variable",
-)
 def test_config_names_the_variable_for_a_malformed_number(tmp_path):
     rc, last = _import_config(tmp_path, BIO3D_BT_BOOTSTRAP="200x")
     assert rc == 1
