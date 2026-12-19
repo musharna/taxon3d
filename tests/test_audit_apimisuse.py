@@ -835,10 +835,6 @@ def test_build_calibration_set_with_a_list_of_slugs():
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_calibration_set deletes the set, then iterates a str slug char by char and creates none",
-)
 def test_build_calibration_set_with_a_bare_str_slug_does_not_wipe_the_set():
     from app import calibration
 
@@ -1004,10 +1000,6 @@ def test_classify_paradigm_reads_a_set_of_sources():
     assert classify_paradigm(_NEUTRAL_SLUG, "model", {"api:fal:trellis"}) == "image_recon"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="classify_paradigm iterates a str sources arg char by char, so no source rule can match",
-)
 def test_classify_paradigm_with_a_bare_str_source():
     from app.paradigms import classify_paradigm
 
@@ -1077,10 +1069,6 @@ def test_upsert_completeness_twice_across_commits_keeps_one_row():
         assert [r.category for r in rows] == ["fragment"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="upsert_completeness adds without a flush; a second call before commit adds a duplicate",
-)
 def test_upsert_completeness_twice_in_one_transaction():
     from app import completeness
     from app.models import Completeness
