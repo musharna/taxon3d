@@ -2240,13 +2240,18 @@ def trait_leaderboard(db: Session) -> list[dict]:
     names = generator_display_names(db)
     excluded = mode_a_excluded_generator_ids(db)
     agg: dict[int, list] = {}
-    for ts in db.execute(select(TraitScore)).scalars():
-        if ts.botanical_accuracy is None:
+    # One joined SELECT, not a db.get per TraitScore: the inner join drops scores whose output
+    # is gone, as the old `out is None` skip did.
+    q = (
+        select(TraitScore.botanical_accuracy, ModelOutput.generator_id, ModelOutput.is_gold)
+        .join(ModelOutput, ModelOutput.id == TraitScore.output_id)
+        .where(TraitScore.botanical_accuracy.is_not(None))
+        .order_by(TraitScore.id)
+    )
+    for acc, generator_id, is_gold in db.execute(q):
+        if generator_id in excluded or is_gold:
             continue
-        out = db.get(ModelOutput, ts.output_id)
-        if out is None or out.generator_id in excluded or out.is_gold:
-            continue
-        agg.setdefault(out.generator_id, []).append(ts.botanical_accuracy)
+        agg.setdefault(generator_id, []).append(acc)
     rows = [
         {
             "generator": names.get(gid, str(gid)),
@@ -2268,16 +2273,18 @@ def tier_trait_accuracy(db: Session) -> list[dict]:
 
     tier_of = {td.task_id: td.tier for td in db.execute(select(TaskDifficulty)).scalars()}
     agg: dict[str, list] = {}
-    for ts in db.execute(select(TraitScore)).scalars():
-        if ts.botanical_accuracy is None:
-            continue
-        out = db.get(ModelOutput, ts.output_id)
-        if out is None or out.is_gold:
-            continue
-        tier = tier_of.get(out.task_id)
+    # One joined SELECT, not a db.get per TraitScore (the inner join drops orphaned scores).
+    q = (
+        select(TraitScore.botanical_accuracy, ModelOutput.task_id)
+        .join(ModelOutput, ModelOutput.id == TraitScore.output_id)
+        .where(TraitScore.botanical_accuracy.is_not(None), ModelOutput.is_gold.is_not(True))
+        .order_by(TraitScore.id)
+    )
+    for acc, task_id in db.execute(q):
+        tier = tier_of.get(task_id)
         if tier is None:
             continue
-        agg.setdefault(tier, []).append(ts.botanical_accuracy)
+        agg.setdefault(tier, []).append(acc)
     return [
         {
             "tier": t,
@@ -2294,20 +2301,35 @@ def completeness_rows(db) -> list[dict]:
     task rubric; None when no rubric)."""
     from app.models import Completeness, ModelOutput, TraitRubric
 
+    # Two SELECTs whatever the row count: the rubrics up front (first by id per task, as the
+    # old per-row `.first()` returned), then the rows outer-joined to their output.
+    taxon_of: dict[int, str] = {}
+    for task_id, taxon in db.execute(
+        select(TraitRubric.task_id, TraitRubric.taxon)
+        .where(TraitRubric.task_id.is_not(None))
+        .order_by(TraitRubric.id)
+    ):
+        taxon_of.setdefault(task_id, taxon)
+    q = (
+        select(
+            Completeness.output_id,
+            Completeness.category,
+            Completeness.score,
+            ModelOutput.task_id,
+            ModelOutput.generator_id,
+        )
+        .outerjoin(ModelOutput, ModelOutput.id == Completeness.output_id)
+        .order_by(Completeness.id)
+    )
     out = []
-    for c in db.query(Completeness).all():
-        mo = db.get(ModelOutput, c.output_id)
-        taxon = None
-        if mo is not None:
-            rubric = db.query(TraitRubric).filter_by(task_id=mo.task_id).first()
-            taxon = rubric.taxon if rubric else None
+    for output_id, category, score, task_id, generator_id in db.execute(q):
         out.append(
             {
-                "output_id": c.output_id,
-                "taxon": taxon,
-                "generator_id": mo.generator_id if mo else None,
-                "category": c.category,
-                "score": c.score,
+                "output_id": output_id,
+                "taxon": taxon_of.get(task_id) if task_id is not None else None,
+                "generator_id": generator_id,
+                "category": category,
+                "score": score,
             }
         )
     return out
