@@ -656,10 +656,6 @@ def test_vote_pool_predicate_costs_nothing_per_output(db_session):
     assert verdicts == {o.id: (o.id == outs[0].id) for o in outs}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="calibration ballot re-reads the session's voted pairs and 4 rows once per pair",
-)
 def test_calibration_ballot_does_not_query_per_pair(db_session, monkeypatch):
     from app.routes import vote as vote_routes
 

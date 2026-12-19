@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **A mesh whose blob is missing from S3/R2 is a 404, not a 500.**
+  `/media/o/{id}.{ext}` on remote storage read the object and let the
+  backend's "no such key" error escape. A failed read now asks the backend
+  whether the object exists and answers the local branch's 404 "Asset
+  missing" when it does not; any other read failure still raises.
+- **A captcha solved on a refused vote no longer has to be solved again.**
+  `/api/vote` and `/api/kvote` saved a session's captcha verification in the
+  same transaction as the vote, so a request refused after the gate passed
+  (an unknown, foreign or already-voted ballot) rolled it back. The token is
+  single-use and already spent, so after a restart or on another machine the
+  voter was locked out. The verification is now committed as soon as the gate
+  passes.
+- **The calibration ballot reads a fixed number of rows however large the
+  set.** It looked up each pair's criterion, task and two outputs, and re-ran
+  the session's voted-pairs query, once per pair. They are now read in bulk
+  up front.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

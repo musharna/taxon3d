@@ -351,8 +351,11 @@ def test_kvote_with_an_output_not_on_the_ballot_leaves_it_unresolved():
 
 @pytest.mark.xfail(
     strict=True,
-    reason="/api/kvote checks ballot.resolved then writes with no row lock or unique key: two "
-    "concurrent submits of one ballot both resolve it and record 2x(K-1) pairwise votes",
+    reason="the double count is fixed (api_kvote claims the ballot with a conditional UPDATE, "
+    "and n == hits == 3 here); what still fails is the harness: request 2 runs INSIDE request "
+    "1's open write transaction, so it waits out the SQLite busy timeout and answers 503, not "
+    "409. Two real requests cannot interleave that way; passing it would mean committing the "
+    "claim apart from the expansion, which can burn a ballot with no relations recorded",
 )
 def test_concurrent_kvotes_on_one_ballot_record_it_once(monkeypatch):
     sid = uuid.uuid4().hex
@@ -454,11 +457,6 @@ def single_use_captcha(monkeypatch):
     integrity.reset_captcha_sessions()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="api_vote flushes VoterSession.captcha_verified but raises 404/403/409 before commit: "
-    "the verification lives only in the in-memory cache, so a restart locks the session out",
-)
 def test_a_session_verified_on_a_refused_request_stays_verified_after_restart(single_use_captcha):
     # Positive control: verified on a vote that commits -> survives the restart.
     ok_sid = uuid.uuid4().hex
