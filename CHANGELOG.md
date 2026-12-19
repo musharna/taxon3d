@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Captcha, `.env` and DB-URL helpers say what went wrong.** A siteverify call
+  that fails (network, bad JSON) still refuses the voter but is now logged as a
+  warning naming the provider and the error, never the secret or the token. An
+  unrecognised `BIO3D_CAPTCHA_PROVIDER` (e.g. `recaptcha`) is a `ValueError`
+  naming it, instead of posting the secret to Turnstile and refusing everyone.
+  In the repo `.env`, a ` # comment` after a value is no longer part of it
+  (`KEY=sk-abc  # rotated` is `sk-abc`; a `#` with no space before it, or
+  inside quotes, is kept), and a file that is not UTF-8 (PowerShell's `>`
+  writes UTF-16) is a `ValueError` naming the file and the fix. The
+  write-target banner now also masks a `?password=` query parameter, which
+  SQLAlchemy passes to the driver as the connection password.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
