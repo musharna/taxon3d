@@ -428,11 +428,6 @@ class _OneOutputDB:
         return None if path is None else NS(id=oid, asset_path=path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="render_contact_sheets writes the sheet in place; an interrupted write leaves a "
-    "truncated PNG that sheet_is_current then trusts on every later run",
-)
 def test_an_interrupted_sheet_write_is_re_rendered_on_the_next_run(tmp_path, monkeypatch):
     """The sheet cache trusts any non-empty file newer than its mesh. A sheet is written with
     `Path.write_bytes`, which truncates the file and then writes it; a run stopped in between
