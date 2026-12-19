@@ -71,10 +71,6 @@ def test_generate_blender_main_succeeds_when_ingest_succeeds(monkeypatch, tmp_pa
     assert "{'hosted': 2, 'skipped': 0, 'errors': 0, 'by_variant': {'tomato': 2}}" in out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_blender.main() exits 0 when every ingest raised (hosted=0, errors=N)",
-)
 def test_generate_blender_main_exits_nonzero_when_every_asset_fails(monkeypatch, tmp_path, capsys):
     def boom(db, **kw):
         raise ValueError(f"bad glb {kw['title']}")
@@ -96,6 +92,7 @@ def _fetch_benchmarks_main(monkeypatch, tmp_path, urlopen):
     monkeypatch.setattr(fb, "ASSETS", tmp_path / "assets")
     monkeypatch.setattr(fb, "MANIFEST", tmp_path / "manifest.json")
     monkeypatch.setattr(fb.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(sys, "argv", ["fetch_benchmarks.py"])
     return fb.main(), fb
 
 
@@ -121,10 +118,6 @@ def test_fetch_benchmarks_main_records_a_fetched_entry(monkeypatch, tmp_path):
     assert '"file": "assets/1ubq.pdb"' in (tmp_path / "manifest.json").read_text()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fetch_benchmarks.main() exits 0 when every download failed and nothing was fetched",
-)
 def test_fetch_benchmarks_main_exits_nonzero_when_every_fetch_fails(monkeypatch, tmp_path, capsys):
     def refused(url, timeout):
         raise OSError("connection refused")
