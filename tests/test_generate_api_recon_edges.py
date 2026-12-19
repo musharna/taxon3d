@@ -444,13 +444,21 @@ def cli(tmp_path, monkeypatch):
     import app.image3d
     import app.recon_service
 
+    from app import config
+
     photo = tmp_path / "data" / "assets" / "reference" / "edge_ref.jpg"
     photo.parent.mkdir(parents=True)
     photo.write_bytes(b"\xff\xd8photo")
+    # main() reads the photo from the configured asset store, as every real CROPS entry names it
+    monkeypatch.setattr(config, "ASSET_DIR", tmp_path / "data" / "assets")
     monkeypatch.setitem(
         CROPS,
         "tomato",
-        {"task_title": "Edge task", "image": str(photo), "subject": "edge plant"},
+        {
+            "task_title": "Edge task",
+            "image": "data/assets/reference/edge_ref.jpg",
+            "subject": "edge plant",
+        },
     )
 
     def sam(img, *, api_key, extra_input=None):
