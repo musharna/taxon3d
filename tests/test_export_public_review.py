@@ -542,6 +542,70 @@ def test_a_glb_that_does_not_parse_is_named(tmp_path, monkeypatch):
         _stage_assets(tmp_path / "b", store, _rows("x/broken.glb"), compress=True)
 
 
+def _png_glb(side: int) -> bytes:
+    """A GLB carrying one embedded `side`x`side` PNG and nothing else."""
+    import io
+    import struct
+
+    from PIL import Image
+
+    b = io.BytesIO()
+    Image.new("RGB", (side, side), (90, 140, 60)).save(b, "PNG")
+    png = b.getvalue() + b"\x00" * (-len(b.getvalue()) % 4)
+    js = json.dumps(
+        {
+            "asset": {"version": "2.0"},
+            "images": [{"bufferView": 0, "mimeType": "image/png"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(png)}],
+            "buffers": [{"byteLength": len(png)}],
+        }
+    ).encode()
+    js += b" " * (-len(js) % 4)
+    body = struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(png), 0x004E4942)
+    body += png
+    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+
+@pytest.mark.parametrize(
+    "side, lod",
+    # 2048 is resized by the export's own downscale; 1024 is not (it fits the 1536 cap) but is
+    # by the LOD texture tier (768 cap), so the encoder first runs inside write_best_lod.
+    [(2048, False), (1024, True)],
+)
+def test_a_missing_webp_encoder_names_the_asset(tmp_path, monkeypatch, side, lod):
+    """A Pillow without WebP fails the export loudly (texture_downscale raises rather than
+    skip), and the failure names the asset as every other per-file stop here does, without
+    calling the GLB unreadable: the file is fine, the machine cannot encode."""
+    from PIL import Image
+
+    from app import mesh_lod, texture_downscale
+
+    real_downscale, real_best = texture_downscale.downscale_glb, mesh_lod.write_best_lod
+    fake = _FakeToolchain(tmp_path, monkeypatch)
+    fake.compress_behaviour = "keep_original"
+    monkeypatch.setattr(texture_downscale, "downscale_glb", real_downscale)
+    monkeypatch.setattr(mesh_lod, "write_best_lod", real_best)
+
+    def no_geometry_tier(*_a, **_k):
+        raise mesh_lod.LodCollapsed("collapsed")
+
+    monkeypatch.setattr(mesh_lod, "generate_lod", no_geometry_tier)
+    store = LocalStorageBackend(tmp_path / "src")
+    store.save("x/big.glb", _png_glb(side))
+
+    # Positive control: with the encoder present the same file stages and is reduced.
+    stats = _stage_assets(tmp_path / "ok", store, _rows("x/big.glb"), compress=True, lod=lod)
+    assert stats["lod_texture" if lod else "textures_resized"] == 1
+
+    monkeypatch.delitem(Image.SAVE, "WEBP")
+    out = tmp_path / "b"
+    with pytest.raises(texture_downscale.TextureEncodeFailed) as ei:
+        _stage_assets(out, store, _rows("x/big.glb"), compress=True, lod=lod)
+    assert str(ei.value).startswith("x/big.glb: ")
+    assert "WEBP" in str(ei.value) and "not a readable GLB" not in str(ei.value)
+    assert not (out / "assets/x/big.lod.glb").exists()
+
+
 def test_resized_textures_are_written_and_counted(tmp_path, monkeypatch):
     from app import texture_downscale
 
