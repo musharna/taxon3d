@@ -539,11 +539,6 @@ def test_flags_hide_at_threshold_and_repeat_flags_are_idempotent(mem):
     assert mem.query(OutputFlag).filter_by(output_id=o.id).count() == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="flags.record_flag re-hides an admin-restored output when a session that ALREADY "
-    "flagged it repeats the flag: the 'idempotent' repeat counts the old flag toward threshold",
-)
 def test_admin_restore_is_not_undone_by_a_repeated_flag(mem):
     from app import flags
 

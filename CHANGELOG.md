@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **An admin restore of a flagged output stays restored, and `/api/next` no longer
+  queries once per task.** A session that had already flagged an output could flag
+  it again (a stale tab) and re-hide it after an admin restored it: the repeat added
+  no flag but still counted the old one toward the threshold. Only a new session's
+  flag can hide an output now. Picking the ballot's task loaded each active task's
+  outputs and generators with separate queries; they now load in a fixed number of
+  queries, whatever the task count.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
