@@ -17,7 +17,6 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine as real_create_engine
 from sqlalchemy import event, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import config
@@ -201,15 +200,6 @@ def test_k_ballot_bundle_imports_into_an_fk_enforcing_db(db_session, tmp_path, m
         assert ballot_ids == {kb.id}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=IntegrityError,
-    reason=(
-        "task.reference_asset_id -> model_output -> task is a cycle; import_public merges row by "
-        "row with autoflush, so the task is inserted before the output it names and an "
-        "FK-enforcing database refuses it. Needs a fix in scripts/import_public.py, not here."
-    ),
-)
 def test_a_task_reference_asset_survives_an_fk_enforcing_import(db_session, tmp_path, monkeypatch):
     from scripts import import_public
 

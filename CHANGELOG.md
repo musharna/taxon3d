@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **The release bundle import (`scripts/import_public.py`) no longer keeps a
+  changed blob, breaks on an older SQLite target, or trips on task reference
+  assets.** A stored object the same size as the bundle's copy counted as
+  identical, so a re-published gallery manifest naming `2.jpg` instead of
+  `1.jpg` was skipped and the old one kept serving; a size match is now
+  confirmed by reading the stored copy back. The target schema was built with
+  `create_all`, which adds tables but not columns, so a SQLite preview DB from
+  before `generator.paradigm` failed with "no such column"; it now goes
+  through `ensure_schema` like every other entry point. A task whose
+  `reference_asset_id` names one of its own outputs (a cycle:
+  task → model_output → task) was inserted before that output, so an
+  FK-enforcing target refused the bundle; the column is now written once the
+  rows it names exist.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
