@@ -29,7 +29,9 @@ design spec (internal).
 - **A failed HF login and a failed kingdom stats strip are now logged.** Both
   were caught and dropped with no log line, so every login (or every page's
   stats strip) could fail without the operator seeing why. The login log line
-  carries the failing step, never the code, token or client secret.
+  carries the failing step and, for a malformed provider response, only its
+  shape (type and key names): never the body, which can hold another token or
+  the user's email, nor the code, token or client secret.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

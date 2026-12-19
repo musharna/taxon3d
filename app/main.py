@@ -426,9 +426,10 @@ def auth_callback(request: Request, code: str = "", state: str = "", db: Session
         token = auth.exchange_code(code, redirect_uri)
         info = auth.fetch_userinfo(token)
     except auth.AuthError as e:
-        # The message names the failing step and the provider's status, never the code, token or
-        # client secret (auth.py builds it); without this line every login could fail unseen.
-        logger.warning("OAuth login failed: %s", e)
+        # The summary names the failing step and the provider's status or the shape of what it
+        # sent, never a response body (which can hold another token or the user's email), the
+        # code or the client secret; without this line every login could fail unseen.
+        logger.warning("OAuth login failed: %s", e.summary)
         resp = RedirectResponse("/?login=error", status_code=302)
         resp.delete_cookie(OAUTH_STATE_COOKIE)
         return resp

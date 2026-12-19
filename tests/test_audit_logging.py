@@ -203,6 +203,58 @@ def test_failed_token_exchange_is_logged_without_the_client_secret(monkeypatch, 
     assert len(hits) == 1
 
 
+_REFRESH = "hf_refresh-TOKEN-8842"
+_EMAIL = "dana.audit@example.org"
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        # A malformed token response: no access_token, but another token-shaped field.
+        pytest.param("token", id="token-response"),
+        # A malformed userinfo: no `sub`, but the user's email and name.
+        pytest.param("userinfo", id="userinfo-response"),
+    ],
+)
+def test_a_malformed_provider_response_is_logged_without_its_payload(monkeypatch, caplog, stage):
+    """The real exchange_code / fetch_userinfo, driven through /auth/callback: the failure is
+    logged, and nothing the provider returned in its body reaches the log."""
+    caplog.set_level(logging.DEBUG)
+    real_exchange, real_userinfo = auth.exchange_code, auth.fetch_userinfo
+    token_body = (
+        {"refresh_token": _REFRESH, "token_type": "bearer"}
+        if stage == "token"
+        else {"access_token": "hf-access-token-XYZ", "token_type": "bearer"}
+    )
+    monkeypatch.setattr(
+        auth,
+        "exchange_code",
+        lambda code, ru, **k: real_exchange(code, ru, _post=lambda url, data: token_body),
+    )
+    monkeypatch.setattr(
+        auth,
+        "fetch_userinfo",
+        lambda tok, **k: real_userinfo(
+            tok, _get=lambda url, t: {"email": _EMAIL, "name": "Dana Audit"}
+        ),
+    )
+    c, state = _login_client(monkeypatch)
+    r = c.get(f"/auth/callback?code=oauth-code-123&state={state}", follow_redirects=False)
+
+    # Positive control: the login fails as before, and the operator sees a warning for it.
+    assert r.status_code == 302 and r.headers["location"] == "/?login=error"
+    warned = [
+        rec
+        for rec in caplog.records
+        if rec.name.startswith("app") and rec.levelno >= logging.WARNING
+    ]
+    assert len(warned) == 1
+    assert ("access_token" if stage == "token" else "sub") in warned[0].getMessage()
+    text = _all_text(caplog)
+    for leaked in (_REFRESH, _EMAIL, "Dana Audit", "hf-access-token-XYZ", SECRET, "oauth-code-123"):
+        assert leaked not in text
+
+
 # --------------------------------------------------------------------------- captcha
 
 

@@ -21,7 +21,24 @@ USERNAME_MAX_LEN = 128
 
 
 class AuthError(RuntimeError):
-    """OAuth exchange/userinfo failure (network, provider error, or malformed response)."""
+    """OAuth exchange/userinfo failure (network, provider error, or malformed response).
+
+    `summary` is the text that is safe to log, and it is what /auth/callback logs. It is the message
+    itself unless the message quotes a provider response: that body can hold another token
+    (`refresh_token`, `id_token`) or the user's personal data, so its summary names only the
+    body's shape (see `_shape`)."""
+
+    def __init__(self, message: str, *, summary: str | None = None):
+        super().__init__(message)
+        self.summary = message if summary is None else summary
+
+
+def _shape(res) -> str:
+    """A provider response described without any of its values: its JSON type, and for an object
+    its key names (which say what came back instead, e.g. `error`)."""
+    if isinstance(res, dict):
+        return f"an object with keys {sorted(map(str, res))}"
+    return f"a JSON {type(res).__name__}" if res is not None else "null"
 
 
 def _login_enabled() -> bool:
@@ -79,7 +96,10 @@ def exchange_code(code: str, redirect_uri: str, *, _post=_post_form) -> str:
         raise AuthError(f"token exchange failed: {e}") from e
     token = res.get("access_token") if isinstance(res, dict) else None
     if not isinstance(token, str) or not token:
-        raise AuthError(f"token endpoint returned no access_token: {res!r}")
+        raise AuthError(
+            f"token endpoint returned no access_token: {res!r}",
+            summary=f"token endpoint returned no access_token: got {_shape(res)}",
+        )
     return token
 
 
@@ -98,7 +118,10 @@ def fetch_userinfo(access_token: str, *, _get=_get_json) -> dict:
     except Exception as e:  # noqa: BLE001
         raise AuthError(f"userinfo failed: {e}") from e
     if not isinstance(res, dict) or not _is_subject(res.get("sub")):
-        raise AuthError(f"userinfo missing sub: {res!r}")
+        raise AuthError(
+            f"userinfo missing sub: {res!r}",
+            summary=f"userinfo missing sub: got {_shape(res)}",
+        )
     hf_id = str(res["sub"])
     if len(hf_id) > HF_ID_MAX_LEN:
         # never cut an identity: two long subjects sharing a prefix would become one account
