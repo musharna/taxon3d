@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **Volume conversion no longer leans on a deprecated NumPy setter.** Every
+  `volume_to_glb` call raised NumPy 2.5's "Setting the shape on a NumPy array"
+  `DeprecationWarning` from inside scikit-image 0.26's `marching_cubes`, which
+  still assigns `.shape`; the NumPy release that drops the setter would have
+  made every scan conversion fail. NumPy is held at 2.4.6 until a scikit-image
+  release stops assigning shapes.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

@@ -15,7 +15,12 @@ pydantic==2.13.5
 pillow==13.0.0  # loaded at app import; also downscales reference photos for the image3d providers
 # Request-reachable via POST /api/submit -> app.submissions -> app.ingest (trimesh, lazily) ->
 # app.structural (numpy). A community submission is validated in-process, so these are runtime.
-numpy==2.5.3
+# Held below 2.5: NumPy 2.5 deprecates assigning `arr.shape`, and skimage 0.26.0 (the newest
+# release, pinned in requirements-research.txt) still does so inside measure.marching_cubes, so
+# every app.volume_convert.volume_to_glb call warned and would fail outright once NumPy drops
+# the setter. Raise this only with a skimage release that no longer assigns shapes;
+# tests/test_audit_warnings.py::test_volume_to_glb_triggers_no_deprecation is the check.
+numpy==2.4.6
 trimesh==5.1.0
 # Imported at module top level by app/recon_client.py, app/image3d.py and app/client.py. Until
 # 2026-09-04 it was pinned only in requirements-dev.txt, so the Docker image (runtime + scale)
