@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **Image-to-3D jobs (`app/image3d.py`) no longer submit a paid job twice,
+  overrun Tripo's timeout, or fail with a bare Python error on a malformed
+  reply.** A fal, Replicate or NVS submit whose reply timed out after the
+  request went out was sent again, so the provider could run and bill the job
+  twice; a submit is now resent only when the connection was never made.
+  Tripo's `timeout_s` counted only its own sleeps, so slow polls overran it
+  many times over and `poll_interval_s=0` never timed out; it is now a
+  wall-clock budget like the other providers'. A null job status (fal,
+  Replicate, NVS) reads as "not finished" instead of raising
+  `AttributeError`, a Tripo success envelope without `data` is an
+  `Image3DError` instead of a `KeyError`, and an NVS contact sheet that is
+  not an image, or too small to cut into its grid, is an `Image3DError`
+  naming the model instead of a PIL error.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

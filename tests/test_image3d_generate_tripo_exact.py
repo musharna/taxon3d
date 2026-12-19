@@ -1,7 +1,7 @@
 """generate_tripo pinned exactly (#195): every call the job makes, every sleep, every message.
 
-No network: the transport is a scripted recorder, and `time.sleep` is replaced so a poll
-loop that would never end raises instead of hanging.
+No network: the transport is a scripted recorder, and `time.sleep` and `time.monotonic` are
+one fake clock, so a poll loop that would never end raises instead of hanging.
 """
 
 import httpx
@@ -55,12 +55,15 @@ class Script:
 @pytest.fixture
 def sleeps(monkeypatch):
     slept = []
+    now = [0.0]  # one fake clock: the budget is wall clock, and only a sleep moves it here
 
     def fake_sleep(s):
         slept.append(s)
+        now[0] += s
         if len(slept) > 500:
             raise RuntimeError("poll loop did not stop")
 
+    monkeypatch.setattr(image3d.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(image3d.time, "sleep", fake_sleep)
     return slept
 
