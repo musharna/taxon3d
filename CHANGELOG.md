@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **D-Gen keeps one arena entrant per model and task, and stops on an account failure.** A
+  second `scripts/run_dgen.py` run of a model added a second votable output for the same
+  task; it now records its rounds and best round but leaves the first entrant, and the mesh
+  its votes were cast on, alone. A 401/402/403 from the provider was recorded as the model's
+  error round, fed back to it as an error to fix, and the taxon skipped as done on resume; the
+  run now stops with nothing recorded for that taxon, as the commission sweep does.
+- **`python -m app.seed` seeds a database a subject seeder touched first.** Running
+  `seed_recon_benchmark` (or any subject seeder) first created a category, and `seed_all`
+  took any category as "already seeded", so no criteria, generators or ratings were made.
+
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
