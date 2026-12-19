@@ -1289,10 +1289,6 @@ def test_dgen_ingest_best_promotes_one_entrant(tmp_path):
         assert (tmp_path / out.asset_path).read_bytes() == (tmp_path / "r1.glb").read_bytes()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dgen.ingest_best adds a second votable entrant for the same (model, task) on a second run",
-)
 def test_dgen_ingest_best_second_run_keeps_one_entrant_and_the_first_mesh(tmp_path):
     model_id = f"audit/m-{_tag()}"
     with SessionLocal() as db:
@@ -1341,10 +1337,6 @@ def test_seed_all_on_an_empty_database_creates_the_overall_criterion(monkeypatch
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="seed_all treats any Category as 'already seeded', so running seed_recon_benchmark first makes it a no-op",
-)
 def test_seed_all_after_seed_recon_benchmark_still_seeds(monkeypatch, tmp_path):
     from app import seed
     from tests import _service_db as sdb

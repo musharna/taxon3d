@@ -558,7 +558,10 @@ def seed_all(db: Session | None = None, force: bool = False) -> dict:
     own = db is None
     db = db or SessionLocal()
     try:
-        existing = db.execute(select(Category)).scalars().first()
+        # "Seeded" means seed_all's own rows are here, not any Category: the subject seeders
+        # (seed_recon_benchmark, seed_animal_subjects, ...) create categories too, and running one
+        # first made this a no-op that never created a criterion, generator or rating.
+        existing = db.execute(select(Criterion).where(Criterion.slug == CRITERIA[0][0])).first()
         if existing and not force:
             return {"status": "already-seeded"}
         if force:
@@ -578,8 +581,11 @@ def seed_all(db: Session | None = None, force: bool = False) -> dict:
 
         cats = {}
         for slug, name, desc in CATEGORIES:
-            c = Category(slug=slug, name=name, description=desc)
-            db.add(c)
+            # a subject seeder may already have made this category: reuse it (slug is unique)
+            c = db.execute(select(Category).where(Category.slug == slug)).scalars().first()
+            if c is None:
+                c = Category(slug=slug, name=name, description=desc)
+                db.add(c)
             cats[slug] = c
 
         crits = {}
