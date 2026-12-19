@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **`rederive_completeness.py` and `tag_cohorts_from_study.py` refuse a database
+  path that does not exist.** A typo'd `--db` or `--prod-copy` created an empty
+  database file (even on the default dry run) and then stopped on a
+  `no such table` traceback. Both now open an existing file only and exit 1
+  with `cannot open database '<path>'`. A failed query also no longer leaves
+  the connection open.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
