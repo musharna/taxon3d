@@ -457,11 +457,6 @@ def test_cookie_secure_precedence(monkeypatch, env, expected):
     assert _load(monkeypatch, env).COOKIE_SECURE is expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BIO3D_COOKIE_SECURE with an unrecognised value (e.g. 'on') silently turns Secure OFF, "
-    "even on a public deploy that defaults it on",
-)
 def test_an_unrecognised_cookie_secure_value_does_not_disable_secure_on_a_public_deploy(
     monkeypatch,
 ):
@@ -522,11 +517,6 @@ def test_boolean_switches_accept_exactly_one_true_yes_any_case(monkeypatch, var)
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REQUIRE_CAPTCHA/TRUST_FORWARDED_FOR/BEHIND_CLOUDFLARE/TRUST_FLY_CLIENT_IP do not strip "
-    "their value, so ' true' reads False while COOKIE_SECURE and INTERNAL_PAGES read it True",
-)
 def test_boolean_switches_ignore_surrounding_whitespace_like_their_siblings(monkeypatch):
     # positive control: the two switches that strip read a padded value as True
     padded = _load(monkeypatch, {"BIO3D_COOKIE_SECURE": " true ", "BIO3D_INTERNAL_PAGES": "true\n"})
@@ -600,11 +590,6 @@ def test_the_widget_reads_captcha_config_live(monkeypatch):
     assert templates.env.globals["captcha"]()["enabled"] is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an unknown BIO3D_CAPTCHA_PROVIDER boots and silently becomes Turnstile in both the "
-    "widget and siteverify, so another provider's keys reject every vote",
-)
 def test_an_unknown_captcha_provider_refuses_to_boot(monkeypatch):
     env = {"BIO3D_REQUIRE_CAPTCHA": "true", **CAPTCHA_KEYS}
     # positive control: both known providers boot
@@ -687,19 +672,14 @@ NUMERIC = {
 def test_a_malformed_number_stops_import(monkeypatch):
     with pytest.raises(ValueError) as exc:
         _load(monkeypatch, {"BIO3D_VOTE_RATE_LIMIT": "60/min"})
-    assert str(exc.value) == "invalid literal for int() with base 10: '60/min'"
+    assert str(exc.value) == "BIO3D_VOTE_RATE_LIMIT must be an integer, got '60/min'"
     with pytest.raises(ValueError) as exc:
         _load(monkeypatch, {"BIO3D_GOLD_RATE": "10%"})
-    assert str(exc.value) == "could not convert string to float: '10%'"
+    assert str(exc.value) == "BIO3D_GOLD_RATE must be a number, got '10%'"
     # positive control: every numeric variable accepts its documented form
     assert _load(monkeypatch, NUMERIC).VOTE_RATE_LIMIT == 60
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a malformed numeric BIO3D_* value crashes config import with a bare int()/float() "
-    "ValueError that never names the variable",
-)
 def test_a_malformed_number_names_its_variable(monkeypatch):
     # positive control: all valid together
     assert _load(monkeypatch, NUMERIC).S3_PRESIGN_TTL == 3600
@@ -713,11 +693,6 @@ def test_a_malformed_number_names_its_variable(monkeypatch):
     assert unnamed == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BIO3D_DATA_DIR='' becomes Path('.'), so the database and assets land in the working "
-    "directory instead of the default (GT_BUNDLE_DIR treats '' as unset)",
-)
 def test_a_blank_data_dir_is_treated_as_unset(monkeypatch):
     # positive control: the sibling path variable already treats blank as unset
     assert (
@@ -783,11 +758,6 @@ def test_storage_backend_selection(monkeypatch, tmp_path):
     assert s3.url_for("a/b.glb") == "https://cdn.example/rel/a/b.glb"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an unrecognised BIO3D_STORAGE_BACKEND (e.g. 'r2', the provider the deploy uses) "
-    "silently selects local disk instead of failing",
-)
 def test_an_unknown_storage_backend_is_refused(monkeypatch, tmp_path):
     from app import storage
 
