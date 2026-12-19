@@ -1334,11 +1334,6 @@ def test_admin_hide_unknown_output_is_404(client):
     assert (r.status_code, r.json()) == (404, {"detail": "Unknown output"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="approving/rejecting an unknown submission answers 400 'Unknown submission.' "
-    "(no id) where the sibling admin routes answer 404",
-)
 @pytest.mark.parametrize("action", ["approve", "reject"])
 def test_admin_unknown_submission_is_404_naming_the_id(client, action):
     from app import config

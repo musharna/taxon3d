@@ -219,11 +219,6 @@ def test_filling_a_slot_twice_is_refused(mem, monkeypatch):
     assert (sub.generator_slug, len(saved)) == ("gen-x", 1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submissions.approve/reject check status then write without a guard: a concurrent "
-    "second moderation of the same submission succeeds too (lost update / duplicate entrant)",
-)
 @pytest.mark.parametrize("second", ["reject", "approve"])
 def test_concurrent_moderation_of_one_submission_lets_exactly_one_win(
     tmp_path, monkeypatch, second

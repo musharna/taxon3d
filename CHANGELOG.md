@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Approved community submissions reach the arena and are moderated cleanly.**
+  Approval created a submission's generator without classifying its paradigm,
+  so the approved output sat off the vote roster and was never served; the
+  generator now gets the paradigm its slug classifies to, as admin ingest
+  does, and an existing blank one is healed. A submitter `meta` carrying
+  `{"lod": true}` made the ballot advertise a `/media/o/{id}.lod.glb` that
+  404s; `lod` is now server-owned and dropped from submitted meta. Approving
+  or rejecting an unknown submission answered 400 `Unknown submission.`; it
+  is now a 404 naming the id, like the other admin routes.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
