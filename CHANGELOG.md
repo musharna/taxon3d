@@ -10,6 +10,19 @@ design spec (internal).
 
 ### Fixed
 
+- **Recon rescoring keeps promoted scores, and the `/benchmark` recon tables rank and badge
+  correctly.** On the public instance, where scoring is off, `/admin/rescore` stored "scoring
+  disabled" as every recon output's error, so it overwrote every promoted Mode-B score with an
+  error. It now leaves them alone and says in the recon tally (`disabled`) that scoring is off,
+  as the organ tally already did. An error row no longer keeps an earlier run's chamfer,
+  F-score, coverage and verdict, which the spotlight showed beside its "no objective score"
+  flag. A scorer card whose `within_variation` was the string `"false"` or `"FAIL"` was stored
+  as a PASS; a value that is not a boolean is now that output's error. The per-method board
+  ordered two methods whose mean chamfers round to the same four decimals by storage order; it
+  now ranks on the measured mean. The vote-vs-metric table's ≠ badge marked a voted method
+  below a vote-less one even when the metric and the votes put it in the same place, and marked
+  methods with tied votes by storage order; it now ranks the voted methods among themselves, and
+  a tie places neither method above the other.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
