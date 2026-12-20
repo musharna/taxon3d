@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Public export: texture downscaling no longer turns itself off, and an
+  unreadable Draco output names its mesh.** On a Pillow built without WebP,
+  `texture_downscale.downscale_glb` counted every oversized texture as
+  `skipped` and returned the file unchanged, so an export shipped full-size
+  textures with nothing to say why; the missing encoder now raises. A texture
+  that cannot be decoded is still skipped. `mesh_compress.compress_glb` ended
+  `export_public` with a bare "not a binary glTF container" when
+  gltf-transform wrote something that is not a GLB; the error now names the
+  source mesh (and the output is still removed).
 - **A tie vote counts as one game on the Bradley-Terry boards.** The fit
   credits a tie as one win each way, and the game count counted both halves,
   so after a recompute one tie showed as 2 games per generator (on the global,

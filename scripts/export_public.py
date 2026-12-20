@@ -480,6 +480,10 @@ def _stage_assets(
             shrunk, tex_stats = texture_downscale.downscale_glb(dst.read_bytes())
         except ValueError as e:
             raise ValueError(f"{rel}: not a readable GLB ({e})") from e
+        except texture_downscale.TextureEncodeFailed as e:
+            # The file is fine; this machine cannot write WebP. Named all the same, as every
+            # per-file stop here is, but not called unreadable.
+            raise texture_downscale.TextureEncodeFailed(f"{rel}: {e}") from e
         if tex_stats["resized"]:
             dst.write_bytes(shrunk)
             stats["textures_resized"] += tex_stats["resized"]
@@ -525,6 +529,11 @@ def _stage_assets(
                 # toolchain regression would announce itself.
                 stats["lod_refused"] += 1
                 print(f"  LOD refused for {rel}: {e}", file=sys.stderr)
+            except texture_downscale.TextureEncodeFailed as e:
+                # The texture tier's encode: a 1024px texture fits the export's own cap, so the
+                # encoder can first run here. Named like the downscale above.
+                lod_dst.unlink(missing_ok=True)
+                raise texture_downscale.TextureEncodeFailed(f"{rel}: {e}") from e
             except BaseException:
                 # Any other failure ends the export; a partial companion must not ship with it.
                 lod_dst.unlink(missing_ok=True)

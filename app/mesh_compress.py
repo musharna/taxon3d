@@ -246,7 +246,18 @@ def compress_glb(
                 f"gltf-transform draco failed for {src.name} (exit {proc.returncode}): "
                 f"{(proc.stderr or proc.stdout or '').strip()[:400]}"
             )
-        after = structural_signature(dst.read_bytes())
+        try:
+            after = structural_signature(dst.read_bytes())
+        except ValueError as e:
+            # The container errors (NotAGlb, MalformedGLB) name no file, and export_public lets
+            # this one end the whole export: without the source's name the operator has nothing
+            # to go and look at. Those two keep their class, so a caller's except clause still
+            # matches; any other ValueError (a JSON chunk that does not parse) becomes NotAGlb.
+            known = isinstance(e, (NotAGlb, gltf_shape.MalformedGLB))
+            raise (type(e) if known else NotAGlb)(
+                f"{src.name}: gltf-transform draco wrote an output that is not a readable GLB "
+                f"({e}). Refusing to serve it."
+            ) from e
         diff = structural_diff(before, after)
         if diff:
             raise CompressionChangedTheModel(
