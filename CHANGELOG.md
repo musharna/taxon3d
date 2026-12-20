@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **Leaderboards follow sign-ins, untextured flags and same-generator votes; kingdom boards
+  stop querying per row.** The verified board was memoised on the vote table alone, so a
+  voter who signed in stayed off it, and one who signed out kept counting, until someone
+  else voted; its watermark now also reads the signed-in sessions (their count and newest
+  update), in the same single statement. The /difficulty perceptual board's memo likewise
+  kept a generator newly flagged untextured in its tiers until a judge vote landed. A human
+  vote between two outputs of one generator moved that generator's Elo by -K/2 and counted
+  two games; it now leaves Elo and game count alone, as the Bradley-Terry fit already did.
+  `/admin/recompute_judge` with an unknown `view_condition` (a typo such as `mutli4`)
+  reported ok and cached a judge board of 0-game rows; `service.recompute_judge_all` now
+  raises a `ValueError` naming the condition before writing anything (the route answers
+  500). The kingdom boards (live and cached, human and judge), the verified board, the
+  trend sparkline and the judge match scan read generators and outputs in one query each
+  instead of one or more per row or judge vote.
 - **Volume conversion no longer leans on a deprecated NumPy setter.** Every
   `volume_to_glb` call raised NumPy 2.5's "Setting the shape on a NumPy array"
   `DeprecationWarning` from inside scikit-image 0.26's `marching_cubes`, which
