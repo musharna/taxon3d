@@ -1154,12 +1154,15 @@ def test_fal_poll_names_a_missing_status_url():
     assert str(ei.value) == "fal: no status_url in submit response"
 
 
-# A completed fal job with no response_url is fixed (an Image3DError); the other three still
-# escape as KeyError/AttributeError and stay strict xfails until they are.
+# A completed fal job with no response_url and a Tripo envelope without data are fixed (an
+# Image3DError). A null status no longer escapes as AttributeError either, but the poller now
+# reads it as "not finished" (test_audit_fuzz.py::test_a_null_status_reads_as_not_finished pins
+# exactly that for the same input), so the two null-status cases stay strict xfails: no poller
+# can both return and raise for one body.
 _MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
     strict=True,
-    reason="image3d transports let malformed provider JSON (status null, Tripo envelope "
-    "without data) escape as KeyError/AttributeError, not Image3DError",
+    reason="a null status is read as not finished (test_a_null_status_reads_as_not_finished "
+    "pins that), not raised as Image3DError: the two expectations conflict",
 )
 
 
@@ -1189,7 +1192,6 @@ _MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
         pytest.param(
             lambda m: m.TripoTransport(_mock_client({"code": 0})).upload(b"x", "k"),
             id="tripo-no-data",
-            marks=_MALFORMED_JSON_ESCAPES,
         ),
     ],
 )
@@ -1221,11 +1223,6 @@ def _png(w, h) -> bytes:
     return b.getvalue()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="image3d.generate_nvs lets an undecodable or too-small contact sheet escape as PIL "
-    "UnidentifiedImageError / ValueError naming no model, not Image3DError",
-)
 @pytest.mark.parametrize(
     "sheet", [b"<html>502 Bad Gateway</html>", _png(1, 1)], ids=["html", "1x1"]
 )

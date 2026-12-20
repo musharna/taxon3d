@@ -944,11 +944,6 @@ def test_provider_job_that_never_finishes_times_out(clock, kind):
     assert (job.polls, job.downloads) == (5, [])  # t = 0, 5, 10, 15, 20
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_tripo's timeout_s counts only its own sleeps, not wall clock: slow polls "
-    "overrun it many times over and poll_interval_s=0 never times out",
-)
 @pytest.mark.parametrize(
     "poll_cost,interval", [(100.0, 5), (1.0, 0)], ids=["slow-polls", "zero-interval"]
 )
