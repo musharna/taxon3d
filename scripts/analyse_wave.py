@@ -37,6 +37,7 @@ Usage:
 
 from __future__ import annotations
 
+import statistics
 import sys
 from pathlib import Path
 
@@ -115,7 +116,9 @@ def analyse(db: Session, cohort: str) -> dict:
         # ballots (20.05%) rounds to 0.200 — so a threshold read off the rounded number misses
         # a real breach.
         "top_voter_above_threshold": top_share > TOP_SHARE_THRESHOLD,
-        "median_votes": sorted(ballots)[len(ballots) // 2] if ballots else 0,
+        # The median, not the upper-middle element: for an even count it is the mean of the two
+        # middle ballots ([1, 2, 3, 100] -> 2.5, where indexing len // 2 reported 3).
+        "median_votes": statistics.median(ballots) if ballots else 0,
         "low_trust": len([s for s in voters if (s.trust if s.trust is not None else 1.0) < 1.0]),
     }
 

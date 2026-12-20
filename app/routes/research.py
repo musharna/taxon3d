@@ -214,6 +214,10 @@ def api_benchmark(db: Session = Depends(get_db), task_id: int | None = None):
 
     if task_id is None:
         return JSONResponse({"error": "task_id required"}, status_code=400)
+    # An unknown task would otherwise come back as an empty board, indistinguishable from a real
+    # task that has no scores yet.
+    if not ingest._id_fits(db, Task.__table__.c.id, task_id) or db.get(Task, task_id) is None:
+        return JSONResponse({"error": "unknown task_id"}, status_code=404)
     return JSONResponse(
         {
             "leaderboard": recon_service.recon_method_leaderboard(db, task_id),
@@ -328,7 +332,9 @@ def api_upsert_category(body: CategoryIn, db: Session = Depends(get_db)):
 
 @router.post("/api/generators", dependencies=[Depends(require_admin_header)])
 def api_upsert_generator(body: GeneratorIn, db: Session = Depends(get_db)):
-    gen = ingest.upsert_generator(db, body.slug, body.name, body.kind, body.description)
+    gen = ingest.upsert_generator(
+        db, body.slug, body.name, body.kind, body.description, paradigm=body.paradigm
+    )
     db.commit()
     return {"id": gen.id, "slug": gen.slug, "name": gen.name, "kind": gen.kind}
 
@@ -414,7 +420,7 @@ async def api_submit(
     if not integrity.captcha_ok_for_session(db, sid, x_captcha_token):
         raise HTTPException(403, "Captcha verification required/failed")
     meta_dict = _parse_meta(meta)
-    if db.get(Task, task_id) is None:
+    if not ingest._id_fits(db, Task.__table__.c.id, task_id) or db.get(Task, task_id) is None:
         raise HTTPException(400, f"Unknown task_id {task_id}.")
     # Claim the slot BEFORE the first await, atomically: see submissions.reserve_slot.
     slot = submissions.reserve_slot(db, sid, task_id, config.SUBMIT_MAX_PENDING)

@@ -7,11 +7,12 @@ scripts/export_public.py.
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import re
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .models import (
     Category,
@@ -54,36 +55,50 @@ def build_preference_records(
     from .kingdoms import KINGDOM_OF, normalize_kingdom
 
     kingdom = normalize_kingdom(kingdom)
+    # Every row a record names is JOINED in, not fetched per vote with `db.get`: a vote whose
+    # output, generator, task, category or criterion row is gone has no inner-join partner and
+    # drops out here, as every leaderboard scan (service._scope_rows) skips it, instead of
+    # raising AttributeError off a lookup that returned None and taking /api/export.json down.
+    out_a, out_b = aliased(ModelOutput), aliased(ModelOutput)
+    gen_a, gen_b = aliased(Generator), aliased(Generator)
     rows = db.execute(
-        select(Vote, Comparison).join(Comparison, Vote.comparison_id == Comparison.id)
+        select(Vote, Comparison, Task, Category.slug, Criterion.slug, out_a, out_b)
+        .add_columns(gen_a.slug, gen_b.slug)
+        .join(Comparison, Vote.comparison_id == Comparison.id)
+        .join(Task, Comparison.task_id == Task.id)
+        .join(Category, Task.category_id == Category.id)
+        .join(Criterion, Comparison.criterion_id == Criterion.id)
+        .join(out_a, Comparison.output_a_id == out_a.id)
+        .join(out_b, Comparison.output_b_id == out_b.id)
+        .join(gen_a, out_a.generator_id == gen_a.id)
+        .join(gen_b, out_b.generator_id == gen_b.id)
+        .order_by(Vote.id)
     ).all()
     records = []
-    for vote, comp in rows:
+    for vote, comp, task, category, criterion, oa, ob, slug_a, slug_b in rows:
         if comparison_ids is not None and comp.id not in comparison_ids:
             continue
         if comp.is_gold:
             continue  # attention checks: asset_path encodes the answer key, and they are not data
-        task = db.get(Task, comp.task_id)
-        if kingdom != "all" and KINGDOM_OF.get(task.category.slug) != kingdom:
+        if kingdom != "all" and KINGDOM_OF.get(category) != kingdom:
             continue
-        out_a = db.get(ModelOutput, comp.output_a_id)
-        out_b = db.get(ModelOutput, comp.output_b_id)
-        if out_a.hidden_at is not None or out_b.hidden_at is not None:
+        if oa.hidden_at is not None or ob.hidden_at is not None:
             continue  # withdrawn outputs are withheld everywhere, including their R2 keys
-        crit = db.get(Criterion, comp.criterion_id)
         records.append(
             {
                 "comparison_id": comp.id,
                 "task": task.title,
-                "category": task.category.slug,
-                "criterion": crit.slug,
-                "generator_a": db.get(Generator, out_a.generator_id).slug,
-                "generator_b": db.get(Generator, out_b.generator_id).slug,
-                "asset_a": out_a.asset_path,
-                "asset_b": out_b.asset_path,
+                "category": category,
+                "criterion": criterion,
+                "generator_a": slug_a,
+                "generator_b": slug_b,
+                "asset_a": oa.asset_path,
+                "asset_b": ob.asset_path,
                 "winner": vote.winner,
                 "session": voter_pseudonym(vote.session_id),
-                "voted_at": vote.created.isoformat(),
+                # The column holds naive UTC (models._utcnow); say so, or a consumer outside
+                # UTC parses the bare string as its own local time and lands hours off.
+                "voted_at": vote.created.replace(tzinfo=dt.UTC).isoformat(),
             }
         )
     return {"n_votes": len(records), "votes": records}

@@ -385,13 +385,16 @@ def _main_files(tmp_path):
 
 def test_main_missing_seed_is_reported(tmp_path, capsys, fake_uvicorn):
     """`--seed` naming a file that does not exist was skipped with no output at all, so a
-    typo in the path meant re-labeling every row the seed held with no hint why."""
+    typo in the path meant re-labeling every row the seed held with no hint why. It is now
+    a usage error: said on stderr, and the server never starts."""
     sample, store = _main_files(tmp_path)
     missing = tmp_path / "no-such-seed.csv"
-    main(["--sample", str(sample), "--store", str(store), "--seed", str(missing)])
+    with pytest.raises(SystemExit) as exc:
+        main(["--sample", str(sample), "--store", str(store), "--seed", str(missing)])
+    assert exc.value.code == 2
     err = capsys.readouterr().err
     assert str(missing) in err and "does not exist" in err
-    assert len(fake_uvicorn) == 1  # still serves, as before
+    assert fake_uvicorn == []
 
 
 def test_main_seeds_writes_store_and_serves(tmp_path, capsys, fake_uvicorn):

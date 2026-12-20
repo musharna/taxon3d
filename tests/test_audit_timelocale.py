@@ -210,12 +210,6 @@ _DECODE_EXPECTED = {
 
 @posix_only
 @pytest.mark.parametrize("which", sorted(_DECODE_EXPECTED))
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Blender's stderr is decoded with the locale codec (subprocess text=True), so one "
-    "non-ASCII byte raises UnicodeDecodeError instead of the module's own failure",
-)
 def test_blender_stderr_with_utf8_bytes_is_reported_not_crashed_on(tmp_path, which):
     # Blender prints the names it imports; a mesh called "Pétale" is ordinary botany.
     fake = _fake_exe(
@@ -276,16 +270,7 @@ _SIDECAR_EXPECTED = {
     "which",
     [
         "reference_provenance.cleared_reference_images",
-        pytest.param(
-            "reference_qa.recon_input_photo_ids",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="reference sidecars are read with the locale codec; a UTF-8 author name "
-                "raises under a non-UTF-8 locale (recon_input_photo_ids reads a valid file as "
-                "not valid JSON)",
-            ),
-        ),
+        "reference_qa.recon_input_photo_ids",
     ],
 )
 def test_utf8_reference_sidecar_is_read_under_a_non_utf8_locale(tmp_path, which):
@@ -418,12 +403,6 @@ def test_epoch_constant_is_the_instant_it_names():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="dataset.build_preference_records emits voted_at as a naive ISO string; the stored "
-    "value is UTC, so a consumer outside UTC parses it hours off",
-)
 def test_dataset_voted_at_names_its_utc_offset(db_session, process_tz):
     from app import dataset
 
@@ -437,12 +416,6 @@ def test_dataset_voted_at_names_its_utc_offset(db_session, process_tz):
     assert real_dt.datetime.fromisoformat(voted_at).timestamp() == VOTED_EPOCH
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="scripts/export_hf_dataset._iso serialises the naive UTC columns without an offset, "
-    "so every HF dataset timestamp reads as local time to its consumer",
-)
 def test_hf_export_timestamps_name_their_utc_offset(process_tz):
     from scripts import export_hf_dataset
 

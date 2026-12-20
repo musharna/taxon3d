@@ -23,13 +23,34 @@ import json
 import sqlite3
 import sys
 from collections import Counter
+from pathlib import Path
 
 from app.completeness import derive
 from app.organ_inventory import inventory_for
 
 
+def _connect_existing(db_path: str) -> sqlite3.Connection:
+    """Open an EXISTING database. A plain sqlite3.connect() creates a missing file, so a typo'd
+    --db would leave an empty database behind (even on a dry run) and then fail on 'no such
+    table'. `mode=rw` refuses instead."""
+    uri = f"{Path(db_path).absolute().as_uri()}?mode=rw"
+    try:
+        return sqlite3.connect(uri, uri=True)
+    except sqlite3.OperationalError as e:
+        raise SystemExit(f"cannot open database {db_path!r}: {e}") from e
+
+
 def _rederive(db_path: str, *, apply: bool, only_old: set[str] | None = None) -> int:
-    con = sqlite3.connect(db_path)
+    con = _connect_existing(db_path)
+    try:
+        return _rederive_on(con, db_path, apply=apply, only_old=only_old)
+    finally:
+        con.close()
+
+
+def _rederive_on(
+    con: sqlite3.Connection, db_path: str, *, apply: bool, only_old: set[str] | None
+) -> int:
     con.row_factory = sqlite3.Row
     rows = con.execute(
         """
@@ -76,7 +97,6 @@ def _rederive(db_path: str, *, apply: bool, only_old: set[str] | None = None) ->
 
     if not apply:
         print("  DRY-RUN — no writes. Re-run with --apply to persist.")
-        con.close()
         return 0
 
     for cid, new_cat, new_score in changed:
@@ -85,7 +105,6 @@ def _rederive(db_path: str, *, apply: bool, only_old: set[str] | None = None) ->
             (new_cat, new_score, cid),
         )
     con.commit()
-    con.close()
     print(f"  APPLIED {len(changed)} updates.")
     return 0
 

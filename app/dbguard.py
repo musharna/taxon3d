@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from urllib.parse import unquote_plus
 
 from . import config
 
@@ -33,11 +34,29 @@ STUDY_MARKER = "arena-study"
 # (Azure Postgres logins are `user@server`), and the password runs to the next "@". A narrower
 # pattern here than there prints the password SQLAlchemy sends.
 _CRED_RE = re.compile(r"^([\w+]+://[^:/]*:)[^@]*@")
+# The same parser takes everything after the first "?" past the userinfo as the query, reads it
+# with parse_qsl, and passes a `password` key to the driver as the connection password
+# (`postgresql://arena@db/study?password=...` connects). Mirrors that grammar to find it.
+_HEAD_RE = re.compile(r"^[\w+]+://(?:[^:/]*(?::[^@]*)?@)?")
+
+
+def _redact_query(url: str) -> str:
+    head = _HEAD_RE.match(url)
+    start = url.find("?", head.end()) if head else -1
+    if start == -1:
+        return url
+    params = url[start + 1 :].split("&")
+    for i, param in enumerate(params):
+        key, eq, _ = param.partition("=")
+        if eq and unquote_plus(key) == "password":  # parse_qsl unquotes the key the same way
+            params[i] = f"{key}=***"
+    return url[: start + 1] + "&".join(params)
 
 
 def redact_url(url: str) -> str:
-    """Mask the password in `scheme://user:password@host/...`; other URLs pass through."""
-    return _CRED_RE.sub(r"\1***@", url, count=1)
+    """Mask the password in `scheme://user:password@host/...` and in a `?password=` query
+    parameter; other URLs pass through."""
+    return _redact_query(_CRED_RE.sub(r"\1***@", url, count=1))
 
 
 def add_write_target_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:

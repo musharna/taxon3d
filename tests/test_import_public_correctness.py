@@ -43,6 +43,9 @@ class _FlakyHeadStorage:
             raise OSError(f"SSLV3_ALERT_BAD_RECORD_MAC on HEAD {rel}")
         return len(self.objects[rel]) if rel in self.objects else None
 
+    def read(self, rel):
+        return self.objects[rel]
+
     def save(self, rel, data):
         self.objects[rel] = data
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from sqlalchemy import BigInteger, Integer, SmallInteger, select
 from sqlalchemy.orm import Session
 
-from . import config, paradigms
+from . import config, gltf_shape, mesh_compress, paradigms
 from .models import Category, Generator, ModelOutput, Task
 from .storage import get_storage
 
@@ -119,6 +119,22 @@ def _validate_mesh(data: bytes, ext: str) -> dict:
         n_meshes = 1
     if vtx == 0:
         raise IngestError("Asset has no geometry (zero vertices).")
+    # trimesh only tries each image URI and drops a texture it cannot resolve, so a file that
+    # loads can still name an image outside itself, which every viewer's browser then fetches.
+    # An image must live inside the asset: a bufferView or a data: URI.
+    try:
+        doc = (
+            mesh_compress.glb_json(data) if ext == "glb" else gltf_shape.document(json.loads(data))
+        )
+        images = gltf_shape.items(doc, "images", dict, "glTF")
+    except (ValueError, RecursionError) as exc:
+        raise IngestError(f"Could not parse {ext} asset: {exc}") from exc
+    for i, image in enumerate(images):
+        uri = image.get("uri")
+        if uri is not None and not (isinstance(uri, str) and uri[:5].lower() == "data:"):
+            raise IngestError(
+                f"glTF images[{i}] points outside the asset; embed it (bufferView or data: URI)."
+            )
     return {"kind": "mesh", "vertices": vtx, "meshes": n_meshes}
 
 
@@ -138,6 +154,8 @@ def _validate_molecular(data: bytes, ext: str) -> dict:
     if "_atom_site" not in text:
         raise IngestError("mmCIF/CIF missing the _atom_site loop (no atoms).")
     atoms = sum(1 for line in _text_lines(text) if line.startswith(("ATOM ", "HETATM")))
+    if atoms == 0:
+        raise IngestError("mmCIF/CIF _atom_site loop has no ATOM/HETATM rows.")
     return {"kind": "molecular", "atoms": atoms}
 
 

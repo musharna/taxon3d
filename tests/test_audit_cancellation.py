@@ -110,11 +110,6 @@ _FAKE_BLENDER = textwrap.dedent(
 
 
 @pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads process state from /proc")
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_bpy's timeout kills only the process it started; processes the untrusted script "
-    "(or a non-exec sandbox wrapper) started keep running after status=timeout",
-)
 def test_a_timed_out_run_leaves_no_process_of_the_script_running(tmp_path, monkeypatch):
     """`run_bpy` is the wall-clock fence around LLM-authored code. `subprocess.run(timeout=)`
     kills only its direct child, so anything that child started (the model's own subprocesses,
@@ -151,6 +146,37 @@ def test_a_timed_out_run_leaves_no_process_of_the_script_running(tmp_path, monke
     finally:
         if helper_pid is not None and _running(helper_pid):
             os.kill(helper_pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reported"),
+    [(ProcessLookupError, False), (PermissionError, True)],
+    ids=["group-already-gone", "kill-refused"],
+)
+def test_a_refused_group_kill_is_reported_not_taken_for_a_clean_exit(
+    tmp_path, monkeypatch, capsys, refusal, reported
+):
+    """`killpg` fails with ESRCH when the run's group is empty, which is the normal case, and with
+    EPERM when processes remain but none may be signalled (one changed its uid): those are still
+    running, so the run must say so rather than read that as "everything has exited"."""
+    fake = tmp_path / "fake_blender.py"
+    fake.write_text("import sys\nsys.exit(3)\n")
+    tried = []
+
+    def killpg(pgid, sig):
+        tried.append((pgid, sig))
+        raise refusal(1, "stand-in")
+
+    monkeypatch.setattr(commission.os, "killpg", killpg)
+    res = commission.run_bpy(
+        "import bpy\n", out_glb=tmp_path / "out.glb", timeout_s=30,
+        blender_bin=str(fake), sandbox_prefix=[sys.executable],
+    )  # fmt: skip
+    # Positive control: the run's own result is unaffected, and the kill really was attempted.
+    assert res["status"] == "script_error"
+    assert len(tried) == 1 and tried[0][1] == signal.SIGKILL and tried[0][0] > 1
+    err = capsys.readouterr().err
+    assert (f"process group {tried[0][0]}" in err and "may still be running" in err) is reported
 
 
 _FAKE_BLENDER_INTERRUPTIBLE = textwrap.dedent(
@@ -428,11 +454,6 @@ class _OneOutputDB:
         return None if path is None else NS(id=oid, asset_path=path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="render_contact_sheets writes the sheet in place; an interrupted write leaves a "
-    "truncated PNG that sheet_is_current then trusts on every later run",
-)
 def test_an_interrupted_sheet_write_is_re_rendered_on_the_next_run(tmp_path, monkeypatch):
     """The sheet cache trusts any non-empty file newer than its mesh. A sheet is written with
     `Path.write_bytes`, which truncates the file and then writes it; a run stopped in between

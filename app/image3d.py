@@ -32,6 +32,11 @@ _RETRY_STATUS = {429, 500, 502, 503, 504}
 # balance top-up, then self-heals — retry it a FEW times only (a genuine exhausted balance keeps
 # returning 403 and should fail fast, not retry the full budget).
 _FLAKY_403_ATTEMPTS = 3
+# The transport failures that prove a request never reached the provider: no connection was made
+# (refused, TLS handshake failed, connect or pool timed out), so nothing was sent. Any other
+# TransportError (a read timeout, a reset mid-response) can come after the provider took the whole
+# request, so only a request that is safe to send twice is retried on one.
+_UNSENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 # The longest one Retry-After may hold a request, in seconds. The header is the provider's hint,
 # and unbounded it was the wait whatever it said: a maintenance page's "Retry-After: 3600" slept
 # an hour on each of the four retries, and a value past time.sleep's range raised OverflowError.
@@ -106,7 +111,7 @@ def _transport_for(given, build):
     return contextlib.nullcontext(given) if given is not None else build()
 
 
-def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
+def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0, idempotent: bool = True):
     """Run an HTTP thunk with exponential backoff over transient failures.
 
     Retries on network/TLS blips (httpx.TransportError — the intermittent SSL "bad record mac"
@@ -117,6 +122,10 @@ def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
     Non-retryable responses are returned as-is for the caller's own raise_for_status.
     Bounded, in tries and in the length of each wait, so a persistently-down (or genuinely
     locked) provider still fails loudly.
+    `idempotent=False` is for a request that must not run twice (a paid job submit): it is
+    retried on a TransportError only when the error proves nothing was sent (_UNSENT_ERRORS).
+    A read timeout after the body went out is raised, not resent, since the provider may
+    already have queued, and billed, the job.
     """
     last_exc = None
     for i in range(attempts):
@@ -124,7 +133,7 @@ def _send_with_retry(call, *, attempts: int = 5, base_delay: float = 2.0):
             resp = call()
         except httpx.TransportError as e:  # connection reset / SSL alert / read error
             last_exc = e
-            if i == attempts - 1:
+            if i == attempts - 1 or not (idempotent or isinstance(e, _UNSENT_ERRORS)):
                 raise
             time.sleep(base_delay * (2**i))
             continue
@@ -156,7 +165,7 @@ def generate_tripo(
     with _transport_for(transport, TripoTransport) as t:
         file_token = t.upload(image_bytes, api_key)
         task_id = t.create_task(file_token, api_key)
-        waited = 0
+        start = time.monotonic()  # wall-clock budget, as generate_fal/replicate/nvs keep
         while True:
             status, model_url = t.poll(task_id, api_key)
             if status in _SUCCESS:
@@ -165,10 +174,9 @@ def generate_tripo(
                 break
             if status in _FAILED:
                 raise Image3DError(f"tripo task {task_id} ended: {status}")
-            if waited >= timeout_s:
+            if time.monotonic() - start >= timeout_s:
                 raise Image3DError(f"tripo task {task_id} timed out after {timeout_s}s")
             time.sleep(poll_interval_s)
-            waited += poll_interval_s
         glb = t.download(model_url)
     if not glb:
         raise Image3DError("tripo: empty model download")
@@ -180,6 +188,8 @@ def _ok(resp: httpx.Response) -> dict:
     body = resp.json()
     if body.get("code") != 0:
         raise Image3DError(f"tripo error {body.get('code')}: {body.get('message')}")
+    if "data" not in body:  # a malformed reply is an Image3DError, not a KeyError
+        raise Image3DError("tripo: success envelope has no data")
     return body["data"]
 
 
@@ -343,7 +353,8 @@ class FalTransport(_LiveTransport):
         # The fal queue endpoint takes the input fields at the body ROOT — NOT wrapped in
         # {"input": ...} (a wrapper yields 422 "image_url field required").
         r = _send_with_retry(
-            lambda: self._client.post(f"{self.BASE}/{model}", headers=self._hdr(api_key), json=inp)
+            lambda: self._client.post(f"{self.BASE}/{model}", headers=self._hdr(api_key), json=inp),
+            idempotent=False,  # a paid job: never resent once it may have reached the queue
         )
         r.raise_for_status()
         return r.json()  # {request_id, status_url, response_url}
@@ -355,7 +366,7 @@ class FalTransport(_LiveTransport):
             lambda: self._client.get(req["status_url"], headers=self._hdr(api_key))
         )
         r.raise_for_status()
-        status = r.json().get("status", "")
+        status = r.json().get("status") or ""  # null reads as not finished, as generate_fal does
         if status.lower() not in _SUCCESS:
             return status, None
         if not req.get("response_url"):  # the finished job's result is read there; not KeyError
@@ -466,7 +477,8 @@ class ReplicateTransport(_LiveTransport):
                 f"{self.BASE}/predictions",
                 headers=self._hdr(api_key),
                 json={"version": version, "input": inp},
-            )
+            ),
+            idempotent=False,  # a paid prediction: never resent once it may have been created
         )
         r.raise_for_status()
         d = r.json()
@@ -478,7 +490,7 @@ class ReplicateTransport(_LiveTransport):
         r = _send_with_retry(lambda: self._client.get(req["get_url"], headers=self._hdr(api_key)))
         r.raise_for_status()
         d = r.json()
-        status = d.get("status", "")
+        status = d.get("status") or ""  # null reads as not finished, as generate_* does
         if status.lower() not in _SUCCESS:
             return status, None
         out = d.get("output")
@@ -666,10 +678,15 @@ def _normalize_views(outs: list[bytes], n_views: int, grid: tuple[int, int]) -> 
     if len(outs) >= n_views:
         return outs[:n_views]
     if len(outs) == 1:
-        sheet = Image.open(io.BytesIO(outs[0])).convert("RGB")
+        try:
+            sheet = Image.open(io.BytesIO(outs[0])).convert("RGB")
+        except (OSError, ValueError) as e:  # an error page or truncated file, not an image
+            raise Image3DError(f"NVS sheet is not a readable image: {e}") from e
         cols, rows = grid
         w, h = sheet.size
         tw, th = w // cols, h // rows
+        if not (tw and th):
+            raise Image3DError(f"NVS sheet {w}x{h} is too small to de-tile into {cols}x{rows}")
         tiles: list[bytes] = []
         for r in range(rows):
             for c in range(cols):
@@ -712,7 +729,10 @@ def generate_nvs(
             if time.monotonic() - start >= timeout_s:
                 raise Image3DError(f"NVS {model}: timed out after {timeout_s}s")
             time.sleep(poll_interval_s)
-    return _normalize_views(outs, n_views, grid)
+    try:
+        return _normalize_views(outs, n_views, grid)
+    except Image3DError as e:
+        raise Image3DError(f"NVS {model}: {e}") from e
 
 
 class NvsReplicateTransport(_LiveTransport):
@@ -735,7 +755,8 @@ class NvsReplicateTransport(_LiveTransport):
                 f"{self.BASE}/predictions",
                 headers=self._hdr(api_key),
                 json={"version": version, "input": {"image": _image_data_uri(image_bytes)}},
-            )
+            ),
+            idempotent=False,  # a paid prediction: never resent once it may have been created
         )
         r.raise_for_status()
         return {"get_url": (r.json().get("urls") or {}).get("get")}
@@ -746,7 +767,7 @@ class NvsReplicateTransport(_LiveTransport):
         r = _send_with_retry(lambda: self._client.get(req["get_url"], headers=self._hdr(api_key)))
         r.raise_for_status()
         d = r.json()
-        status = d.get("status", "")
+        status = d.get("status") or ""  # null reads as not finished, as generate_* does
         if status.lower() not in _SUCCESS:
             return status, None
         out = d.get("output")

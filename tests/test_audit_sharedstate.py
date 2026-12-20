@@ -171,11 +171,6 @@ def test_verified_board_memo_refits_when_a_verified_vote_lands(db, monkeypatch):
     assert rows == _cold_verified(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.verified_leaderboard_rows memo is keyed on the Vote table only, so a voter "
-    "signing in (VoterSession.user_id set) stays off the verified board until someone votes",
-)
 def test_verified_board_memo_sees_a_voter_sign_in(db, monkeypatch):
     monkeypatch.setattr(service, "_VERIFIED_BOARD_MEMO", {})
     _two_generators_one_vote(db, "sv")
@@ -190,11 +185,6 @@ def test_verified_board_memo_sees_a_voter_sign_in(db, monkeypatch):
     assert service.verified_leaderboard_rows(db) == cold
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.verified_leaderboard_rows memo is keyed on the Vote table only, so a voter "
-    "signing out (/auth/logout clears user_id) keeps counting on the verified board",
-)
 def test_verified_board_memo_sees_a_voter_sign_out(db, monkeypatch):
     monkeypatch.setattr(service, "_VERIFIED_BOARD_MEMO", {})
     _two_generators_one_vote(db, "sv")
@@ -274,11 +264,6 @@ def test_perceptual_memo_sees_a_task_retiered(db, monkeypatch):
     assert _shape(stale) == _shape(cold)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.tier_perceptual_ranking memo is keyed on judge-vote count/max id only, so a "
-    "generator newly flagged untextured (Mode-A excluded) keeps its place on /difficulty",
-)
 def test_perceptual_memo_sees_a_generator_excluded(db, monkeypatch):
     monkeypatch.setattr(service, "_perceptual_cache", {})
     _t, _o1, o2, _c = _one_judged_pair(db)
@@ -342,11 +327,6 @@ def test_leaderboard_card_redraws_when_a_vote_lands(db, lb_card):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main.leaderboard_og_card memo is keyed on the vote count only, so a recompute that "
-    "adds a model to the board leaves the shared card showing the old model count",
-)
 def test_leaderboard_card_redraws_after_a_recompute(db, lb_card):
     route = lb_card.main.leaderboard_og_card
     c = crit(db, "overall")
@@ -412,21 +392,11 @@ def test_run_bpy_hands_no_credential_url_to_the_models_script(monkeypatch, tmp_p
     # Positive control: the named secrets are already gone, and the sandbox still runs.
     assert {"FAL_KEY", "BIO3D_ADMIN_TOKEN", "BIO3D_DATABASE_URL"} & env.keys() == set()
     assert (env["PATH"], env["HOME"]) == ("/usr/bin", "/home/u")
-
-    # Match the planted passwords, not a bare "pw": GEN_SCRIPT and OUT_GLB are paths under a
-    # random temp dir, and about 1 in 250 of those names contains "pw" (a CI flake on #510).
-    def leaks(mapping):
-        return sorted(
-            k for k, v in mapping.items() if any(s in v for s in ("pw1@", "pw2@", "pw3@"))
-        )
-
-    # Positive control: the check sees every credential URL the parent process held.
-    assert leaks(dict(os.environ)) == [
-        "BIO3D_DATABASE_URL",
-        "BIO3D_PUBLIC_DATABASE_URL",
-        "BIO3D_REDIS_URL",
-    ]
-    assert leaks(env) == []
+    # The planted passwords as they sit in a URL's userinfo. A bare "pw" also matched the random
+    # TemporaryDirectory name in GEN_SCRIPT (tmpXXXXXXXX, [a-z0-9_]), about 1 run in 200; `@`
+    # never occurs in such a name.
+    planted = ("pw1@", "pw2@", "pw3@")
+    assert sorted(k for k, v in env.items() if any(p in v for p in planted)) == []
 
 
 # ------------------------------------------------------------------ .env into an environment

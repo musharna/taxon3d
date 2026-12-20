@@ -8,6 +8,7 @@ Idempotent: re-running overwrites the baked GLBs.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -22,6 +23,9 @@ from app.models import ReconTask  # noqa: E402
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     db = SessionLocal()
     try:
         species = sorted(

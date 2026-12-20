@@ -139,7 +139,6 @@ def test_full_card_maps_every_column_and_the_scorer_gets_this_outputs_bytes_and_
         (False, "PASS", "FAIL"),
         (None, "PASS", "PASS"),  # no within-variation channel: the card's own verdict
         (None, None, None),
-        (0, "PASS", "FAIL"),  # falsy but present is a verdict, not a missing one
     ],
 )
 def test_verdict_follows_within_variation_then_the_cards_own(
@@ -151,6 +150,22 @@ def test_verdict_follows_within_variation_then_the_cards_own(
     card["metrics"]["species_verdict"] = card_verdict
     m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: card)
     assert (m.status, m.species_verdict) == ("ok", expected)
+
+
+@pytest.mark.parametrize("within", [0, 1, "false", "FAIL", "PASS", [], ["no"]])
+def test_a_within_variation_that_is_not_a_boolean_is_the_cards_error(db, storage, within):
+    """Only a JSON boolean is the scorer's yes or no: read by truthiness, "false", "FAIL" and
+    ["no"] were stored as a PASS, and 0 or [] as a FAIL the scorer never gave. (False, the falsy
+    verdict that is present, is pinned as a FAIL above.)"""
+    oa, _ = _outputs(db)
+    card = full_card()
+    card["within_variation"] = within
+    m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: card)
+    assert (m.status, m.detail, m.species_verdict) == (
+        "error",
+        f"scorer card within_variation is not a boolean: {within!r}",
+        None,
+    )
 
 
 def test_a_card_with_every_optional_block_missing_stores_nones_and_empty_strings(db, storage):

@@ -144,12 +144,18 @@ def test_stamp_preserves_existing_meta():
 
 
 def test_stamp_survives_absent_or_broken_meta():
+    """An absent meta reads as empty; a broken one is refused naming the row, never overwritten
+    (reading it as {} would write `{"lod": true}` over the provenance stored there)."""
     from scripts.export_public import _stamp_lod
 
-    for bad in ({}, {"meta_json": None}, {"meta_json": ""}, {"meta_json": "{not json"}):
-        row = dict(bad)
+    for absent in ({}, {"meta_json": None}, {"meta_json": ""}):
+        row = dict(absent)
         _stamp_lod(row)
-        assert json.loads(row["meta_json"])["lod"] is True
+        assert json.loads(row["meta_json"]) == {"lod": True}
+    row = {"id": 9, "meta_json": "{not json"}
+    with pytest.raises(ValueError, match=r"output 9: .*not valid JSON"):
+        _stamp_lod(row)
+    assert row["meta_json"] == "{not json"
 
 
 def test_rows_are_serialised_after_assets_are_staged():

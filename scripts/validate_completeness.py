@@ -88,9 +88,12 @@ def main() -> int:
         "",
         "## Interpretation",
         (
-            f"- Binary agreement kappa={bk:.3f} — "
-            + ("MODERATE" if (bk or 0) >= 0.4 else "LOW")
-            + (", clearing" if passed else ", just below")
+            "- Binary agreement kappa=n/a — no output has both a human GT label and a metric"
+            " prediction, so nothing was compared → the metric stays EXPERIMENTAL."
+            if bk is None
+            else f"- Binary agreement kappa={bk:.3f} — "
+            + ("MODERATE" if bk >= 0.4 else "LOW")
+            + (", clearing" if passed else ", below")
             + " the preregistered 0.6 gate → the metric is "
             + ("VALIDATED." if passed else "EXPERIMENTAL (the spec's anticipated fallback).")
         ),

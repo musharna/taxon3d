@@ -43,9 +43,7 @@ def assign_paradigms(db, *, commit: bool) -> dict:
             unmapped.append(g.slug)
         else:
             assigned[g.slug] = p
-    if commit:
-        if unmapped:
-            raise ValueError(f"unmapped generators (refusing to write): {sorted(unmapped)}")
+    if commit and not unmapped:  # any unmapped: write nothing; main() reports them and exits 1
         for g in gens:
             if g.slug in assigned:
                 g.paradigm = assigned[g.slug]

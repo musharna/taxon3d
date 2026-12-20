@@ -71,10 +71,6 @@ def test_generate_blender_main_succeeds_when_ingest_succeeds(monkeypatch, tmp_pa
     assert "{'hosted': 2, 'skipped': 0, 'errors': 0, 'by_variant': {'tomato': 2}}" in out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_blender.main() exits 0 when every ingest raised (hosted=0, errors=N)",
-)
 def test_generate_blender_main_exits_nonzero_when_every_asset_fails(monkeypatch, tmp_path, capsys):
     def boom(db, **kw):
         raise ValueError(f"bad glb {kw['title']}")
@@ -96,6 +92,7 @@ def _fetch_benchmarks_main(monkeypatch, tmp_path, urlopen):
     monkeypatch.setattr(fb, "ASSETS", tmp_path / "assets")
     monkeypatch.setattr(fb, "MANIFEST", tmp_path / "manifest.json")
     monkeypatch.setattr(fb.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(sys, "argv", ["fetch_benchmarks.py"])
     return fb.main(), fb
 
 
@@ -121,10 +118,6 @@ def test_fetch_benchmarks_main_records_a_fetched_entry(monkeypatch, tmp_path):
     assert '"file": "assets/1ubq.pdb"' in (tmp_path / "manifest.json").read_text()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fetch_benchmarks.main() exits 0 when every download failed and nothing was fetched",
-)
 def test_fetch_benchmarks_main_exits_nonzero_when_every_fetch_fails(monkeypatch, tmp_path, capsys):
     def refused(url, timeout):
         raise OSError("connection refused")
@@ -268,10 +261,6 @@ def test_backup_main_names_the_missing_secret(monkeypatch, tmp_path):
     assert ei.value.code == "BACKUP_S3_BUCKET is not set"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backup_to_r2 size-mismatch exit names neither the object key nor the two sizes",
-)
 def test_backup_main_size_mismatch_names_the_key_and_sizes(monkeypatch, tmp_path):
     main, calls = _backup_main(monkeypatch, tmp_path, remote_size=7)
     with pytest.raises(SystemExit) as ei:
@@ -350,6 +339,37 @@ def test_recon_rescore_all_on_a_scoring_disabled_instance_refuses_and_keeps_scor
         sdb.close_db(db)
 
 
+def test_recon_rescore_all_on_a_scoring_disabled_instance_keeps_scores(monkeypatch):
+    """The scoring-disabled refusal is the instance's state, not the output's failure: the batch
+    stops, says why in the tally, and the promoted row keeps its scores. (The xfail above pins
+    the same fix but expects `detail is None`, which the row it builds never held: Metric.detail
+    defaults to "".) The positive control is the enabled-scorer test above."""
+    from app import config, recon_service
+    from app.models import Metric, ModelOutput
+    from tests._recon_db import FakeStorage
+
+    db = _scored_recon_world()
+    monkeypatch.setattr(config, "SCORING_ENABLED", False)
+    monkeypatch.setattr(recon_service, "get_storage", lambda: FakeStorage({"o/1.glb": b"g"}))
+    try:
+        before = db.query(Metric).one().detail
+        res = recon_service.rescore_all(db)
+        assert res == {
+            "outputs": 1,
+            "scored": 0,
+            "errors": 0,
+            "skipped": 0,
+            "disabled": "scoring disabled on this instance (empty RECON_SCORER_URL)",
+        }
+        db.expire_all()
+        m = db.query(Metric).one()
+        assert (m.status, m.chamfer, m.fscore, m.detail) == ("ok", 0.012, 0.8, before)
+        with pytest.raises(recon_service.ScoringDisabled):
+            recon_service.score_and_store(db, db.get(ModelOutput, m.output_id))
+    finally:
+        sdb.close_db(db)
+
+
 def test_structure_rescore_all_on_a_scoring_disabled_instance_keeps_scores(monkeypatch):
     from app import config, structure_service
     from app.models import OrganMetric
@@ -412,11 +432,6 @@ def _judge_world(monkeypatch):
     return db
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.recompute_judge_all (/admin/recompute_judge) accepts any view_condition, "
-    "reports ok and writes a judge board of 0-game rows under the typo",
-)
 def test_recompute_judge_all_rejects_an_unknown_view_condition(monkeypatch):
     from app import service
     from app.models import JudgeRating
@@ -436,11 +451,6 @@ def test_recompute_judge_all_rejects_an_unknown_view_condition(monkeypatch):
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.verify_captcha posts an unrecognised BIO3D_CAPTCHA_PROVIDER "
-    "(e.g. 'recaptcha') to Turnstile instead of failing loud naming the provider",
-)
 def test_verify_captcha_rejects_an_unknown_provider(monkeypatch):
     from app import config, integrity
 
@@ -491,11 +501,6 @@ def test_config_names_the_variable_for_a_bad_enum_setting(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="app/config.py parses ~15 numeric env vars with bare int()/float(): a malformed "
-    "value stops boot with an error that never names the variable",
-)
 def test_config_names_the_variable_for_a_malformed_number(tmp_path):
     rc, last = _import_config(tmp_path, BIO3D_BT_BOOTSTRAP="200x")
     assert rc == 1
@@ -513,11 +518,6 @@ def test_load_env_file_names_the_file_for_an_unsafe_key(tmp_path):
     assert str(ei.value).startswith(f"{tmp_path / '.env'} sets ['BIO3D_DATABASE_URL']")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="envfile.load_env_file lets a bare UnicodeDecodeError escape for a non-UTF-8 .env "
-    "(PowerShell writes UTF-16), naming neither the file nor the encoding needed",
-)
 def test_load_env_file_names_the_file_when_it_is_not_utf8(tmp_path):
     from app.envfile import load_env_file
 
@@ -599,11 +599,6 @@ def test_openrouter_complete_retries_a_rate_limit():
     assert (out, post.n, slept) == ("print(1)", 2, [1])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission.openrouter_complete retries a non-retryable 401/402/400 three times "
-    "(3 billed calls + 3 s per cell) before raising",
-)
 @pytest.mark.parametrize("code", [400, 401, 402])
 def test_openrouter_complete_does_not_retry_a_client_error(code):
     import httpx
@@ -617,11 +612,6 @@ def test_openrouter_complete_does_not_retry_a_client_error(code):
     assert (post.n, slept) == (1, [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission.openrouter_complete turns a 200 error body into a bare KeyError "
-    "'choices' that names neither the model nor the provider's message",
-)
 def test_openrouter_complete_names_the_model_for_a_200_error_body():
     from app import commission
 
@@ -632,6 +622,26 @@ def test_openrouter_complete_names_the_model_for_a_200_error_body():
         commission.openrouter_complete(post, "m/x", "p", api_key="k", sleep_fn=lambda s: None)
     assert post.n == 3
     assert "m/x" in str(ei.value) and "Provider returned error" in str(ei.value)
+
+
+def test_vision_complete_names_the_model_for_a_200_error_body():
+    """The same body through the agentic critic's client, which shares the retry and the parse."""
+    from app import agentic
+
+    ok = {"choices": [{"message": {"content": "looks like a leaf"}}]}
+    # Positive control: a transient error body is retried and the next good answer returned.
+    post = _Post(_or_resp(200, {"error": {"code": 502, "message": "x"}}), _or_resp(200, ok))
+    out = agentic.vision_complete(
+        post, "m/v", "p", b"\x89PNG", api_key="k", sleep_fn=lambda s: None
+    )
+    assert (out, post.n) == ("looks like a leaf", 2)
+
+    body = {"error": {"code": 502, "message": "Provider returned error"}}
+    post = _Post(*[_or_resp(200, body)] * 3)
+    with pytest.raises(RuntimeError) as ei:
+        agentic.vision_complete(post, "m/v", "p", b"\x89PNG", api_key="k", sleep_fn=lambda s: None)
+    assert post.n == 3
+    assert "m/v" in str(ei.value) and "Provider returned error" in str(ei.value)
 
 
 def _commission_run(post, capsys, caplog):
@@ -679,8 +689,8 @@ def test_commission_run_batch_stops_on_an_account_failure(capsys, caplog):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="commission.run_batch drops the exception behind every dispatch_failed cell; "
-    "nothing printed or logged names the cause",
+    reason="the cause is now printed (see the test below), but this pins 3 calls for a 400, which "
+    "test_openrouter_complete_does_not_retry_a_client_error forbids: a 400 is called once",
 )
 def test_commission_run_batch_reports_the_cause_of_a_dispatch_failure(capsys, caplog):
     msg = "acme/typo is not a valid model ID"
@@ -690,6 +700,25 @@ def test_commission_run_batch_reports_the_cause_of_a_dispatch_failure(capsys, ca
     assert hb == [(1, 1, "acme/typo", 10, "dispatch_failed")]
     assert post.n == 3
     assert "400 Bad Request" in seen
+
+
+@pytest.mark.parametrize(
+    ("code", "calls", "cause"),
+    [(400, 1, "400 Bad Request"), (503, 3, "503 Service Unavailable")],
+    ids=["client-error-not-retried", "server-error-retried"],
+)
+def test_commission_run_batch_prints_the_cause_of_each_dispatch_failure(
+    capsys, caplog, code, calls, cause
+):
+    """A dispatch_failed cell writes no row, so the printed line is the only record of why: a
+    typo'd model id (400, called once) and an outage (503, retried) must both name their cause."""
+    post = _Post(*[_or_resp(code, {"error": {"message": "no"}})] * 3)
+    counts, hb, seen = _commission_run(post, capsys, caplog)
+    # Positive control: the cell really was a dispatch failure, counted and reported as one.
+    assert counts["dispatch_failed"] == 1
+    assert hb == [(1, 1, "acme/typo", 10, "dispatch_failed")]
+    assert post.n == calls
+    assert "'acme/typo'" in seen and cause in seen
 
 
 def _html_502(url, **kw):
@@ -715,11 +744,6 @@ def test_recon_client_wraps_an_http_error_in_scorer_error(monkeypatch):
     assert str(ei.value).startswith("recon scorer at http://scorer.test: Server error '502")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_client.score_output/score_structure let a non-JSON 200 escape as a bare "
-    "JSONDecodeError instead of ScorerError naming the scorer URL",
-)
 @pytest.mark.parametrize("fn", ["score_output", "score_structure"])
 def test_recon_client_wraps_a_non_json_200_in_scorer_error(monkeypatch, fn):
     from app import recon_client
@@ -842,11 +866,6 @@ def test_score_semantic_raises_when_the_tool_block_is_missing():
     assert str(ei.value) == "no record_admissibility tool_use block in response"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="semantic._parse defaults a missing/None verdict to 'uncertain' (admit), so an "
-    "empty or truncated tool call is stored as evaluated-and-admitted",
-)
 @pytest.mark.parametrize("inp", [{}, {"verdict": None}], ids=["missing", "null"])
 def test_score_semantic_rejects_a_tool_call_without_a_verdict(inp):
     from app import semantic
@@ -914,11 +933,6 @@ def _refine(complete_fn, td):
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dgen.refine_loop records our own 402/401 account failure as the model's error "
-    "rounds (and feeds it back as 'fix this error'), burning the taxon on resume",
-)
 def test_refine_loop_stops_on_an_account_failure(tmp_path):
     import httpx
 
@@ -1154,12 +1168,15 @@ def test_fal_poll_names_a_missing_status_url():
     assert str(ei.value) == "fal: no status_url in submit response"
 
 
-# A completed fal job with no response_url is fixed (an Image3DError); the other three still
-# escape as KeyError/AttributeError and stay strict xfails until they are.
+# A completed fal job with no response_url and a Tripo envelope without data are fixed (an
+# Image3DError). A null status no longer escapes as AttributeError either, but the poller now
+# reads it as "not finished" (test_audit_fuzz.py::test_a_null_status_reads_as_not_finished pins
+# exactly that for the same input), so the two null-status cases stay strict xfails: no poller
+# can both return and raise for one body.
 _MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
     strict=True,
-    reason="image3d transports let malformed provider JSON (status null, Tripo envelope "
-    "without data) escape as KeyError/AttributeError, not Image3DError",
+    reason="a null status is read as not finished (test_a_null_status_reads_as_not_finished "
+    "pins that), not raised as Image3DError: the two expectations conflict",
 )
 
 
@@ -1189,7 +1206,6 @@ _MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
         pytest.param(
             lambda m: m.TripoTransport(_mock_client({"code": 0})).upload(b"x", "k"),
             id="tripo-no-data",
-            marks=_MALFORMED_JSON_ESCAPES,
         ),
     ],
 )
@@ -1221,11 +1237,6 @@ def _png(w, h) -> bytes:
     return b.getvalue()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="image3d.generate_nvs lets an undecodable or too-small contact sheet escape as PIL "
-    "UnidentifiedImageError / ValueError naming no model, not Image3DError",
-)
 @pytest.mark.parametrize(
     "sheet", [b"<html>502 Bad Gateway</html>", _png(1, 1)], ids=["html", "1x1"]
 )
@@ -1389,11 +1400,6 @@ def test_admin_upload_for_an_unknown_task_is_4xx_and_stores_nothing(client):
     assert (r.status_code, after - before) == (400, set())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="on remote (S3/R2) storage /media/o/{id}.glb calls storage.read with no exists() "
-    "check, so a missing blob is a 500 where the local branch and the LOD route answer 404",
-)
 def test_media_on_remote_storage_with_a_missing_blob_is_404(client, monkeypatch):
     from app.database import SessionLocal
     from app.models import ModelOutput
@@ -1419,11 +1425,6 @@ def test_media_on_remote_storage_with_a_missing_blob_is_404(client, monkeypatch)
     assert client.get(f"/media/o/{oid}.glb").status_code == 404
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="/api/benchmark?task_id=<unknown> answers 200 with an empty board, "
-    "indistinguishable from a real task with no scores",
-)
 def test_api_benchmark_for_an_unknown_task_is_404(client, monkeypatch):
     from app import config
 
@@ -1434,11 +1435,6 @@ def test_api_benchmark_for_an_unknown_task_is_404(client, monkeypatch):
     assert r.status_code == 404, r.text[:200]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the request middleware (app/main.py) swallows a kingdom-stats failure with "
-    "`except Exception` and logs nothing, so a broken stats query is invisible",
-)
 def test_kingdom_stats_failure_is_logged(client, monkeypatch, caplog):
     import logging
 

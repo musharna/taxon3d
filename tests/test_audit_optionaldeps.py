@@ -181,11 +181,6 @@ def test_s3_media_lod_route_answers_404_for_a_missing_lod(s3_output):
     assert r.json() == {"detail": "No LOD for this output"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="media_asset on S3 reads the blob without an exists() check, so a missing object "
-    "is a 500 (botocore NoSuchKey) where local storage answers 404 'Asset missing'",
-)
 def test_s3_media_answers_404_for_a_missing_blob(s3_output):
     oid, _rel, _st = s3_output  # the row exists; its blob was never uploaded
     r = TestClient(app, raise_server_exceptions=False).get(f"/media/o/{oid}.glb")

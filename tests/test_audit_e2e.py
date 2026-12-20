@@ -573,11 +573,6 @@ def test_admin_forms_reject_bad_input_with_a_client_error(env, case):
     assert 400 <= resp.status_code < 500, resp.status_code
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest._validate_molecular accepts an mmCIF whose _atom_site loop has zero atoms "
-    "(stored with atoms: 0)",
-)
 def test_mmcif_without_atoms_is_rejected(env):
     c, tag = env
     _cat, _cid, tid = _new_task(c, tag)
