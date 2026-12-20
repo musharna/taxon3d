@@ -1619,11 +1619,6 @@ def test_the_public_preference_export_skips_a_vote_on_a_deleted_generator(mem_db
     assert [(r["generator_a"], r["generator_b"]) for r in after["votes"]] == [("g1", "g2")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scripts/export_hf_dataset._side reads .slug off db.get(Generator) with no None "
-    "check, so the HF build dies on one vote whose generator is gone (sibling of 6d145e5)",
-)
 def test_the_hf_preference_table_skips_a_vote_on_a_deleted_generator(mem_db):
     """Sibling of 6d145e5, still open: scripts/export_hf_dataset.py:374 is
     `db.get(Generator, o.generator_id).slug`, so the dataset build raises AttributeError on a

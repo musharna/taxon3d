@@ -382,15 +382,16 @@ def test_a_malformed_file_entry_is_skipped_not_fatal(tmp_path, monkeypatch, bad)
 # --------------------------------------------------------------------------- LOD stamping
 
 
-@pytest.mark.parametrize("meta", ["[1, 2]", '"text"', "5", "true", "1.5"])
+@pytest.mark.parametrize("meta", ["[1, 2]", '"text"', "5", "true", "1.5", "null"])
 def test_stamp_lod_on_valid_json_that_is_not_an_object(meta):
     """`"[1]"`, `"5"`, `'"x"'` and `"true"` are valid JSON but not objects, and stamping one
-    raised TypeError — inside the asset loop, after every earlier mesh had been compressed.
-    Unparseable meta is already replaced by a fresh object (pinned in
-    test_mesh_lod_serving.py); a non-object must get the same treatment, not a crash."""
-    row = {"meta_json": meta}
-    _stamp_lod(row)
-    assert json.loads(row["meta_json"]) == {"lod": True}
+    raised a bare TypeError naming no row. Writing `{"lod": true}` over it instead would discard
+    what the row stored, so it is refused with a ValueError that names the row (as unparseable
+    meta is, pinned in test_mesh_lod_serving.py)."""
+    row = {"id": 77, "meta_json": meta}
+    with pytest.raises(ValueError, match=r"output 77: .*not a JSON object"):
+        _stamp_lod(row)
+    assert row["meta_json"] == meta
 
 
 def test_stamp_lod_keeps_an_object(tmp_path):
