@@ -10,6 +10,22 @@ design spec (internal).
 
 ### Fixed
 
+- **`harvest_live_votes.py` finds a live vote whose id the study already used.**
+  The plan read only public votes with an id above the study's highest, so a
+  live vote that reused an id the study held for a different vote (or took an
+  id below the max that the study never had) was neither harvested nor
+  reported: it stayed behind silently, and `vote_collisions` could never be
+  non-empty. The plan now reads every public vote, skips the ones the study
+  already holds unchanged, and reports a reused id as a collision, which
+  `--apply` refuses as before.
+- **`aprime_power.py` reports the ballots the simulated design casts.**
+  `ballots_at_that_n` was `n × 20.5`, the uncapped mean, while the simulation
+  caps each voter at 5% of the total: at n=40 it printed 820 ballots for a
+  design that casts about 639. It is now the expected capped total.
+- **`analyse_wave.py` prints the median ballot count.** For an even number of
+  voters it printed the upper-middle count (`[1, 2, 3, 100]` gave 3); it now
+  gives the mean of the two middle counts (2.5). Odd-sized cohorts are
+  unchanged.
 - **Three offline scripts read the right input and report failure on stderr.**
   `scripts/label_server.py --seed` naming a file that does not exist now stops
   with a usage error (exit 2) instead of warning and starting the labeler
