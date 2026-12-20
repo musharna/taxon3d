@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **Maintenance scripts honour `--help` and report failure in their exit code.**
+  `readme_stats.py`, `fetch_benchmarks.py`, `gen_og_image.py` and `render_gt.py`
+  never read their arguments, so `--help` (or any flag) ran the job: it
+  overwrote `docs/stats/readme.json` or the tracked `og-default.png`, downloaded
+  from RCSB, or re-baked every ground-truth GLB. They now print usage for
+  `--help` and refuse an unknown flag before touching anything.
+  `fetch_benchmarks.py` exited 0 when a download failed, and
+  `generate_blender.py` exited 0 when every ingest raised; both now exit 1 when
+  any item failed, so a cron job or an `&&` chain sees the failure.
 - **Image-to-3D jobs (`app/image3d.py`) no longer submit a paid job twice,
   overrun Tripo's timeout, or fail with a bare Python error on a malformed
   reply.** A fal, Replicate or NVS submit whose reply timed out after the

@@ -14,6 +14,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from datetime import date
@@ -50,6 +51,9 @@ def compute(db: Session) -> dict:
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     from app.database import SessionLocal
 
     with SessionLocal() as db:
