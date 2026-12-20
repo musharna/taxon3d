@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **An admin restore of a flagged output stays restored, and `/api/next` no longer
+  queries once per task.** A session that had already flagged an output could flag
+  it again (a stale tab) and re-hide it after an admin restored it: the repeat added
+  no flag but still counted the old one toward the threshold. Only a new session's
+  flag can hide an output now. Picking the ballot's task loaded each active task's
+  outputs and generators with separate queries; they now load in a fixed number of
+  queries, whatever the task count.
 - **Uploads are refused when they hold no atoms or point outside themselves.** An mmCIF/CIF
   whose `_atom_site` loop had no `ATOM`/`HETATM` rows was stored with `atoms: 0`; it is now a
   400, as an atomless PDB already was. A GLB or glTF whose texture image named an external URI

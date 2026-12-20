@@ -602,10 +602,6 @@ def _pairable_tasks(db, n_tasks: int):
     return cat.id, task_ids
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pick_task (every /api/next) lazy-loads task.outputs with one SELECT per active task",
-)
 def test_pick_task_does_not_query_per_active_task(db_session):
     db = db_session
     cat_s, tasks_s = _pairable_tasks(db, SMALL)
