@@ -188,11 +188,6 @@ def test_run_batch_api_names_the_request_when_its_verdict_is_unparseable(capsys)
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_vlm.run_batch_api counts an errored batch result but never reports which "
-    "request failed or why",
-)
 def test_run_batch_api_names_the_request_when_its_result_errored(capsys):
     import scripts.judge_vlm as jv
 
@@ -210,6 +205,30 @@ def test_run_batch_api_names_the_request_when_its_result_errored(capsys):
     stderr = capsys.readouterr().err
     assert cid in stderr
     assert "errored" in stderr
+
+
+def test_run_batch_api_reports_the_sdks_error_for_an_errored_result(capsys):
+    """The SDK's errored result wraps the API error in an ErrorResponse; the report names the
+    inner error's type and message, not the wrapper's repr."""
+    from anthropic.types import ErrorResponse, InvalidRequestError
+    from anthropic.types.messages import MessageBatchErroredResult
+
+    import scripts.judge_vlm as jv
+
+    db, item = _batch_world()
+    err = InvalidRequestError(type="invalid_request_error", message="image too large")
+    body = MessageBatchErroredResult(type="errored", error=ErrorResponse(type="error", error=err))
+    try:
+        res = jv.run_batch_api(
+            db, sheet_b64=lambda o, c: "QQ==", batches_client=_Batches(body), work=[item]
+        )
+    finally:
+        sdb.close_db(db)
+    cid = f"0123456789abcdef-{item['output_a_id']}-{item['output_b_id']}"
+    assert res == {"written": 0, "skipped": 0, "errors": 1}
+    assert capsys.readouterr().err == (
+        f"batch result error on {cid}: result errored: invalid_request_error: image too large\n"
+    )
 
 
 def _backup_main(monkeypatch, tmp_path, *, remote_size):

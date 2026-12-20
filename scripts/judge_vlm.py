@@ -270,6 +270,17 @@ def _transient_batch_errors() -> tuple:
     return (anthropic.APIConnectionError, anthropic.InternalServerError, anthropic.APITimeoutError)
 
 
+def _unknown_outcome_errors() -> tuple:
+    """SDK errors that leave unknown whether the server acted on the request: the connection
+    failed or timed out (APITimeoutError is an APIConnectionError) before any reply came, so the
+    request may have been received. Without the SDK installed, none of them can be raised."""
+    try:
+        import anthropic
+    except ImportError:
+        return ()
+    return (anthropic.APIConnectionError,)
+
+
 def submit_batch(
     batches_client,
     requests,
@@ -285,22 +296,26 @@ def submit_batch(
     bounds the wait (default 24h, the batch SLA). batches_client is client.messages.batches (or a
     fake in tests) — it needs create(requests=)/retrieve(id)/results(id). Each API step retries a
     transient error (`retryable`, default = network/5xx/timeout) with capped exponential backoff, so
-    one connection blip during the long poll doesn't abort a multi-hour run — the batch is created
-    once and only the poll/collect are re-attempted (no re-create, no double spend)."""
+    one connection blip during the long poll doesn't abort a multi-hour run. The create is the one
+    step that is not idempotent (each accepted create is a billed batch), so it is re-sent only
+    after an error that proves no batch was made: a timeout or connection error may come after the
+    server accepted it, and is raised instead of re-sent (no re-create, no double spend)."""
     if retryable is None:
         retryable = _transient_batch_errors()
 
-    def call(fn):
+    def call(fn, *, no_resend=()):
         for i in range(retry_attempts):
             try:
                 return fn()
-            except retryable:  # noqa: PERF203 — retry loop, not hot path
-                if i == retry_attempts - 1:
+            except retryable as e:  # noqa: PERF203 — retry loop, not hot path
+                if i == retry_attempts - 1 or isinstance(e, no_resend):
                     raise
                 sleep_fn(min(2.0 * 2**i, 60.0))
         raise ValueError("retry_attempts must be >= 1")
 
-    batch = call(lambda: batches_client.create(requests=requests))
+    batch = call(
+        lambda: batches_client.create(requests=requests), no_resend=_unknown_outcome_errors()
+    )
     for _ in range(max_polls):
         if call(lambda: batches_client.retrieve(batch.id).processing_status) == "ended":
             break
@@ -317,6 +332,20 @@ def _chunks(seq, size):
         raise ValueError(f"chunk_size must be >= 1, got {size}")
     for i in range(0, len(seq), size):
         yield seq[i : i + size]
+
+
+def _unsucceeded_reason(body) -> str:
+    """Why a batch result carries no verdict: no result at all, or its type (errored / canceled /
+    expired) plus, for an errored one, the API's error. The SDK wraps that error in an
+    ErrorResponse (`body.error.error`), so one level is unwrapped when present."""
+    if body is None:
+        return "no result returned for this request"
+    kind = getattr(body, "type", None)
+    err = getattr(body, "error", None)
+    if err is None:
+        return f"result {kind}"
+    err = getattr(err, "error", err)
+    return f"result {kind}: {getattr(err, 'type', '?')}: {getattr(err, 'message', err)}"
 
 
 def run_batch_api(
@@ -382,6 +411,7 @@ def run_batch_api(
             body = results.get(cid)
             if body is None or getattr(body, "type", None) != "succeeded":
                 errors += 1
+                print(f"batch result error on {cid}: {_unsucceeded_reason(body)}", file=sys.stderr)
                 continue
             try:
                 winner, rationale = judge.parse_verdict(body.message)
