@@ -51,7 +51,13 @@ def main() -> int:
             try:
                 meta = json.loads(o.meta_json) if o.meta_json else {}
             except (ValueError, TypeError):
-                meta = {}
+                meta = None
+            if not isinstance(meta, dict):
+                # Unreadable is not empty: writing the flag over it would erase the row's
+                # provenance (sha256, input_image), so the row is reported and left as it is.
+                print(f"  error id={o.id} {o.asset_path}: meta_json is not a JSON object")
+                errors += 1
+                continue
             had = bool(meta.get("untextured"))
             if geo == had:
                 continue  # already correct
@@ -68,8 +74,8 @@ def main() -> int:
             db.commit()
     finally:
         db.close()
-    verb = "would flag" if args.dry_run else "flagged"
-    print(f"done: {verb} {flagged}, cleared {cleared}, errors {errors}")
+    flag, clear = ("would flag", "would clear") if args.dry_run else ("flagged", "cleared")
+    print(f"done: {flag} {flagged}, {clear} {cleared}, errors {errors}")
     return 0
 
 

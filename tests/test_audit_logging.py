@@ -178,10 +178,6 @@ def test_successful_login_logs_no_token_code_or_session(monkeypatch, caplog):
         assert leaked not in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main.auth_callback swallows AuthError with no log: a broken OAuth exchange is invisible",
-)
 def test_failed_token_exchange_is_logged_without_the_client_secret(monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
 
@@ -207,14 +203,61 @@ def test_failed_token_exchange_is_logged_without_the_client_secret(monkeypatch, 
     assert len(hits) == 1
 
 
+_REFRESH = "hf_refresh-TOKEN-8842"
+_EMAIL = "dana.audit@example.org"
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        # A malformed token response: no access_token, but another token-shaped field.
+        pytest.param("token", id="token-response"),
+        # A malformed userinfo: no `sub`, but the user's email and name.
+        pytest.param("userinfo", id="userinfo-response"),
+    ],
+)
+def test_a_malformed_provider_response_is_logged_without_its_payload(monkeypatch, caplog, stage):
+    """The real exchange_code / fetch_userinfo, driven through /auth/callback: the failure is
+    logged, and nothing the provider returned in its body reaches the log."""
+    caplog.set_level(logging.DEBUG)
+    real_exchange, real_userinfo = auth.exchange_code, auth.fetch_userinfo
+    token_body = (
+        {"refresh_token": _REFRESH, "token_type": "bearer"}
+        if stage == "token"
+        else {"access_token": "hf-access-token-XYZ", "token_type": "bearer"}
+    )
+    monkeypatch.setattr(
+        auth,
+        "exchange_code",
+        lambda code, ru, **k: real_exchange(code, ru, _post=lambda url, data: token_body),
+    )
+    monkeypatch.setattr(
+        auth,
+        "fetch_userinfo",
+        lambda tok, **k: real_userinfo(
+            tok, _get=lambda url, t: {"email": _EMAIL, "name": "Dana Audit"}
+        ),
+    )
+    c, state = _login_client(monkeypatch)
+    r = c.get(f"/auth/callback?code=oauth-code-123&state={state}", follow_redirects=False)
+
+    # Positive control: the login fails as before, and the operator sees a warning for it.
+    assert r.status_code == 302 and r.headers["location"] == "/?login=error"
+    warned = [
+        rec
+        for rec in caplog.records
+        if rec.name.startswith("app") and rec.levelno >= logging.WARNING
+    ]
+    assert len(warned) == 1
+    assert ("access_token" if stage == "token" else "sub") in warned[0].getMessage()
+    text = _all_text(caplog)
+    for leaked in (_REFRESH, _EMAIL, "Dana Audit", "hf-access-token-XYZ", SECRET, "oauth-code-123"):
+        assert leaked not in text
+
+
 # --------------------------------------------------------------------------- captcha
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.verify_captcha swallows a siteverify failure with no log; every voter is "
-    "refused silently",
-)
 def test_captcha_siteverify_failure_is_logged_without_secret_or_token(monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     monkeypatch.setattr(config, "REQUIRE_CAPTCHA", True)
@@ -265,11 +308,6 @@ def test_write_target_banner_redacts_the_userinfo_password(monkeypatch, capsys):
     assert out.err == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dbguard.redact_url leaves a ?password= query parameter (which SQLAlchemy sends to "
-    "the driver) in clear",
-)
 def test_redact_url_masks_a_password_given_as_a_query_parameter():
     query_form = f"postgresql+psycopg2://arena@db.internal/study?password={SECRET}&sslmode=require"
     # The oracle: SQLAlchemy hands the query parameter to psycopg2 as the connection password.
@@ -326,7 +364,7 @@ def test_model_script_stderr_cannot_carry_connection_secrets(monkeypatch, tmp_pa
     monkeypatch.setenv("BIO3D_REDIS_URL", f"redis://default:{SECRET}-redis@cache.internal:6379")
     monkeypatch.setenv("AUDIT_PLAIN_VAR", "plain-value-kept")
 
-    def _fake_run(cmd, *, env, cwd, capture_output, text, encoding, errors, timeout):
+    def _fake_run(cmd, *, env, **_kw):
         # Only the variables under test: run_bpy keeps the last 4000 characters of stderr, and
         # the host's own environment would push these out of that window.
         prefixes = ("BIO3D_", "OPENROUTER_", "AUDIT_")
@@ -367,7 +405,7 @@ def test_openrouter_failure_message_carries_no_api_key():
             commission.openrouter_complete(
                 client.post, "m/x", "p", api_key="sk-or-AUDIT", sleep_fn=lambda _s: None
             )
-    assert seen == ["Bearer sk-or-AUDIT"] * 4  # one good call, then three tries
+    assert seen == ["Bearer sk-or-AUDIT"] * 2  # one good call, then one try: a 401 is not retried
     msg = str(ei.value)
     assert msg.startswith("Client error '401 Unauthorized' for url ")
     assert "sk-or-AUDIT" not in msg

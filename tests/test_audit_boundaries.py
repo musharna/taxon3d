@@ -456,10 +456,6 @@ def test_indexnow_key_shorter_than_eight_is_refused():
     raise AssertionError("a 7-character key was accepted")
 
 
-@bug(
-    "an empty 2xx body raises JSONDecodeError, not the documented ScorerError",
-    raises=json.JSONDecodeError,
-)
 def test_recon_scorer_empty_success_body_is_a_scorer_error(monkeypatch):
     from app import recon_client
 
@@ -569,7 +565,6 @@ def test_gold_rate_nan_is_refused_or_finite():
     assert math.isfinite(got["GOLD_RATE"]) and 0.0 <= got["GOLD_RATE"] <= 1.0, got["GOLD_RATE"]
 
 
-@bug("BIO3D_REQUIRE_CAPTCHA='true\\n' is not stripped and reads as False: captcha fails open")
 def test_require_captcha_tolerates_a_trailing_newline():
     keys = {"BIO3D_CAPTCHA_SITE_KEY": "0x-site", "BIO3D_CAPTCHA_SECRET": "sek"}
     on = _reload_config_with({**keys, "BIO3D_REQUIRE_CAPTCHA": "true"})

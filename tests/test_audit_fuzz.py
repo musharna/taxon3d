@@ -168,24 +168,9 @@ def test_an_admin_route_refuses_an_id_past_the_integer_column_with_a_422():
     ]
 
 
-_UNBOUNDED = pytest.mark.xfail(
-    strict=True,
-    reason="an integer id >= 2**63 reaches db.get unchecked; SQLite raises OverflowError -> 500",
-)
-# Routes that still hand an out-of-range id to db.get. vote, kvote, media and media_lod now
-# answer it as unknown (app/routes/vote.py `_get_by_request_id`), and api_outputs does too
-# (app/ingest.py `_id_fits`), so those run as ordinary regression tests.
-_STILL_UNBOUNDED = {"submit", "trait"}
-
-
-@pytest.mark.parametrize(
-    "route",
-    [
-        pytest.param(r, marks=_UNBOUNDED) if r in _STILL_UNBOUNDED else r
-        for r in sorted(_NOT_FOUND)
-        if r != "admin_hide"
-    ],
-)
+# vote, kvote, media and media_lod answer an out-of-range id as unknown (app/routes/vote.py
+# `_get_by_request_id`), and api_outputs, submit and trait do too (app/ingest.py `_id_fits`).
+@pytest.mark.parametrize("route", [r for r in sorted(_NOT_FOUND) if r != "admin_hide"])
 def test_an_id_past_the_integer_column_is_a_client_error_not_a_500(route):
     r = _send(route, _TOO_BIG)
     assert r.status_code < 500, f"{route}: {r.status_code} {r.text[:200]}"
@@ -491,11 +476,11 @@ def test_tripo_envelope_answers_its_data_or_raises_image3derror(body):
     try:
         data = image3d._ok(resp)
     except Image3DError as e:
+        if body.get("code") == 0 and "data" not in body:
+            assert str(e) == "tripo: success envelope has no data"
+            return
         assert body.get("code") != 0
         assert str(e) == f"tripo error {body.get('code')}: {body.get('message')}"
-        return
-    except KeyError:
-        assert body.get("code") == 0 and "data" not in body
         return
     assert body.get("code") == 0 and data == body["data"]
 
@@ -518,11 +503,6 @@ def test_fal_poll_without_a_response_url_is_an_image3derror():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the fal, Replicate and NVS pollers call .lower() on the body's status, so a null "
-    "status raises AttributeError (generate_* already reads a None status as pending)",
-)
 @pytest.mark.parametrize(
     "poll", [_poll_fal, _poll_replicate, _poll_nvs], ids=["fal", "replicate", "nvs"]
 )
@@ -594,11 +574,6 @@ def test_a_sheet_detiles_into_exactly_n_views_of_one_tile_each(cols, rows, n_vie
     assert {Image.open(io.BytesIO(v)).size for v in views} == {(8, 6)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_normalize_views lets PIL's UnidentifiedImageError escape for a single provider "
-    "output that is not an image, where every other bad NVS output is an Image3DError",
-)
 def test_an_undecodable_sheet_is_an_image3derror():
     with pytest.raises(Image3DError):
         image3d._normalize_views([b"<html>Service Unavailable</html>"], 6, (2, 3))

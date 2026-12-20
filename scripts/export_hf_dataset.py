@@ -13,12 +13,13 @@ import json
 import shutil
 import sys
 from dataclasses import dataclass
+from datetime import UTC
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import select  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from sqlalchemy.orm import Session, aliased  # noqa: E402
 
 from app import admissibility  # noqa: E402
 from app import config  # noqa: E402
@@ -96,7 +97,13 @@ class ExportAccounting:
 
 
 def _iso(value):
-    return value.isoformat() if value is not None else None
+    """ISO 8601 with its UTC offset named. The DateTime columns hold naive UTC (`_utcnow`), and a
+    naive string reads as the CONSUMER's local time, hours off for anyone outside UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
 
 
 def _drop_hidden(db: Session, inc: IncludeSet) -> None:
@@ -366,25 +373,32 @@ def build_tables(db: Session, inc: IncludeSet) -> dict[str, list[dict]]:
     # from the published ranking, and a fourth predicate added there reaches this table too.
     # `voter` is `dataset.voter_pseudonym`, the same derivation the site's export uses, so the two
     # can be joined; the raw session id is the voter's credential and never leaves the server.
-    side_meta: dict[int, tuple[str, str | None]] = {}
-
-    def _side(oid: int) -> tuple[str, str | None]:
-        if oid not in side_meta:
-            o = db.get(ModelOutput, oid)
-            side_meta[oid] = (db.get(Generator, o.generator_id).slug, o.license)
-        return side_meta[oid]
-
+    # Each side's output and generator are INNER-joined, so a vote whose output or generator row
+    # is gone (a database written with foreign keys off) is skipped as dangling, as every board
+    # skips it, instead of being looked up after the fact and read off a None.
+    out_a, out_b = aliased(ModelOutput), aliased(ModelOutput)
+    gen_a, gen_b = aliased(Generator), aliased(Generator)
     preferences: list[dict] = []
     pref_rows = db.execute(
-        select(Comparison, Vote, VoterSession)
+        select(
+            Comparison,
+            Vote,
+            VoterSession,
+            gen_a.slug,
+            out_a.license,
+            gen_b.slug,
+            out_b.license,
+        )
         .join(Vote, Vote.comparison_id == Comparison.id)
+        .join(out_a, out_a.id == Comparison.output_a_id)
+        .join(gen_a, gen_a.id == out_a.generator_id)
+        .join(out_b, out_b.id == Comparison.output_b_id)
+        .join(gen_b, gen_b.id == out_b.generator_id)
         .outerjoin(VoterSession, VoterSession.session_id == Vote.session_id)
         .where(*service._published_vote_filters())
         .order_by(Vote.id)
     ).all()
-    for c, v, vs in pref_rows:
-        a_slug, a_lic = _side(c.output_a_id)
-        b_slug, b_lic = _side(c.output_b_id)
+    for c, v, vs, a_slug, a_lic, b_slug, b_lic in pref_rows:
         preferences.append(
             {
                 "output_a_id": c.output_a_id,

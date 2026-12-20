@@ -109,7 +109,13 @@ def _parse(response) -> dict:
             and getattr(block, "name", "") == "record_admissibility"
         ):
             inp = tool_input(block, "record_admissibility")
-            verdict = inp.get("verdict", "uncertain")
+            verdict = inp.get("verdict")
+            # `verdict` is the tool's required answer. Defaulting an absent or null one to
+            # "uncertain" (which admits) stored an empty or truncated call as
+            # evaluated-and-admitted, and the output was never scored again; with no verdict it
+            # is this output's error, and the next run asks again.
+            if verdict is None:
+                raise ValueError("record_admissibility: 'verdict' is missing")
             # An array or object is no code at all, and verdict_from_code's set lookup crashed on
             # it with a bare "unhashable type". A scalar that is not a code still falls through
             # to admit there (precision-first).

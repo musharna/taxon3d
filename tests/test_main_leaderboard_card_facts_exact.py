@@ -19,13 +19,15 @@ def calls(monkeypatch):
 
     def rows(db, *args):
         log.append(("rows", db, args))
+        # Every row has played (n_games > 0), as a ranked board row does: an unrated entrant is
+        # not counted as a ranked model (tests/test_audit_golden.py pins that case).
         return [
-            {"paradigm": "image_recon"},
-            {"paradigm": "image_recon"},
-            {"paradigm": "agentic"},
-            {"paradigm": ""},  # un-backfilled: a row, but not a method
-            {"paradigm": None},
-            {},  # no paradigm key at all
+            {"paradigm": "image_recon", "n_games": 1},
+            {"paradigm": "image_recon", "n_games": 1},
+            {"paradigm": "agentic", "n_games": 1},
+            {"paradigm": "", "n_games": 1},  # un-backfilled: a row, but not a method
+            {"paradigm": None, "n_games": 1},
+            {"n_games": 1},  # no paradigm key at all
         ]
 
     def total_votes(db):

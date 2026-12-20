@@ -10,6 +10,7 @@ Usage: .venv/bin/python scripts/fetch_benchmarks.py
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import urllib.request
@@ -41,9 +42,13 @@ def _fetch(url: str, dest: Path) -> bool:
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     ASSETS.mkdir(parents=True, exist_ok=True)
     manifest = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else []
     have = {e["file"] for e in manifest}
+    failed = 0
     for pdb_id, category, title, prompt in PDB_SOURCES:
         rel = f"assets/{pdb_id.lower()}.pdb"
         if rel in have:
@@ -67,9 +72,11 @@ def main() -> int:
                 }
             )
             print(f"  + {pdb_id}")
+        else:
+            failed += 1
     MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"manifest now has {len(manifest)} entries")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

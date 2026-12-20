@@ -10,6 +10,7 @@ so the scipy dependency here never loads at request time.
 from __future__ import annotations
 
 import json
+import math
 import struct
 
 import numpy as np
@@ -19,6 +20,7 @@ from .gltf_shape import document, primitives
 from .gltf_shape import is_count as _is_count
 from .gltf_shape import items as _items
 from .gltf_shape import need as _need
+from .gltf_shape import obj as _obj
 
 # glTF componentType -> numpy dtype; accessor type -> component count.
 _CT = {
@@ -124,26 +126,134 @@ def points_arrays(data: bytes) -> np.ndarray:
     return np.concatenate(out, 0)
 
 
-def mesh_arrays(data: bytes) -> tuple[np.ndarray, np.ndarray]:
-    """(positions, triangles) of a triangle-mode GLB (a reconstruction mesh)."""
-    js, binb = _parse_glb(data)
-    positions, tris, base = [], [], 0
-    for pr in _meshes(js):
-        if pr.get("mode", 4) != 4 or "POSITION" not in pr.get("attributes", {}):
-            continue
-        P = _positions(js, binb, pr["attributes"]["POSITION"])
-        if "indices" in pr:
-            idx = _accessor(js, binb, pr["indices"]).astype(int).ravel()
-        else:
-            idx = np.arange(len(P))
-        _need(
-            idx.size == 0 or (idx.min() >= 0 and idx.max() < len(P)),
-            "triangle index outside its primitive's POSITION accessor",
+def _is_real(x) -> bool:
+    """A finite JSON number (not a bool, not an int past float's range)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:
+        return False
+
+
+def _numbers(node: dict, key: str, n: int, where: str) -> np.ndarray | None:
+    if key not in node:
+        return None
+    v = node[key]
+    _need(
+        isinstance(v, list) and len(v) == n and all(_is_real(x) for x in v),
+        f"{where}.{key} is not {n} finite numbers",
+    )
+    return np.array(v, dtype=np.float64)
+
+
+def _local_matrix(node: dict, where: str) -> np.ndarray:
+    """A node's 4x4 local transform: its column-major `matrix`, or T * R * S."""
+    m = _numbers(node, "matrix", 16, where)
+    if m is not None:
+        return m.reshape(4, 4).T
+    out = np.eye(4)
+    s = _numbers(node, "scale", 3, where)
+    if s is not None:
+        out[:3, :3] = np.diag(s)
+    r = _numbers(node, "rotation", 4, where)
+    if r is not None:
+        x, y, z, w = r
+        rot = np.array(
+            [
+                [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+            ]
         )
-        _need(idx.size % 3 == 0, f"{idx.size} triangle indices is not a multiple of 3")
-        positions.append(P)
-        tris.append(idx.reshape(-1, 3) + base)
-        base += len(P)
+        out[:3, :3] = rot @ out[:3, :3]
+    t = _numbers(node, "translation", 3, where)
+    if t is not None:
+        out[:3, 3] = t
+    return out
+
+
+def _mesh_instances(js: dict) -> list[tuple[int, np.ndarray]]:
+    """(mesh index, 4x4 world transform) for every place the scene puts a mesh, in
+    depth-first node order. The scene is `scene` (default 0) of `scenes`, or, with no
+    scenes, every node no other node holds as a child. A document with no nodes has no
+    scene graph to place its meshes, so each mesh is read once, as defined."""
+    meshes = _items(js, "meshes", dict, "glTF")
+    nodes = _items(js, "nodes", dict, "glTF")
+    if not nodes:
+        return [(i, np.eye(4)) for i in range(len(meshes))]
+    kids = [
+        [
+            _index(c, nodes, f"nodes[{i}].children[{k}]")
+            for k, c in enumerate(_items(n, "children", object, f"nodes[{i}]"))
+        ]
+        for i, n in enumerate(nodes)
+    ]
+    # glTF's nodes form a forest: one parent at most, no cycles. Check the whole graph here,
+    # not only what the walk below reaches: a cycle holds each of its nodes as a child, so no
+    # walk from a root ever enters it, and its meshes would be dropped without a word.
+    parent: dict[int, int] = {}
+    for i, cs in enumerate(kids):
+        for c in cs:
+            if c in parent:
+                _need(False, f"nodes[{c}] is a child of nodes[{parent[c]}] and nodes[{i}]")
+            parent[c] = i
+    reached, todo = set(), [i for i in range(len(nodes)) if i not in parent]
+    while todo:
+        i = todo.pop()
+        reached.add(i)
+        todo.extend(kids[i])
+    loop = [i for i in range(len(nodes)) if i not in reached]
+    _need(not loop, f"nodes {loop} lie on a cycle; glTF nodes form a tree")
+    scenes = _items(js, "scenes", dict, "glTF")
+    if scenes:
+        si = _index(js.get("scene", 0), scenes, "scene")
+        roots = [
+            _index(r, nodes, f"scenes[{si}].nodes[{k}]")
+            for k, r in enumerate(_items(scenes[si], "nodes", object, f"scenes[{si}]"))
+        ]
+    else:
+        roots = [i for i in range(len(nodes)) if i not in parent]
+    out, seen = [], set()
+    stack = [(r, np.eye(4)) for r in reversed(roots)]
+    while stack:
+        i, parent = stack.pop()
+        _need(i not in seen, f"nodes[{i}] is reached twice; glTF nodes form a tree")
+        seen.add(i)
+        world = parent @ _local_matrix(nodes[i], f"nodes[{i}]")
+        if "mesh" in nodes[i]:
+            out.append((_index(nodes[i]["mesh"], meshes, f"nodes[{i}].mesh"), world))
+        stack.extend((c, world) for c in reversed(kids[i]))
+    return out
+
+
+def mesh_arrays(data: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """(positions, triangles) of a triangle-mode GLB (a reconstruction mesh), in scene
+    space: each mesh a node places is read once per placement, through that node's world
+    transform (see `_mesh_instances`)."""
+    js, binb = _parse_glb(data)
+    meshes = _items(js, "meshes", dict, "glTF")
+    positions, tris, base = [], [], 0
+    for mi, world in _mesh_instances(js):
+        for pi, pr in enumerate(_items(meshes[mi], "primitives", dict, f"meshes[{mi}]")):
+            attrs = _obj(pr, "attributes", f"meshes[{mi}].primitives[{pi}]")
+            if pr.get("mode", 4) != 4 or "POSITION" not in attrs:
+                continue
+            P = _positions(js, binb, attrs["POSITION"])
+            if "indices" in pr:
+                idx = _accessor(js, binb, pr["indices"]).astype(int).ravel()
+            else:
+                idx = np.arange(len(P))
+            _need(
+                idx.size == 0 or (idx.min() >= 0 and idx.max() < len(P)),
+                "triangle index outside its primitive's POSITION accessor",
+            )
+            _need(idx.size % 3 == 0, f"{idx.size} triangle indices is not a multiple of 3")
+            if not np.array_equal(world, np.eye(4)):
+                P = P @ world[:3, :3].T + world[:3, 3]
+            positions.append(P)
+            tris.append(idx.reshape(-1, 3) + base)
+            base += len(P)
     if not positions:
         raise ValueError("no triangle primitives in GLB")
     return np.concatenate(positions, 0), np.concatenate(tris, 0)

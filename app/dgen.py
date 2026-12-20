@@ -123,15 +123,18 @@ def score_glb(
 
 def ingest_best(
     db, *, model_id: str, task_id: int, glb_src, best_score: dict, best_iter, asset_dir
-) -> int:
+) -> int | None:
     """Promote the best round: copy its GLB, create a votable ModelOutput(source='commissioned')
     under the '<model>-dgen' generator, persist a TraitVerdict per trait result + a Completeness
     row (so it flows through the existing /procedural board with no board change), and mark the
     iteration. Caller commits. Returns the new output id.
 
     The rubric is looked up FIRST, so a task without one is refused before a GLB is copied or an
-    output is flushed. The GLB is named per D-Gen run: a second run of the same model on the same
-    task promotes a second output, and must not overwrite the file the first one serves."""
+    output is flushed. The arena holds one entrant per (task, generator), as in
+    commission.ingest_attempt: a later D-Gen run of the same model on a task that already has its
+    entrant marks its best round but leaves the arena alone (no second entrant, no GLB copied over
+    the mesh earlier votes were cast on) and returns None. The round's own scores stay on its
+    DGenIteration row."""
     import json
     import shutil
     from pathlib import Path
@@ -148,6 +151,9 @@ def ingest_best(
         )
 
     gen = get_or_create_generator(db, f"{model_id}-dgen")  # born procedural_llm; see the helper
+    if db.query(ModelOutput.id).filter_by(task_id=task_id, generator_id=gen.id).first() is not None:
+        best_iter.is_best = True
+        return None
     rel = Path("dgen") / f"{gen.slug}_{task_id}_run{best_iter.run_id}.glb"
     dst = Path(asset_dir) / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -245,7 +251,7 @@ def refine_loop(
     round never stops the loop); persist a DGenIteration per round; promote the best via ingest_best."""
     from pathlib import Path
 
-    from app.commission import extract_script
+    from app.commission import HarnessError, _is_account_failure, extract_script
     from app.models import DGenIteration
 
     tmp_dir = Path(asset_dir) / "dgen_tmp"
@@ -271,7 +277,17 @@ def refine_loop(
 
         try:
             script = extract_script(complete_fn(model_id, prompt_text))
+        except HarnessError:
+            raise  # ours, never the model's round
         except Exception as e:  # noqa: BLE001 — dispatch failure recorded, loop continues
+            # Our account failing (401/402/403) is a STOP, as in commission.run_batch: recorded,
+            # it would be the model's error round, fed back as "fix this error", and the taxon
+            # skipped as done on resume.
+            if _is_account_failure(e):
+                raise HarnessError(
+                    f"account failure calling {model_id!r}: {e}. This is OUR account, not the "
+                    "model; fix credentials / top up and resume the run."
+                ) from e
             script = ""
             run = {"status": "error", "stderr": f"dispatch: {e}", "glb_path": None}
         else:

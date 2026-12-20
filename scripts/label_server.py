@@ -85,7 +85,9 @@ def merge_seed(store: dict, seed_csv, rows) -> int:
     added. A non-blank but out-of-vocab verdict is a loud error, not a silent drop."""
     valid_keys = {(r["output_id"], r["trait_key"]) for r in rows}
     added = 0
-    with open(seed_csv, newline="") as f:
+    # utf-8-sig: the seed is typically a desktop copy, and a spreadsheet save prefixes a BOM
+    # that would otherwise glue onto the first header ("\ufeffoutput_id").
+    with open(seed_csv, newline="", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             v = (r.get("human_verdict") or "").strip().lower()
             if not v:
@@ -416,16 +418,18 @@ def main(argv=None):
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
+    # An explicitly named seed that is not there (a typo) must stop the run: serving anyway
+    # means re-labeling every row the seed held, with only a warning scrolled past.
+    if args.seed and not Path(args.seed).exists():
+        p.error(f"--seed {args.seed} does not exist; nothing seeded")
 
     rows = load_sample(args.sample)
     store = load_store(args.store)
-    if args.seed and Path(args.seed).exists():
+    if args.seed:
         added = merge_seed(store, args.seed, rows)
         if added:
             write_store(args.store, rows, store)
         print(f"seeded {added} prior verdicts from {args.seed}")
-    elif args.seed:
-        print(f"WARNING: --seed {args.seed} does not exist; nothing seeded", file=sys.stderr)
     pr = progress(rows, store)
     print(f"loaded {len(rows)} rows; {pr['labeled']} already labeled")
     print(f"open http://{args.host}:{args.port}  (store → {args.store})")

@@ -11,7 +11,7 @@ import random
 from collections import defaultdict
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import aliased, Session
+from sqlalchemy.orm import aliased, selectinload, Session
 
 from .models import GoldPair, ModelOutput, Task
 
@@ -99,7 +99,13 @@ def pick_task(
     kingdom bucket uses `category_ids`). An EMPTY set means the kingdom has zero mapped
     categories, so no task is eligible (returns None), not 'all tasks'."""
     voted = voted_pairs or set()
-    stmt = select(Task).where(Task.active.is_(True))
+    # Eager-load what is_candidate reads (outputs, each output's generator paradigm): a lazy
+    # task.outputs costs one SELECT per active task on every /api/next.
+    stmt = (
+        select(Task)
+        .where(Task.active.is_(True))
+        .options(selectinload(Task.outputs).selectinload(ModelOutput.generator))
+    )
     if category_ids is not None:
         stmt = stmt.where(Task.category_id.in_(category_ids))
     elif category_id is not None:

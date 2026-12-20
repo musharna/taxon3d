@@ -11,7 +11,30 @@ import httpx
 
 
 class ScorerError(Exception):
-    """Raised when the recon-scoring service is unreachable or returns non-2xx."""
+    """Raised when the recon-scoring service is unreachable, returns non-2xx, or answers 2xx
+    with a body that is not JSON (a proxy's HTML error page, an empty body)."""
+
+
+def _call(label: str, base_url: str, path: str, **kwargs) -> dict:
+    """POST `base_url + path` and return the decoded JSON answer, or raise ScorerError.
+
+    A `user:password@` in `base_url` is sent as Basic auth (the header httpx would build from
+    the URL itself), not as part of the request URL: that URL is printed whole, in this error
+    text and in httpx's own `for url '...'`, and score_and_store stores the text in
+    Metric.detail, a column the public bundle ships. Decoding the answer is part of the call,
+    so a 2xx that is not JSON is a ScorerError like any other failure of the service.
+    """
+    url = httpx.URL(base_url)
+    auth = None
+    if url.username or url.password:
+        auth = httpx.BasicAuth(url.username, url.password)
+        base_url = str(url.copy_with(userinfo=b""))
+    try:
+        resp = httpx.post(f"{base_url}{path}", auth=auth, **kwargs)
+        resp.raise_for_status()
+        return resp.json()
+    except (httpx.HTTPError, ValueError) as e:  # ValueError: JSONDecodeError, UnicodeDecodeError
+        raise ScorerError(f"{label} at {base_url}: {e}") from e
 
 
 def score_output(
@@ -39,17 +62,14 @@ def score_output(
     }
     if scale_cm is not None:
         params["scale_cm"] = scale_cm
-    try:
-        resp = httpx.post(
-            f"{base_url}/score",
-            params=params,
-            content=glb_bytes,  # raw GLB in the body, NOT multipart
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()
-    except httpx.HTTPError as e:
-        raise ScorerError(f"recon scorer at {base_url}: {e}") from e
+    return _call(
+        "recon scorer",
+        base_url,
+        "/score",
+        params=params,
+        content=glb_bytes,  # raw GLB in the body, NOT multipart
+        timeout=timeout,
+    )
 
 
 def score_structure(
@@ -65,12 +85,8 @@ def score_structure(
     un-referenced species). `record` is the request body verbatim — a structure sidecar or a
     seed-PD record: `{"species": ..., "leaf_axis_count": ..., ...}`.
 
-    Mirrors `score_output`'s offline handling: any HTTP failure (unreachable/non-2xx) raises
-    ScorerError so the caller can store status='error' best-effort and never crash a batch.
+    Mirrors `score_output`'s offline handling: any failure (unreachable, non-2xx, a 2xx that is
+    not JSON) raises ScorerError so the caller can store status='error' best-effort and never
+    crash a batch.
     """
-    try:
-        resp = httpx.post(f"{base_url}/score_structure", json=record, timeout=timeout)
-        resp.raise_for_status()
-        return resp.json()
-    except httpx.HTTPError as e:
-        raise ScorerError(f"structure scorer at {base_url}: {e}") from e
+    return _call("structure scorer", base_url, "/score_structure", json=record, timeout=timeout)

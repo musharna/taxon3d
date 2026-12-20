@@ -169,10 +169,10 @@ def test_the_view_condition_reaches_the_judge_half():
         _cat, _task, g1, g2 = _seed(db)
         gen_ids = [g1.id, g2.id]
 
-        refit_boards.refit(db, view_condition="solo")
+        refit_boards.refit(db, view_condition="single")
 
         conditions = {r.view_condition for r in _judge_rows(db, gen_ids)}
-        assert conditions == {"solo"}, f"judge half ignored the view condition: {conditions}"
+        assert conditions == {"single"}, f"judge half ignored the view condition: {conditions}"
 
         _clear(db)
 

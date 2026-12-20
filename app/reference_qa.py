@@ -79,7 +79,7 @@ def recon_input_photo_ids(reference_dir: Path) -> set[str]:
     """
     ids: set[str] = set()
     for sidecar in sorted(Path(reference_dir).glob("*_ref*.json")):
-        text = sidecar.read_text()
+        text = sidecar.read_text(encoding="utf-8")
         try:
             meta = json.loads(text)
         except ValueError as e:

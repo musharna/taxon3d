@@ -423,3 +423,87 @@ def test_lod_route_positive_control_serves_the_companion(local_glb):
     assert r.status_code == 200 and r.content == b"glTF-lod"
     full = TestClient(app).get(f"/media/o/{local_glb}.glb")
     assert full.status_code == 200 and full.content == b"glTF-full"
+
+
+# ------------------------------------------- 6. fix wave 2026-12-19: missing blob, spent captcha
+
+
+class _BrokenRemote:
+    """Remote storage whose blob IS present but whose read fails (an outage, a permissions
+    error): unlike a missing blob, that is a real server error and must not become a 404."""
+
+    remote = True
+
+    def read(self, rel):
+        raise RuntimeError("storage is down")
+
+    def exists(self, rel):
+        return True
+
+
+def test_media_on_remote_storage_still_raises_a_failed_read_of_a_present_blob(monkeypatch):
+    with SessionLocal() as db:
+        _task, (o,) = _seed_task(db, 1)
+        db.commit()
+        oid = o.id
+    # positive control: a present blob that reads is served
+    monkeypatch.setattr(vote_mod, "storage", _FakeRemote(b"glTF-remote"))
+    assert TestClient(app).get(f"/media/o/{oid}.glb").content == b"glTF-remote"
+    monkeypatch.setattr(vote_mod, "storage", _BrokenRemote())
+    r = TestClient(app, raise_server_exceptions=False).get(f"/media/o/{oid}.glb")
+    assert r.status_code == 500
+
+
+def test_kvote_session_verified_on_a_refused_request_stays_verified_after_restart(monkeypatch):
+    """The /api/kvote twin of the /api/vote captcha test in test_audit_statemachine: a session
+    that passes the gate on a request refused afterwards (an unknown ballot) keeps its
+    verification once the in-process cache is gone, because its single-use token is spent."""
+    from app import integrity
+
+    monkeypatch.setattr(config, "REQUIRE_CAPTCHA", True)
+    monkeypatch.setattr(config, "CAPTCHA_SECRET", "test-secret")
+    live = {"tok-ok", "tok-refused"}
+
+    def verify(token, *, _post=None):
+        if token in live:
+            live.discard(token)
+            return True
+        return False
+
+    monkeypatch.setattr(integrity, "verify_captcha", verify)
+    integrity.reset_captcha_sessions()
+    try:
+        # positive control: verified on a kvote that commits -> a second ballot needs no token
+        client, sid = _client()
+        bid, ids = _seed_kballot(sid)
+        r = client.post(
+            "/api/kvote",
+            json={"ballot_id": bid, "best_output_id": ids[0]},
+            headers={"X-Captcha-Token": "tok-ok"},
+        )
+        assert r.status_code == 200, r.text
+        integrity.reset_captcha_sessions()  # restart
+        bid2, ids2 = _seed_kballot(sid)
+        r = client.post("/api/kvote", json={"ballot_id": bid2, "best_output_id": ids2[0]})
+        assert r.status_code == 200, r.text
+        # gate control: a fresh session with no live token is refused
+        other, _ = _client()
+        assert other.post("/api/kvote", json={"ballot_id": bid2}).status_code == 403
+
+        client, sid = _client()
+        bid, ids = _seed_kballot(sid)
+        r = client.post(
+            "/api/kvote",
+            json={"ballot_id": -1, "best_output_id": None},
+            headers={"X-Captcha-Token": "tok-refused"},
+        )
+        assert r.status_code == 404
+        integrity.reset_captcha_sessions()  # restart
+        r = client.post(
+            "/api/kvote",
+            json={"ballot_id": bid, "best_output_id": ids[0]},
+            headers={"X-Captcha-Token": "tok-refused"},
+        )
+        assert r.status_code == 200, r.text
+    finally:
+        integrity.reset_captcha_sessions()
