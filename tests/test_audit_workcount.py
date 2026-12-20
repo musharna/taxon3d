@@ -28,7 +28,6 @@ from __future__ import annotations
 import re
 import uuid
 
-import pytest
 from sqlalchemy import event, select
 
 from app import matchmaking, service
