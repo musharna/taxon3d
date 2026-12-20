@@ -336,11 +336,6 @@ def test_scorer_error_names_the_service_for_a_plain_url(monkeypatch):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_client puts base_url verbatim (userinfo included) into ScorerError, "
-    "so a credentialed BIO3D_RECON_SCORER_URL prints its password",
-)
 @pytest.mark.parametrize("fn", ["score_output", "score_structure"])
 def test_scorer_error_does_not_print_the_url_password(monkeypatch, fn):
     monkeypatch.setattr(
@@ -356,11 +351,6 @@ def test_scorer_error_does_not_print_the_url_password(monkeypatch, fn):
     assert SECRET not in msg
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="score_and_store writes the ScorerError text, password included, into "
-    "Metric.detail, a table export_public ships in the public bundle",
-)
 def test_metric_detail_does_not_store_the_scorer_password(monkeypatch):
     from scripts.export_public import EXPORT_MODELS
 
@@ -388,6 +378,35 @@ def test_metric_detail_does_not_store_the_scorer_password(monkeypatch):
         assert SECRET not in m.detail
     finally:
         sdb.close_db(db)
+
+
+@pytest.mark.parametrize("fn", ["score_output", "score_structure"])
+def test_a_credentialed_scorer_url_is_sent_as_basic_auth_not_in_the_url(monkeypatch, fn):
+    import base64
+
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"ok": 1})
+
+    def post(url, **kw):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+            return c.post(url, **kw)
+
+    monkeypatch.setattr(recon_client.httpx, "post", post)
+    if fn == "score_output":
+        got = recon_client.score_output(b"glb", "zea_mays", base_url=CRED_SCORER)
+    else:
+        got = recon_client.score_structure({"species": "zea_mays"}, base_url=CRED_SCORER)
+    # positive control: the call still reaches the host, authenticated, and returns the card
+    assert got == {"ok": 1}
+    assert seen[0].url.host == "scorer.internal"
+    assert seen[0].url.port == 8800
+    token = base64.b64encode(f"scorer:{SECRET}".encode()).decode()
+    assert seen[0].headers["Authorization"] == f"Basic {token}"
+    # the request URL (printed by httpx in its errors) carries no credential
+    assert SECRET not in str(seen[0].url)
 
 
 # --- database URL printed by verify_input_subjects --------------------------------------------

@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **The recon scorer client no longer leaks a scorer password and always fails as
+  `ScorerError`.** A `BIO3D_RECON_SCORER_URL` of the form `https://user:password@host`
+  printed its password in every scorer error, and `score_and_store` stored that text in
+  `Metric.detail`, a column the public export ships. The credential is now sent as Basic auth
+  (the same header as before) and kept out of the request URL, so no error text carries it.
+  A 2xx answer that is not JSON (a proxy's HTML page, an empty body) escaped as a bare
+  `JSONDecodeError` that stopped a batch; it is now a `ScorerError` naming the scorer.
 - **Mesh utilities keep the original backup, refuse an unknown up-axis and read
   meshes where the scene puts them.** A second `strip_named_geometry_from_glb` or
   `strip_scenery_from_glb` pass over the same file into the same `backup_dir`

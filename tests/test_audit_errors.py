@@ -754,11 +754,6 @@ def test_recon_client_wraps_an_http_error_in_scorer_error(monkeypatch):
     assert str(ei.value).startswith("recon scorer at http://scorer.test: Server error '502")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_client.score_output/score_structure let a non-JSON 200 escape as a bare "
-    "JSONDecodeError instead of ScorerError naming the scorer URL",
-)
 @pytest.mark.parametrize("fn", ["score_output", "score_structure"])
 def test_recon_client_wraps_a_non_json_200_in_scorer_error(monkeypatch, fn):
     from app import recon_client
