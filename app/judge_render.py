@@ -90,8 +90,7 @@ def _write_sheet(sheet_abs: Path, png: bytes, source_ns: int | None) -> None:
     """
     tmp = sheet_abs.with_name(f".{sheet_abs.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
-        with open(tmp, "xb") as f:
-            f.write(png)
+        tmp.write_bytes(png)
         if source_ns is not None:
             os.utime(tmp, ns=(source_ns, source_ns))
         os.replace(tmp, sheet_abs)

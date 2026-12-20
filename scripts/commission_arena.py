@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -83,6 +84,9 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=_count(1, "a positive number of seconds"), default=120)
     ap.add_argument(
         "--sandbox-prefix",
+        # Shell words, so a quoted wrapper path with a space stays one argv element; an
+        # unbalanced quote is a usage error here, before any LLM call is spent.
+        type=shlex.split,
         default="heavy-run",
         help=(
             "command prefix for the untrusted bpy subprocess; default 'heavy-run' (mem cap). "
@@ -163,7 +167,7 @@ def main(argv=None) -> int:
 
     import httpx
 
-    prefix = args.sandbox_prefix.split() or None
+    prefix = args.sandbox_prefix or None
     # Prove the sandbox runs Blender before spending a single LLM call: a wrapper that cannot
     # start would otherwise be recorded as every model failing the task (and feed pass@1).
     commission.preflight_sandbox(sandbox_prefix=prefix, blender_bin=args.blender_bin)

@@ -366,11 +366,6 @@ def test_label_merge_seed_plain_utf8_control(tmp_path):
     assert store == {(8, "fruit"): {"human_verdict": "absent", "note": "desk copy"}}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="label_server.merge_seed reads the desktop seed CSV without utf-8-sig: a BOM-prefixed "
-    "copy raises KeyError 'output_id'",
-)
 def test_label_merge_seed_accepts_a_utf8_bom(tmp_path):
     control: dict = {}
     plain = _write_text(tmp_path / "plain.csv", _seed_csv(""))
@@ -554,11 +549,6 @@ def test_stamp_lod_keeps_every_existing_meta_value():
     assert json.loads(empty["meta_json"]) == {"lod": True}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="export_public._stamp_lod reads unparseable meta_json as {} and writes back "
-    '{"lod": true}, silently discarding the row\'s stored provenance in the bundle',
-)
 def test_stamp_lod_refuses_unparseable_meta_instead_of_overwriting_it():
     ok = {"id": 4243, "meta_json": '{"sha256": "x"}'}
     _stamp_lod(ok)
@@ -568,11 +558,6 @@ def test_stamp_lod_refuses_unparseable_meta_instead_of_overwriting_it():
         _stamp_lod(row)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="export_public._stamp_lod crashes with a bare TypeError naming no row when "
-    "meta_json is a JSON array or string",
-)
 @pytest.mark.parametrize("meta_json", ["[1]", '"x"'])
 def test_stamp_lod_names_the_row_when_meta_is_not_an_object(meta_json):
     ok = {"id": 4243, "meta_json": "{}"}

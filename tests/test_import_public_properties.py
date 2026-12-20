@@ -47,6 +47,9 @@ class _Mem:
     def size(self, rel):
         return len(self.objects[rel]) if rel in self.objects else None
 
+    def read(self, rel):
+        return self.objects[rel]
+
     def save(self, rel, data):
         self.puts.append(rel)
         self.objects[rel] = data

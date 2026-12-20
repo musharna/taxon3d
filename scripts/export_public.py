@@ -381,15 +381,24 @@ def _stamp_lod(row: dict) -> None:
     a Postgres instance that is migrated by nothing but this pipeline, and `meta_json` already
     makes that trip. A column would need a migration on an instance whose schema is only ever
     created fresh, which is how the id-sequence desync (PR #107) got in.
+
+    Only an absent meta reads as empty. Text that is not JSON, or JSON that is not an object
+    (`[1]`, `5`, `"x"`, `null`), is refused naming the row: reading it as `{}` would write
+    `{"lod": true}` over the provenance stored there, and indexing it raised a bare TypeError.
     """
+    raw = row.get("meta_json")
     try:
-        meta = json.loads(row.get("meta_json") or "{}") or {}
-    except (ValueError, TypeError):
-        meta = {}
-    # Valid JSON that is not an object (`[1]`, `5`, `"x"`, `true`) is no more a provenance bag than
-    # unparseable text is, and indexing it raised TypeError mid-export.
+        meta = json.loads(raw or "{}")
+    except ValueError as e:
+        raise ValueError(
+            f"output {row.get('id')}: meta_json {raw!r} is not valid JSON ({e}); "
+            "refusing to stamp the LOD flag over it"
+        ) from e
     if not isinstance(meta, dict):
-        meta = {}
+        raise ValueError(
+            f"output {row.get('id')}: meta_json {raw!r} is not a JSON object; "
+            "refusing to stamp the LOD flag over it"
+        )
     meta["lod"] = True
     row["meta_json"] = json.dumps(meta)
 

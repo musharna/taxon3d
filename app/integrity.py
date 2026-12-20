@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import json as _json
+import logging
 import random
 import threading
 import time
@@ -23,6 +24,8 @@ from sqlalchemy.orm import Session
 
 from . import config
 from .models import Comparison, GoldPair, KBallot, VoterSession, Vote
+
+log = logging.getLogger(__name__)
 
 
 class InMemoryRateLimiter:
@@ -163,13 +166,22 @@ def verify_captcha(token: str | None, *, _post=_post_form) -> bool:
     """
     if not config.REQUIRE_CAPTCHA:
         return True
+    # An unknown provider is a configuration error, not a reason to send this provider's secret
+    # to a different provider's endpoint, where every token is then refused.
+    url = _SITEVERIFY.get(config.CAPTCHA_PROVIDER)
+    if url is None:
+        raise ValueError(
+            f"BIO3D_CAPTCHA_PROVIDER must be one of {'|'.join(_SITEVERIFY)}, "
+            f"got {config.CAPTCHA_PROVIDER!r}"
+        )
     if not token:
         return False
-    url = _SITEVERIFY.get(config.CAPTCHA_PROVIDER, _SITEVERIFY["turnstile"])
     try:
         res = _post(url, {"secret": config.CAPTCHA_SECRET, "response": token})
         return bool(res.get("success")) if isinstance(res, dict) else False
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - fails closed, but the operator must see why
+        # Neither the secret nor the voter's token is in this line, only what went wrong.
+        log.warning("captcha siteverify (%s) failed: %s", config.CAPTCHA_PROVIDER, exc)
         return False
 
 

@@ -596,10 +596,6 @@ def test_strip_named_geometry_backs_up_the_original_on_first_apply(tmp_path):
     assert _geometry_names(backups / "m.glb") == ["Body", "Cylinder", "Plinth"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a second strip into the same backup_dir overwrites the original backup with the stripped file",
-)
 def test_strip_named_geometry_second_apply_keeps_the_original_backup(tmp_path):
     from app import mesh_subject
 
@@ -711,10 +707,6 @@ def test_array_to_glb_up_axis_z_rotates_and_none_does_not():
     assert array_to_glb(verts, up_axis="z") == array_to_glb(verts, up_axis="z")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="array_to_glb treats any up_axis other than 'z' (e.g. 'Z') as None and skips the rotation",
-)
 def test_array_to_glb_up_axis_upper_case_is_not_silently_ignored():
     import numpy as np
 
@@ -835,10 +827,6 @@ def test_build_calibration_set_with_a_list_of_slugs():
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_calibration_set deletes the set, then iterates a str slug char by char and creates none",
-)
 def test_build_calibration_set_with_a_bare_str_slug_does_not_wipe_the_set():
     from app import calibration
 
@@ -1004,10 +992,6 @@ def test_classify_paradigm_reads_a_set_of_sources():
     assert classify_paradigm(_NEUTRAL_SLUG, "model", {"api:fal:trellis"}) == "image_recon"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="classify_paradigm iterates a str sources arg char by char, so no source rule can match",
-)
 def test_classify_paradigm_with_a_bare_str_source():
     from app.paradigms import classify_paradigm
 
@@ -1077,10 +1061,6 @@ def test_upsert_completeness_twice_across_commits_keeps_one_row():
         assert [r.category for r in rows] == ["fragment"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="upsert_completeness adds without a flush; a second call before commit adds a duplicate",
-)
 def test_upsert_completeness_twice_in_one_transaction():
     from app import completeness
     from app.models import Completeness
@@ -1212,10 +1192,6 @@ def test_generate_fal_with_a_zero_interval_times_out_on_the_clock(monkeypatch):
     assert t.polls < 1000
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_tripo counts only nominal sleep toward its timeout, so poll_interval_s=0 polls forever",
-)
 def test_generate_tripo_with_a_zero_interval_still_times_out(monkeypatch):
     from app import image3d
 
@@ -1289,10 +1265,6 @@ def test_dgen_ingest_best_promotes_one_entrant(tmp_path):
         assert (tmp_path / out.asset_path).read_bytes() == (tmp_path / "r1.glb").read_bytes()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dgen.ingest_best adds a second votable entrant for the same (model, task) on a second run",
-)
 def test_dgen_ingest_best_second_run_keeps_one_entrant_and_the_first_mesh(tmp_path):
     model_id = f"audit/m-{_tag()}"
     with SessionLocal() as db:
@@ -1341,10 +1313,6 @@ def test_seed_all_on_an_empty_database_creates_the_overall_criterion(monkeypatch
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="seed_all treats any Category as 'already seeded', so running seed_recon_benchmark first makes it a no-op",
-)
 def test_seed_all_after_seed_recon_benchmark_still_seeds(monkeypatch, tmp_path):
     from app import seed
     from tests import _service_db as sdb

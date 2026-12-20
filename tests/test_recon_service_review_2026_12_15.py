@@ -290,14 +290,17 @@ def test_an_integral_float_count_is_stored_as_its_integer(db, storage):
     assert type(m.point_count) is int
 
 
-def test_a_bad_card_on_a_scored_row_leaves_its_last_good_values(db, storage):
-    """A re-score whose card is bad marks the row errored without half-overwriting it."""
+def test_a_bad_card_on_a_scored_row_clears_it_without_half_overwriting(db, storage):
+    """A re-score whose card is bad marks the row errored without half-overwriting it, and
+    without keeping the last good values either: the spotlight served those beside its "no
+    objective score" flag."""
     (oa,) = _outputs(db, 1)
-    recon_service.score_and_store(db, oa, scorer=lambda glb, slug: good_card())
+    good = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: good_card())
+    assert (good.status, good.chamfer, good.fscore) == ("ok", 0.013, 0.79)  # positive control
     db.commit()
     bad = good_card(chamfer=0.5, fscore_at_tau=math.inf)
     m = recon_service.score_and_store(db, oa, scorer=lambda glb, slug: bad)
-    assert (m.status, m.chamfer, m.fscore) == ("error", 0.013, 0.79)
+    assert (m.status, m.chamfer, m.fscore) == ("error", None, None)
 
 
 def test_rescore_all_scopes_an_unstorable_card_to_its_output(db, storage):

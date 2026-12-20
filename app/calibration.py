@@ -52,9 +52,17 @@ def build_calibration_set(
     A slug listed twice is drawn once. With `replace=False` the rows already there are kept and
     a drawn pair that one of them already holds under the same criterion (in either slot order)
     is skipped, so `created` and `per_criterion` count only the rows this call inserted.
-    A negative `n_per_criterion` is a ValueError, raised before anything is deleted."""
+    A negative `n_per_criterion` is a ValueError, and a bare `str` for `criteria_slugs` a
+    TypeError, both raised before anything is deleted."""
     if n_per_criterion < 0:
         raise ValueError(f"n_per_criterion must be >= 0, got {n_per_criterion!r}")
+    if isinstance(criteria_slugs, (str, bytes)):
+        # A bare string would be iterated one character at a time: no slug matches, and with
+        # `replace` the whole set is deleted and nothing is drawn in its place.
+        raise TypeError(
+            f"criteria_slugs must be a collection of slugs, not "
+            f"{type(criteria_slugs).__name__} {criteria_slugs!r}"
+        )
     if criteria_slugs is None:  # [] means "select nothing"; only None means defaults
         criteria_slugs = STUDY_CRITERIA
     criteria_slugs = list(dict.fromkeys(criteria_slugs))  # drop repeats, keep first order

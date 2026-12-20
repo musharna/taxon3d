@@ -231,11 +231,13 @@ def test_a_single_geometry_load_is_counted_or_refused(monkeypatch, loaded, want)
     """trimesh may answer a bare geometry rather than a Scene; it is counted the same way, and
     nothing to draw is refused whichever shape it came in."""
     monkeypatch.setattr(trimesh, "load", lambda *a, **k: loaded)
+    # real GLB bytes: validation also reads the glTF JSON itself (its image URIs), not only
+    # what trimesh returns
     if want is None:
         with pytest.raises(IngestError, match="zero vertices"):
-            validate_asset(b"anything", "glb")
+            validate_asset(PAYLOADS[0], "glb")
     else:
-        assert validate_asset(b"anything", "glb") == want
+        assert validate_asset(PAYLOADS[0], "glb") == want
 
 
 def test_the_mesh_vertex_count_sums_every_geometry_in_the_scene():

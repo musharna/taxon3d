@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .commission import _SECRET_ENV_EXACT as _SECRET_EXACT
 from .commission import _SECRET_ENV_MARKERS as _SECRET_MARKERS
-from .commission import build_prompt, extract_script
+from .commission import _completion_text, _is_retryable, build_prompt, extract_script
 from .organ_inventory import inventory_for
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -71,8 +71,9 @@ def _render_env(in_glb: str, out_png: str) -> dict:
 def render_glb_png(glb_path, *, blender_bin: str = "blender", timeout_s: int = 120) -> bytes:
     """Headless-Blender render of a GLB to PNG bytes (3/4 view, 512²). Raises RuntimeError on
     any failure (non-zero exit, missing/empty output, a Blender that hangs or cannot be started).
-    Blender's output is decoded with replacement, so a byte that is not UTF-8 cannot lose a render
-    that finished."""
+    Blender's output is decoded as UTF-8 with replacement, whatever the locale: a byte that is not
+    UTF-8 cannot lose a render that finished, and a non-ASCII mesh name in the error stays readable
+    instead of being mangled by the locale codec (ASCII under LANG=C)."""
     glb_path = str(glb_path)
     with tempfile.TemporaryDirectory() as td:
         script = Path(td) / "render.py"
@@ -86,6 +87,7 @@ def render_glb_png(glb_path, *, blender_bin: str = "blender", timeout_s: int = 1
                 cwd=td,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 errors="replace",
                 timeout=timeout_s,
             )
@@ -110,7 +112,8 @@ def vision_complete(
     sleep_fn=None,
 ) -> str:
     """One OpenRouter vision completion (text + one PNG). `post` injected (httpx.post) for tests.
-    Same bounded-retry shape as commission.openrouter_complete. Key goes in the header only."""
+    Same bounded-retry shape as commission.openrouter_complete, which says what is retried and
+    what is raised at once. Key goes in the header only."""
     sleep = sleep_fn or time.sleep
     b64 = base64.b64encode(image_png).decode()
     content = [
@@ -131,8 +134,10 @@ def vision_complete(
                 timeout=180,
             )
             resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"]
+            return _completion_text(resp.json(), model_id)
         except Exception as e:  # noqa: BLE001 — bounded retry on transient dispatch failures
+            if not _is_retryable(e):
+                raise  # a 4xx other than 408/429: a retry repeats it and bills again
             last_exc = e
             if attempt < max_retries - 1:
                 sleep(2**attempt)

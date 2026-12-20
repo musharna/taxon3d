@@ -17,9 +17,49 @@ ROOT = Path(__file__).resolve().parent.parent
 # naming a database is fatal — see app/envfile.py.
 load_env_file(ROOT)
 
-DATA_DIR = Path(os.environ.get("BIO3D_DATA_DIR", ROOT / "data"))
+
+# --- parsing a raw BIO3D_* value --------------------------------------------------------------
+# One parser per kind of setting, so every variable of a kind reads the same way. Each call site
+# still reads its own variable with `os.environ.get("BIO3D_...")`: the audit's scan of this file
+# (tests/test_audit_config.py) finds the variables config reads by that spelling.
+
+
+def _flag(raw: str | None, default: bool) -> bool:
+    """A boolean switch: 1/true/yes or 0/false/no, any case, surrounding whitespace ignored.
+
+    Blank or unrecognised leaves the default in place: a spelling this parser does not know
+    (`on`, `y`) is not an instruction to turn the switch OFF, which is what a bare
+    `in ("1", "true", "yes")` made of it, including for a Secure flag that defaults on.
+    """
+    value = (raw or "").strip().lower()
+    if value in ("1", "true", "yes"):
+        return True
+    if value in ("0", "false", "no"):
+        return False
+    return default
+
+
+def _number(kind: type[int] | type[float], name: str, raw: str) -> int | float:
+    """`kind(raw)`, or a ValueError naming the variable: a bare int()/float() names neither."""
+    try:
+        return kind(raw)
+    except ValueError as exc:
+        noun = "an integer" if kind is int else "a number"
+        raise ValueError(f"{name} must be {noun}, got {raw!r}") from exc
+
+
+def _one_of(name: str, value: str, choices: tuple[str, ...]) -> str:
+    """Fail loud on an unrecognized value rather than silently falling back to another."""
+    if value not in choices:
+        raise ValueError(f"{name} must be one of {'|'.join(choices)}, got {value!r}")
+    return value
+
+
+# A path variable set but blank names no directory; read as Path("") it would be the working
+# directory, so blank means unset here, as it already does for BIO3D_GT_BUNDLE_DIR.
+DATA_DIR = Path(os.environ.get("BIO3D_DATA_DIR") or ROOT / "data")
 ASSET_DIR = DATA_DIR / "assets"
-DB_PATH = Path(os.environ.get("BIO3D_DB_PATH", DATA_DIR / "arena.db"))
+DB_PATH = Path(os.environ.get("BIO3D_DB_PATH") or DATA_DIR / "arena.db")
 
 
 def normalize_database_url(url: str) -> str:
@@ -80,10 +120,10 @@ if IS_PUBLIC_DEPLOY and _admin_token_env in ("", _DEV_ADMIN_TOKEN):
 ADMIN_TOKEN = _admin_token_env or _DEV_ADMIN_TOKEN
 
 # Elo K-factor for online updates.
-ELO_K = float(os.environ.get("BIO3D_ELO_K", "32"))
+ELO_K = _number(float, "BIO3D_ELO_K", os.environ.get("BIO3D_ELO_K", "32"))
 
 # Number of bootstrap resamples for Bradley-Terry confidence intervals.
-BT_BOOTSTRAP = int(os.environ.get("BIO3D_BT_BOOTSTRAP", "200"))
+BT_BOOTSTRAP = _number(int, "BIO3D_BT_BOOTSTRAP", os.environ.get("BIO3D_BT_BOOTSTRAP", "200"))
 
 # What the Bradley-Terry bootstrap treats as one independent unit when it resamples.
 #
@@ -118,33 +158,45 @@ BT_CLUSTER_LEVEL = os.environ.get("BIO3D_BT_CLUSTER_LEVEL", "voter")
 # all-win/all-loss records — an unpenalized MLE drives Elo to ±thousands. A prior that scales
 # with each player's game count (a_p = max(FLOOR, FRAC*games_p) virtual wins+losses vs the
 # strength-1 center) bounds every player toward the center regardless of volume/connectivity.
-JUDGE_PRIOR_FRAC = float(os.environ.get("BIO3D_JUDGE_PRIOR_FRAC", "0.25"))
-JUDGE_PRIOR_FLOOR = float(os.environ.get("BIO3D_JUDGE_PRIOR_FLOOR", "0.5"))
+JUDGE_PRIOR_FRAC = _number(
+    float, "BIO3D_JUDGE_PRIOR_FRAC", os.environ.get("BIO3D_JUDGE_PRIOR_FRAC", "0.25")
+)
+JUDGE_PRIOR_FLOOR = _number(
+    float, "BIO3D_JUDGE_PRIOR_FLOOR", os.environ.get("BIO3D_JUDGE_PRIOR_FLOOR", "0.5")
+)
 
 # --- Public-arena integrity / anti-abuse ---
 # Rate limiting: at most VOTE_RATE_LIMIT votes per VOTE_RATE_WINDOW seconds per session.
-VOTE_RATE_LIMIT = int(os.environ.get("BIO3D_VOTE_RATE_LIMIT", "60"))
-VOTE_RATE_WINDOW = float(os.environ.get("BIO3D_VOTE_RATE_WINDOW", "60"))
+VOTE_RATE_LIMIT = _number(
+    int, "BIO3D_VOTE_RATE_LIMIT", os.environ.get("BIO3D_VOTE_RATE_LIMIT", "60")
+)
+VOTE_RATE_WINDOW = _number(
+    float, "BIO3D_VOTE_RATE_WINDOW", os.environ.get("BIO3D_VOTE_RATE_WINDOW", "60")
+)
 # Second rate-limit layer keyed by client IP (same window). Caps throughput even when a farmer
 # clears their session cookie to reset the per-session limit. Deliberately more generous than the
 # per-session cap so NAT'd users (office/uni sharing one IP) aren't throttled as a group.
-IP_VOTE_RATE_LIMIT = int(os.environ.get("BIO3D_IP_VOTE_RATE_LIMIT", "300"))
+IP_VOTE_RATE_LIMIT = _number(
+    int, "BIO3D_IP_VOTE_RATE_LIMIT", os.environ.get("BIO3D_IP_VOTE_RATE_LIMIT", "300")
+)
 # Public /api/submit reads the whole upload into RAM before validating it; on a 1 GB machine an
 # uncapped body is a trivial denial of service. Community meshes are a few MB; 50 MB is generous.
-SUBMIT_MAX_BYTES = int(os.environ.get("BIO3D_SUBMIT_MAX_BYTES", str(50 * 1024 * 1024)))
+SUBMIT_MAX_BYTES = _number(
+    int, "BIO3D_SUBMIT_MAX_BYTES", os.environ.get("BIO3D_SUBMIT_MAX_BYTES", str(50 * 1024 * 1024))
+)
 # A submission stores up to SUBMIT_MAX_BYTES until a moderator acts on it, so it gets a budget of
 # its own instead of the vote budget (60/min/session, sized for tiny requests): at most
 # SUBMIT_RATE_LIMIT per VOTE_RATE_WINDOW per session AND per client IP, and at most
 # SUBMIT_MAX_PENDING unmoderated submissions held for one session.
-SUBMIT_RATE_LIMIT = int(os.environ.get("BIO3D_SUBMIT_RATE_LIMIT", "5"))
-SUBMIT_MAX_PENDING = int(os.environ.get("BIO3D_SUBMIT_MAX_PENDING", "5"))
+SUBMIT_RATE_LIMIT = _number(
+    int, "BIO3D_SUBMIT_RATE_LIMIT", os.environ.get("BIO3D_SUBMIT_RATE_LIMIT", "5")
+)
+SUBMIT_MAX_PENDING = _number(
+    int, "BIO3D_SUBMIT_MAX_PENDING", os.environ.get("BIO3D_SUBMIT_MAX_PENDING", "5")
+)
 # Only trust X-Forwarded-For behind a known proxy (HF Spaces, Cloudflare) — otherwise a client
 # can spoof it to dodge the per-IP limit. Off by default → use the socket peer address.
-TRUST_FORWARDED_FOR = os.environ.get("BIO3D_TRUST_FORWARDED_FOR", "false").lower() in (
-    "1",
-    "true",
-    "yes",
-)
+TRUST_FORWARDED_FOR = _flag(os.environ.get("BIO3D_TRUST_FORWARDED_FOR"), False)
 # X-Forwarded-For is not sufficient on its own. Cloudflare's documentation states it "will append
 # the IP address of the HTTP proxy connecting to Cloudflare to the header" — an existing
 # client-supplied value is PRESERVED, so the first element is whatever the caller typed. Behind
@@ -153,20 +205,12 @@ TRUST_FORWARDED_FOR = os.environ.get("BIO3D_TRUST_FORWARDED_FOR", "false").lower
 # These two name headers the edge sets itself and overwrites every request. Each is trusted ONLY
 # when we have declared we sit behind that edge: with no Cloudflare in front, nothing strips
 # CF-Connecting-IP, so trusting it unconditionally would be worse than the bug it fixes.
-BEHIND_CLOUDFLARE = os.environ.get("BIO3D_BEHIND_CLOUDFLARE", "false").lower() in (
-    "1",
-    "true",
-    "yes",
-)
+BEHIND_CLOUDFLARE = _flag(os.environ.get("BIO3D_BEHIND_CLOUDFLARE"), False)
 # Fly documents Fly-Client-IP as "always set by the Fly Proxy".
-TRUST_FLY_CLIENT_IP = os.environ.get("BIO3D_TRUST_FLY_CLIENT_IP", "false").lower() in (
-    "1",
-    "true",
-    "yes",
-)
+TRUST_FLY_CLIENT_IP = _flag(os.environ.get("BIO3D_TRUST_FLY_CLIENT_IP"), False)
 # Probability of serving a gold-standard attention-check pair instead of a real one, applied
 # once a session has been measured at least once.
-GOLD_RATE = float(os.environ.get("BIO3D_GOLD_RATE", "0.1"))
+GOLD_RATE = _number(float, "BIO3D_GOLD_RATE", os.environ.get("BIO3D_GOLD_RATE", "0.1"))
 # How many ballots a never-yet-measured voter may see before a check is certain.
 #
 # At GOLD_RATE alone, coverage is only a by-product of sampling: a session voting n ballots
@@ -179,9 +223,11 @@ GOLD_RATE = float(os.environ.get("BIO3D_GOLD_RATE", "0.1"))
 # (against 19% before), so the cost to a drive-by is small; anyone who reaches 8 is certainly
 # measured. Raising it weakens coverage for short sessions; lowering it shows more decoys to
 # casual visitors, and a gold pair deliberately contains a bad mesh.
-GOLD_DEADLINE = int(os.environ.get("BIO3D_GOLD_DEADLINE", "8"))
+GOLD_DEADLINE = _number(int, "BIO3D_GOLD_DEADLINE", os.environ.get("BIO3D_GOLD_DEADLINE", "8"))
 # Sessions below this trust score are excluded from the authoritative BT leaderboard.
-TRUST_THRESHOLD = float(os.environ.get("BIO3D_TRUST_THRESHOLD", "0.5"))
+TRUST_THRESHOLD = _number(
+    float, "BIO3D_TRUST_THRESHOLD", os.environ.get("BIO3D_TRUST_THRESHOLD", "0.5")
+)
 # Cohorts whose votes stay in the database but never fit a published board.
 #
 # `internal` is the pre-launch corpus: the public instance came up at commit 239bce1
@@ -199,10 +245,14 @@ EXCLUDED_COHORTS = frozenset(
 # server-side against the provider; the SITE key is public and is what the browser needs to
 # render a widget at all. Only the secret existed until 2026-07-27, so there was no way to
 # obtain a token — turning REQUIRE_CAPTCHA on would have rejected every vote with a 403.
-REQUIRE_CAPTCHA = os.environ.get("BIO3D_REQUIRE_CAPTCHA", "false").lower() in ("1", "true", "yes")
-CAPTCHA_PROVIDER = os.environ.get(
-    "BIO3D_CAPTCHA_PROVIDER", "turnstile"
-).lower()  # turnstile|hcaptcha
+REQUIRE_CAPTCHA = _flag(os.environ.get("BIO3D_REQUIRE_CAPTCHA"), False)
+# Refused at boot when unknown: the widget and siteverify both fall back to Turnstile, so another
+# provider's keys would otherwise boot fine and then reject every vote.
+CAPTCHA_PROVIDER = _one_of(
+    "BIO3D_CAPTCHA_PROVIDER",
+    os.environ.get("BIO3D_CAPTCHA_PROVIDER", "turnstile").lower(),
+    ("turnstile", "hcaptcha"),
+)
 CAPTCHA_SITE_KEY = os.environ.get("BIO3D_CAPTCHA_SITE_KEY", "").strip()
 CAPTCHA_SECRET = os.environ.get("BIO3D_CAPTCHA_SECRET", "").strip()
 if REQUIRE_CAPTCHA and not (CAPTCHA_SITE_KEY and CAPTCHA_SECRET):
@@ -228,7 +278,9 @@ POOL_EXCLUDED_COMPLETENESS_CATEGORIES = {
 # Distinct-session flags before an output auto-hides. Flagging is a CURATOR-ONLY tool served
 # on the internal instance (public deploy has no flag button and /api/flag 404s), so a single
 # curator flag hides immediately — default 1, not a crowd-consensus threshold. Env-overridable.
-FLAG_HIDE_THRESHOLD = int(os.environ.get("BIO3D_FLAG_HIDE_THRESHOLD", "1"))
+FLAG_HIDE_THRESHOLD = _number(
+    int, "BIO3D_FLAG_HIDE_THRESHOLD", os.environ.get("BIO3D_FLAG_HIDE_THRESHOLD", "1")
+)
 
 
 # --- Semantic-admissibility predicate (VLM cardinality+identity) ---
@@ -239,11 +291,7 @@ FLAG_HIDE_THRESHOLD = int(os.environ.get("BIO3D_FLAG_HIDE_THRESHOLD", "1"))
 # docs/results/2026-07-03-semantic-admissibility-results.md. Takes effect once scores are backfilled.
 def _valid_semantic_mode(mode: str) -> str:
     """Fail loud on an unrecognized mode rather than silently disabling the predicate."""
-    if mode not in ("off", "advisory", "gate"):
-        raise ValueError(
-            f"BIO3D_SEMANTIC_ADMISSIBILITY_MODE must be one of off|advisory|gate, got {mode!r}"
-        )
-    return mode
+    return _one_of("BIO3D_SEMANTIC_ADMISSIBILITY_MODE", mode, ("off", "advisory", "gate"))
 
 
 SEMANTIC_ADMISSIBILITY_MODE = _valid_semantic_mode(
@@ -269,7 +317,9 @@ STUDY_COMPLETION_CODE = os.environ.get("BIO3D_STUDY_COMPLETION_CODE", "").strip(
 #: Ballots required before the code is released. This is the paid deliverable, so it is read at
 #: request time from config rather than baked into the page — raising it must not retroactively
 #: strand participants who already finished under the old number.
-STUDY_REQUIRED_VOTES = int(os.environ.get("BIO3D_STUDY_REQUIRED_VOTES", "15"))
+STUDY_REQUIRED_VOTES = _number(
+    int, "BIO3D_STUDY_REQUIRED_VOTES", os.environ.get("BIO3D_STUDY_REQUIRED_VOTES", "15")
+)
 #: The recruitment platform's own "you finished" URL, e.g. Prolific's
 #: `https://app.prolific.com/submissions/complete?cc=<CODE>`. Preferred over the manual code:
 #: Prolific's guidance is that an automatic return reduces incomplete submissions, and a typed
@@ -347,23 +397,32 @@ CF_ANALYTICS_TOKEN = os.environ.get("BIO3D_CF_ANALYTICS_TOKEN", "").strip()
 # deploy type — not a URL string — is what decides this, so a public deploy defaults to Secure
 # whatever the base URL says. An explicit BIO3D_COOKIE_SECURE still wins in BOTH directions
 # (the old expression could only turn it on), for a public instance genuinely served over http.
-_cookie_secure_env = os.environ.get("BIO3D_COOKIE_SECURE", "").strip().lower()
-if _cookie_secure_env:
-    COOKIE_SECURE = _cookie_secure_env in ("1", "true", "yes")
-else:
-    COOKIE_SECURE = IS_PUBLIC_DEPLOY or PUBLIC_BASE_URL.startswith("https://")
+# Only a recognised spelling overrides: an unknown one (`on`) used to read as an explicit "off".
+COOKIE_SECURE = _flag(
+    os.environ.get("BIO3D_COOKIE_SECURE"),
+    IS_PUBLIC_DEPLOY or PUBLIC_BASE_URL.startswith("https://"),
+)
 
 # --- Scale-out: storage, DB pooling, distributed rate limiting ---
-# Asset storage backend: "local" (filesystem + StaticFiles) or "s3" (object store).
-STORAGE_BACKEND = os.environ.get("BIO3D_STORAGE_BACKEND", "local").lower()
+# Asset storage backend: "local" (filesystem + StaticFiles) or "s3" (object store). Refused at
+# boot when unknown: storage selects S3 only on "s3", so a provider name (`r2`) meant local disk.
+STORAGE_BACKEND = _one_of(
+    "BIO3D_STORAGE_BACKEND",
+    os.environ.get("BIO3D_STORAGE_BACKEND", "local").lower(),
+    ("local", "s3"),
+)
 S3_BUCKET = os.environ.get("BIO3D_S3_BUCKET", "")
 S3_PREFIX = os.environ.get("BIO3D_S3_PREFIX", "")
 S3_PUBLIC_BASE_URL = os.environ.get("BIO3D_S3_PUBLIC_BASE_URL", "")  # e.g. a CDN domain
-S3_PRESIGN_TTL = int(os.environ.get("BIO3D_S3_PRESIGN_TTL", "3600"))
+S3_PRESIGN_TTL = _number(
+    int, "BIO3D_S3_PRESIGN_TTL", os.environ.get("BIO3D_S3_PRESIGN_TTL", "3600")
+)
 
 # SQLAlchemy connection pool (ignored for SQLite).
-DB_POOL_SIZE = int(os.environ.get("BIO3D_DB_POOL_SIZE", "5"))
-DB_MAX_OVERFLOW = int(os.environ.get("BIO3D_DB_MAX_OVERFLOW", "10"))
+DB_POOL_SIZE = _number(int, "BIO3D_DB_POOL_SIZE", os.environ.get("BIO3D_DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = _number(
+    int, "BIO3D_DB_MAX_OVERFLOW", os.environ.get("BIO3D_DB_MAX_OVERFLOW", "10")
+)
 
 # Distributed rate limiting: set a redis:// URL to share limits across workers.
 REDIS_URL = os.environ.get("BIO3D_REDIS_URL", "")
@@ -383,10 +442,7 @@ SCORING_ENABLED = not IS_PUBLIC_DEPLOY
 # surface (same Agrigen-decoupling rationale as SCORING_ENABLED). Defaults to SCORING_ENABLED —
 # the existing public-vs-internal signal — so no extra config is needed on either deploy;
 # override with BIO3D_INTERNAL_PAGES=true/false.
-_internal_pages_env = os.environ.get("BIO3D_INTERNAL_PAGES", "").strip().lower()
-INTERNAL_PAGES_ENABLED = (
-    _internal_pages_env in ("1", "true", "yes") if _internal_pages_env else SCORING_ENABLED
-)
+INTERNAL_PAGES_ENABLED = _flag(os.environ.get("BIO3D_INTERNAL_PAGES"), SCORING_ENABLED)
 
 # Held-out GT scan bundle (the scorer's gt_bundle_prod). Read ONCE at build time by
 # scripts/render_gt.py to bake per-species reference GLBs into bio3d's own asset store;

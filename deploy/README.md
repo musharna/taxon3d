@@ -163,7 +163,9 @@ filled from the host's secret store (never commit real values):
 - `BIO3D_ADMIN_TOKEN` — a freshly rotated long random secret, never the dev
   placeholder
 - `BIO3D_REQUIRE_CAPTCHA=true` + `BIO3D_CAPTCHA_PROVIDER=turnstile` +
-  `BIO3D_CAPTCHA_SECRET` — bot protection on public vote/submit endpoints
+  `BIO3D_CAPTCHA_SECRET` + `BIO3D_CAPTCHA_SITE_KEY` — bot protection on public vote/submit
+  endpoints. Both keys are required: the secret verifies tokens, the public site key is what
+  the browser needs to render the widget, and with either missing the app refuses to boot
 - `BIO3D_RECON_SCORER_URL=` — left empty; scoring stays off on the public instance
 - `BIO3D_GOOGLE_SITE_VERIFICATION` / `BIO3D_BING_SITE_VERIFICATION` — ownership tokens from
   Search Console / Bing Webmaster Tools. Optional; unset renders no tag at all (an ownership

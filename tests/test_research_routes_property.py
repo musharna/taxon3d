@@ -340,7 +340,14 @@ def test_api_benchmark_needs_a_task_id(private_app):
 
 
 def test_api_benchmark_for_a_task(private_app):
-    r = TestClient(app).get("/api/benchmark?task_id=1")
+    # A task that exists: an unknown task_id is a 404 (test_audit_errors).
+    cat = Category(slug="c", name="C")
+    private_app.add(cat)
+    private_app.flush()
+    task = Task(category_id=cat.id, title="t", prompt="p")
+    private_app.add(task)
+    private_app.commit()
+    r = TestClient(app).get(f"/api/benchmark?task_id={task.id}")
     assert r.status_code == 200
     assert set(r.json()) == {"leaderboard", "per_output", "confounds", "agreement"}
 

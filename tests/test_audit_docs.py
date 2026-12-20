@@ -299,11 +299,10 @@ def test_deploy_env_example_is_a_public_deploy_with_captcha_on():
     assert example["BIO3D_REQUIRE_CAPTCHA"] == "true"
     assert example["BIO3D_CAPTCHA_PROVIDER"] == "turnstile"
     assert "BIO3D_RECON_SCORER_URL=` empty in\n`.env.public.example`" in DEPLOY_README
-    # Positive control: given the site key the example lacks, the file boots a public instance.
+    # Positive control: given a real site key, the file boots a public instance.
     got = _config(
         ["IS_PUBLIC_DEPLOY", "REQUIRE_CAPTCHA", "STORAGE_BACKEND", "COOKIE_SECURE"],
-        **example,
-        BIO3D_CAPTCHA_SITE_KEY="public-site-key",
+        **{**example, "BIO3D_CAPTCHA_SITE_KEY": "public-site-key"},
     )
     assert got == {
         "IS_PUBLIC_DEPLOY": True,
@@ -313,12 +312,6 @@ def test_deploy_env_example_is_a_public_deploy_with_captcha_on():
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deploy/.env.public.example (and deploy/README.md §4) set BIO3D_REQUIRE_CAPTCHA=true "
-    "with only BIO3D_CAPTCHA_SECRET, so the documented public env dies at import "
-    "(app/config.py:208) for want of BIO3D_CAPTCHA_SITE_KEY",
-)
 def test_deploy_env_example_as_documented_boots():
     example = _public_example_env()
     # Positive control on the fixture itself: it is the file the runbook names, read whole.
@@ -740,12 +733,6 @@ def test_ingest_upsert_generator_with_a_paradigm_is_on_the_vote_roster(client_ru
     assert client_run["paradigm"]["my-rose-gen"] == ["", True]  # stored blank: off-roster
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="POST /api/generators (README 'Ingesting real generator outputs', app/schemas.py:35 "
-    "GeneratorIn) silently drops `paradigm`, so every generator the documented ingestion API or "
-    "app.client creates is off the arena vote roster and never served for voting",
-)
 def test_readme_ingestion_api_can_put_a_generator_on_the_vote_roster(client_run):
     assert client_run["api_gen_status"] == 200  # the request itself succeeds
     assert client_run["paradigm"]["api-gen"] == ["image_recon", False]

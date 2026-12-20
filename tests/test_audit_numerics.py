@@ -178,11 +178,6 @@ def test_apply_vote_moves_elo_by_half_k_between_two_generators(db):
     assert _elo_after(db, same_generator=False, winner="a") == (1016.0, 1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="apply_vote on a same-generator pair moves that generator's Elo by -K/2 on an 'a' win",
-)
 def test_apply_vote_same_generator_pair_leaves_elo_alone(db):
     # Calibration pairs are built from every output pair on a task (calibration.py
     # _all_pairs_by_task), so two outputs of ONE generator can be served and voted on. The Elo
@@ -204,12 +199,6 @@ def test_momentum_dead_band_documented_cases():
     assert _momentum([0.6, 0.5]) == "down"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="_momentum compares a float difference with 0.03, so an exact 3-point move is "
-    "'up' or 'flat' depending on where it starts",
-)
 def test_momentum_exact_three_point_move_is_flat_everywhere():
     from app.main import _momentum
 
@@ -261,12 +250,6 @@ def test_method_leaderboard_orders_distinct_means(db):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="recon_method_leaderboard sorts on the 4-dp rounded mean, so a worse method can "
-    "outrank a better one that rounds to the same value",
-)
 def test_method_leaderboard_sorts_on_the_unrounded_mean(db):
     from app import recon_service
 
@@ -301,12 +284,6 @@ def test_agreement_perfect_order_is_one(db):
     assert [x["disagree"] for x in r["rows"]] == [False, False, False]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="agreement() sets 'disagree' by comparing a metric rank over ALL scored methods with "
-    "a vote rank over the voted subset; an unvoted method shifts every later metric rank",
-)
 def test_agreement_disagree_badge_ignores_unvoted_methods(db):
     # c has no votes. Over the three voted methods, chamfer order == vote order exactly, yet d
     # is metric rank 4 and vote rank 3, so it is badged as a disagreement.
@@ -317,6 +294,20 @@ def test_agreement_disagree_badge_ignores_unvoted_methods(db):
     _control((r["status"], r["n"]) == ("ok", 3), "three voted methods")
     _control(r["spearman"] == 1.0, "Spearman over the voted subset")
     assert [x["disagree"] for x in r["rows"]] == [False, False, False, False]
+
+
+def test_agreement_disagree_badge_marks_a_real_inversion(db):
+    # Positive control for the two badge tests around it: votes put d above b, the metric puts
+    # b above d, so both are badged, and an unvoted c between them changes nothing.
+    r = _agreement(
+        db, [("a", 0.1, 1300.0), ("b", 0.2, 1100.0), ("c", 0.3, None), ("d", 0.4, 1200.0)]
+    )
+    assert [(x["generator"], x["disagree"]) for x in r["rows"]] == [
+        ("A", False),
+        ("B", True),
+        ("C", False),
+        ("D", True),
+    ]
 
 
 _TIED = {"a": (0.1, 1000.0), "b": (0.2, 1000.0), "c": (0.3, 900.0)}
@@ -337,12 +328,6 @@ def test_agreement_is_independent_of_row_order_on_ties():
     assert results == [0.866, 0.866]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="agreement() breaks tied BT scores by row order for the 'disagree' badge, so the "
-    "same data badges a and b as disagreeing or not depending on insertion order",
-)
 def test_agreement_disagree_badge_is_independent_of_row_order_on_ties():
     first, second = (_tied_agreement(o) for o in (("a", "b", "c"), ("b", "a", "c")))
     _control(first["spearman"] == second["spearman"] == 0.866, "order-free Spearman")
@@ -474,12 +459,6 @@ def test_mesh_arrays_reads_an_untransformed_box():
     assert p.max(0).tolist() == [0.5, 1.0, 2.0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="hero_points.mesh_arrays ignores glTF node transforms, so parts placed apart in the "
-    "scene are stacked at the origin",
-)
 def test_mesh_arrays_applies_node_translation():
     from app.hero_points import mesh_arrays
 
@@ -574,12 +553,6 @@ def test_aprime_ballots_when_the_cap_never_binds(monkeypatch, tmp_path, capsys):
     assert (row["voters_for_80pct"], row["ballots_at_that_n"]) == (640, 13120)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="aprime_power reports ballots_at_that_n = n * MEAN_CLUSTER, ignoring the per-voter "
-    "cap the simulation applies (820 reported vs 639 simulated at n=40)",
-)
 def test_aprime_ballots_respect_the_per_voter_cap(monkeypatch, tmp_path, capsys):
     from scripts.paper import aprime_power as ap
 
@@ -620,12 +593,6 @@ def test_analyse_wave_top_share_just_over_threshold_is_flagged(db):
     assert "ABOVE the 20% pre-registered threshold" in format_report(r)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="analyse_wave median_votes takes the upper middle element for an even count "
-    "([1, 2, 3, 100] -> 3, not 2.5)",
-)
 def test_analyse_wave_median_even_count(db):
     r = _wave(db, [1, 2, 3, 100])
     _control(r["votes"] == 106, "ballot total")

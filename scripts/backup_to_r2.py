@@ -112,9 +112,13 @@ def main() -> int:
     )
     if not args.dry_run:
         s3.upload_file(str(args.db), bucket, key, ExtraArgs={"Metadata": {"sha256": digest}})
-        head = s3.head_object(Bucket=bucket, Key=key)
-        if head["ContentLength"] != args.db.stat().st_size:
-            sys.exit("uploaded size differs from local size")
+        remote_size = s3.head_object(Bucket=bucket, Key=key)["ContentLength"]
+        local_size = args.db.stat().st_size
+        if remote_size != local_size:
+            sys.exit(
+                f"uploaded size differs from local size: s3://{bucket}/{key} is "
+                f"{remote_size} bytes, {args.db} is {local_size} bytes"
+            )
 
     now = datetime.now(UTC)
     listed = list_backups(s3, bucket)

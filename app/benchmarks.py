@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import ingest
-from .models import Task
+from .models import ModelOutput, Task
 
 logger = logging.getLogger(__name__)
 
@@ -87,19 +87,52 @@ def _task_for_slug(db: Session, entry: dict) -> Task:
     )
 
 
+_PROVENANCE_FIELDS = ("source", "license", "attribution")
+
+
+def _provenance(entry: dict) -> dict[str, str]:
+    """The entry's optional source/license/attribution, checked against the row's columns.
+
+    These are what the release LICENSE and the export gate read (public_export.is_own_output keys
+    off `source`), so they must land on the ModelOutput row, not only in meta_json. A value the
+    column cannot hold (Postgres refuses an over-long VARCHAR at flush) or that is not a string is
+    that entry's IngestError: truncating it would publish a different licence or attribution.
+    """
+    out = {}
+    for field in _PROVENANCE_FIELDS:
+        value = entry.get(field, "")
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            raise ingest.IngestError(
+                f"Manifest entry {entry.get('title')!r}: {field!r} must be a string, not "
+                f"{type(value).__name__}."
+            )
+        width = ModelOutput.__table__.c[field].type.length
+        if len(value) > width:
+            raise ingest.IngestError(
+                f"Manifest entry {entry.get('title')!r}: {field!r} is {len(value)} characters; "
+                f"the column holds {width}."
+            )
+        out[field] = value
+    return out
+
+
 def register_benchmark_entry(db: Session, entry: dict, assets_dir: Path) -> tuple[int, bool]:
     """Register one manifest entry's asset as a ModelOutput. Returns (output_id, created).
 
     entry["file"] is resolved relative to assets_dir; a path that leaves it raises IngestError.
+    The entry's source/license/attribution are written to the row's own columns (and kept in
+    meta_json): left only in meta_json, the row read source=bio3d-arena with no licence, and the
+    release LICENSE declared a third-party asset our own CC-BY-4.0 work.
     """
+    prov = _provenance(entry)
     data = _asset_path(assets_dir, entry["file"]).read_bytes()
     task = _task_for_slug(db, entry)
     meta = {
         "benchmark": True,
         "task_slug": entry["task_slug"],
-        "source": entry.get("source", ""),
-        "license": entry.get("license", ""),
-        "attribution": entry.get("attribution", ""),
+        **prov,
     }
     output, created = ingest.register_output(
         db,
@@ -110,7 +143,12 @@ def register_benchmark_entry(db: Session, entry: dict, assets_dir: Path) -> tupl
         title=entry.get("output_title", ""),
         meta=meta,
         generator_name=entry.get("generator_name"),
+        source=prov["source"] or None,
     )
+    if created:
+        output.license = prov["license"] or None
+        output.attribution = prov["attribution"] or None
+        db.flush()
     return output.id, created
 
 

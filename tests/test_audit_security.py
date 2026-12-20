@@ -301,8 +301,8 @@ def test_openrouter_key_travels_in_the_header_only_and_not_in_errors(which):
                 post, "m/x", "prompt", b"\x89PNG", api_key=key, sleep_fn=sleeps.append
             )
 
-    assert sleeps == [1, 2]
-    assert len(calls) == 3
+    assert sleeps == []  # a 401 is raised at once: a retry repeats it and bills again
+    assert len(calls) == 1
     for c in calls:
         assert c["url"] == "https://openrouter.ai/api/v1/chat/completions"
         assert c["headers"] == {"Authorization": f"Bearer {key}"}
@@ -336,11 +336,6 @@ def test_scorer_error_names_the_service_for_a_plain_url(monkeypatch):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_client puts base_url verbatim (userinfo included) into ScorerError, "
-    "so a credentialed BIO3D_RECON_SCORER_URL prints its password",
-)
 @pytest.mark.parametrize("fn", ["score_output", "score_structure"])
 def test_scorer_error_does_not_print_the_url_password(monkeypatch, fn):
     monkeypatch.setattr(
@@ -356,11 +351,6 @@ def test_scorer_error_does_not_print_the_url_password(monkeypatch, fn):
     assert SECRET not in msg
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="score_and_store writes the ScorerError text, password included, into "
-    "Metric.detail, a table export_public ships in the public bundle",
-)
 def test_metric_detail_does_not_store_the_scorer_password(monkeypatch):
     from scripts.export_public import EXPORT_MODELS
 
@@ -388,6 +378,35 @@ def test_metric_detail_does_not_store_the_scorer_password(monkeypatch):
         assert SECRET not in m.detail
     finally:
         sdb.close_db(db)
+
+
+@pytest.mark.parametrize("fn", ["score_output", "score_structure"])
+def test_a_credentialed_scorer_url_is_sent_as_basic_auth_not_in_the_url(monkeypatch, fn):
+    import base64
+
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"ok": 1})
+
+    def post(url, **kw):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+            return c.post(url, **kw)
+
+    monkeypatch.setattr(recon_client.httpx, "post", post)
+    if fn == "score_output":
+        got = recon_client.score_output(b"glb", "zea_mays", base_url=CRED_SCORER)
+    else:
+        got = recon_client.score_structure({"species": "zea_mays"}, base_url=CRED_SCORER)
+    # positive control: the call still reaches the host, authenticated, and returns the card
+    assert got == {"ok": 1}
+    assert seen[0].url.host == "scorer.internal"
+    assert seen[0].url.port == 8800
+    token = base64.b64encode(f"scorer:{SECRET}".encode()).decode()
+    assert seen[0].headers["Authorization"] == f"Basic {token}"
+    # the request URL (printed by httpx in its errors) carries no credential
+    assert SECRET not in str(seen[0].url)
 
 
 # --- database URL printed by verify_input_subjects --------------------------------------------
@@ -443,11 +462,6 @@ def test_gltf_upload_with_an_external_buffer_is_refused_without_reading_it(tmp_p
         assert str(ei.value).startswith("Could not parse gltf asset: ")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.validate_asset accepts a GLB whose texture image has an external URI, so a "
-    "public /api/submit upload makes moderator and voter browsers fetch an arbitrary URL",
-)
 @pytest.mark.parametrize(
     "uri",
     ["https://tracker.example/p.png", "file:///etc/passwd", "../../api/next"],
@@ -469,11 +483,6 @@ def test_glb_with_an_external_image_uri_is_refused(uri):
 # --- withheld outputs and the /assets static mount -------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="with the local storage backend /assets/<asset_path> is a StaticFiles mount that "
-    "never checks hidden_at, so a withheld output's bytes stay public at the URL /models shows",
-)
 def test_hidden_output_is_not_served_from_the_assets_mount(tmp_path):
     from fastapi.testclient import TestClient
 
