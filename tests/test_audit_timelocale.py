@@ -270,16 +270,7 @@ _SIDECAR_EXPECTED = {
     "which",
     [
         "reference_provenance.cleared_reference_images",
-        pytest.param(
-            "reference_qa.recon_input_photo_ids",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="reference sidecars are read with the locale codec; a UTF-8 author name "
-                "raises under a non-UTF-8 locale (recon_input_photo_ids reads a valid file as "
-                "not valid JSON)",
-            ),
-        ),
+        "reference_qa.recon_input_photo_ids",
     ],
 )
 def test_utf8_reference_sidecar_is_read_under_a_non_utf8_locale(tmp_path, which):
