@@ -154,7 +154,7 @@ def main() -> int:
             print(report)
         finally:
             db.close()
-    return 0
+    return 1 if report["errors"] else 0
 
 
 if __name__ == "__main__":

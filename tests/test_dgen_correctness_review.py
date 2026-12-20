@@ -155,9 +155,10 @@ def test_a_second_run_of_the_same_model_does_not_overwrite_the_first_runs_glb(db
         db.flush()
         promoted.append((oid, data))
 
-    # each promoted output still serves the GLB that its own verdicts were judged on
-    for oid, data in promoted:
-        out = db.get(ModelOutput, oid)
-        assert (asset_dir / out.asset_path).read_bytes() == data
-    paths = [db.get(ModelOutput, oid).asset_path for oid, _ in promoted]
-    assert len(set(paths)) == 2
+    # the first run's entrant still serves the GLB its verdicts (and votes) were judged on, and the
+    # second run adds no second entrant for the same (task, generator): one entrant per cell
+    (first_oid, first_data), (second_oid, _) = promoted
+    out = db.get(ModelOutput, first_oid)
+    assert (asset_dir / out.asset_path).read_bytes() == first_data
+    assert second_oid is None
+    assert db.query(ModelOutput).filter_by(task_id=t.id).count() == 1

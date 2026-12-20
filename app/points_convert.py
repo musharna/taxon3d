@@ -60,7 +60,8 @@ def array_to_glb(
     """Export an (N,3) vertex array (+optional colours) as a glTF POINTS GLB.
 
     Shared core for points_to_glb / npy_to_glb / the reorient migration. up_axis="z"
-    applies stand_up_z; None keeps coordinates as-is. Clouds above max_points are
+    applies stand_up_z; None or "y" (glTF's own up-axis) keeps coordinates as-is; any other
+    value raises PointsConvertError rather than being read as None. Clouds above max_points are
     randomly subsampled (fixed seed → reproducible); colours ride along the subsample.
     Points with no finite float32 position (NaN, inf, beyond float32's range) are dropped
     with their colours and logged; a cloud with none left raises PointsConvertError.
@@ -72,6 +73,10 @@ def array_to_glb(
         raise PointsConvertError(f"max_points must be an int, got {max_points!r}")
     if max_points < 1:
         raise PointsConvertError(f"max_points must be >= 1, got {max_points}")
+    # Only "z" turns the cloud; every other value used to keep it as-is, so "Z" or "x" left a
+    # Z-up scan lying on its side with no error.
+    if not (up_axis is None or (isinstance(up_axis, str) and up_axis in ("y", "z"))):
+        raise PointsConvertError(f"up_axis must be None, 'y' or 'z', got {up_axis!r}")
     if colors is not None:
         colors = np.asarray(colors)
         if len(colors) != len(verts):

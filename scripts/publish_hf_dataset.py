@@ -159,17 +159,19 @@ def main() -> int:
         print("\ndry run — nothing uploaded")
         return 0
 
+    # `private=True` only applies to a repo this call creates; `exist_ok` hands back an existing
+    # one as it is. So the repo line reports what `repo_info` reads, never what was requested.
     url = api.create_repo(repo_id=args.repo, repo_type="dataset", private=True, exist_ok=True)
-    print(f"repo      : {url} (PRIVATE)")
     api.upload_folder(
         repo_id=args.repo,
         repo_type="dataset",
         folder_path=str(tree),
         commit_message="Taxon3D corpus: admissibility-gated organism meshes and verdicts",
     )
+    private = bool(api.repo_info(repo_id=args.repo, repo_type="dataset").private)
+    print(f"repo      : {url} ({'PRIVATE' if private else 'PUBLIC'})")
     print(f"\nuploaded. Review at https://huggingface.co/datasets/{args.repo}")
-    info = api.repo_info(repo_id=args.repo, repo_type="dataset")
-    print(visibility_line(bool(info.private)))
+    print(visibility_line(private))
     return 0
 
 

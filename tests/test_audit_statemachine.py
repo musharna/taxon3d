@@ -405,8 +405,11 @@ def test_kvote_with_an_output_not_on_the_ballot_leaves_it_unresolved():
 
 @pytest.mark.xfail(
     strict=True,
-    reason="/api/kvote checks ballot.resolved then writes with no row lock or unique key: two "
-    "concurrent submits of one ballot both resolve it and record 2x(K-1) pairwise votes",
+    reason="the double count is fixed (api_kvote claims the ballot with a conditional UPDATE, "
+    "and n == hits == 3 here); what still fails is the harness: request 2 runs INSIDE request "
+    "1's open write transaction, so it waits out the SQLite busy timeout and answers 503, not "
+    "409. Two real requests cannot interleave that way; passing it would mean committing the "
+    "claim apart from the expansion, which can burn a ballot with no relations recorded",
 )
 def test_concurrent_kvotes_on_one_ballot_record_it_once(monkeypatch):
     sid = uuid.uuid4().hex
@@ -508,11 +511,6 @@ def single_use_captcha(monkeypatch):
     integrity.reset_captcha_sessions()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="api_vote flushes VoterSession.captcha_verified but raises 404/403/409 before commit: "
-    "the verification lives only in the in-memory cache, so a restart locks the session out",
-)
 def test_a_session_verified_on_a_refused_request_stays_verified_after_restart(single_use_captcha):
     # Positive control: verified on a vote that commits -> survives the restart.
     ok_sid = uuid.uuid4().hex
@@ -593,11 +591,6 @@ def test_flags_hide_at_threshold_and_repeat_flags_are_idempotent(mem):
     assert mem.query(OutputFlag).filter_by(output_id=o.id).count() == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="flags.record_flag re-hides an admin-restored output when a session that ALREADY "
-    "flagged it repeats the flag: the 'idempotent' repeat counts the old flag toward threshold",
-)
 def test_admin_restore_is_not_undone_by_a_repeated_flag(mem):
     from app import flags
 
@@ -670,11 +663,6 @@ def test_metric_error_then_ok_rescore_clears_the_error(mem, tmp_path, monkeypatc
     assert mem.query(Metric).filter_by(output_id=o.id).count() == 1  # upsert, never a 2nd row
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_service.score_and_store ok->error keeps the old chamfer/fscore/verdict on the "
-    "error row, and spotlight._metrics_dict serves them beside an 'unscored' flag",
-)
 def test_metric_ok_then_error_rescore_does_not_keep_stale_scores(mem, tmp_path, monkeypatch):
     from app import recon_service, spotlight
 
@@ -689,6 +677,30 @@ def test_metric_ok_then_error_rescore_does_not_keep_stale_scores(mem, tmp_path, 
     assert spotlight.derive_flags(m) == [("unscored", "no objective score")]
     assert (m.chamfer, m.fscore, m.coverage, m.species_verdict) == (None, None, None, None)
     assert spotlight._metrics_dict(m)["chamfer"] is None
+
+
+def test_metric_ok_then_unreadable_card_clears_the_scores(mem, tmp_path, monkeypatch):
+    """A card no column can hold is an error like a failed scorer, and clears the earlier run's
+    scores the same way. `within_variation` is the scorer's yes or no: the string "false" was
+    read by its truthiness and stored as a PASS over the old row."""
+    from app import recon_service
+
+    o = _metric_output(mem, tmp_path, monkeypatch)
+    m = recon_service.score_and_store(mem, o, scorer=lambda glb, slug: _CARD)
+    assert (m.status, m.chamfer, m.species_verdict, m.gt_version_hash) == (
+        "ok",
+        0.012,
+        "PASS",
+        "sha-1",
+    )  # positive control
+    bad = {**_CARD, "within_variation": "false"}
+    m = recon_service.score_and_store(mem, o, scorer=lambda glb, slug: bad)
+    assert (m.status, m.detail) == (
+        "error",
+        "scorer card within_variation is not a boolean: 'false'",
+    )
+    assert [getattr(m, f) for f in recon_service._RESULT_FIELDS] == [None] * 11
+    assert (m.scorer_version, m.gt_version_hash) == ("", "")
 
 
 # ----------------------------------------------------------------- D-Gen promotion lifecycle
@@ -722,13 +734,15 @@ def test_a_second_dgen_promotion_does_not_rewrite_the_first_entrants_mesh(mem, t
         )
         mem.flush()
         assert (it.is_best, it.output_id) == (True, oid)
-        return mem.get(ModelOutput, oid)
+        return None if oid is None else mem.get(ModelOutput, oid)
 
     first = promote(b"RUN-1-MESH")
     # Positive control: the first entrant serves the mesh it was promoted with.
     assert (tmp_path / "assets" / first.asset_path).read_bytes() == b"RUN-1-MESH"
     second = promote(b"RUN-2-MESH")
-    assert (tmp_path / "assets" / second.asset_path).read_bytes() == b"RUN-2-MESH"
+    # One entrant per (task, generator): the second run marks its best round, adds no entrant.
+    assert second is None
+    assert mem.query(ModelOutput).filter_by(task_id=t.id).count() == 1
     # Votes already cast on `first` were cast on RUN-1's mesh; it must still be that mesh.
     assert (tmp_path / "assets" / first.asset_path).read_bytes() == b"RUN-1-MESH"
 
@@ -998,11 +1012,6 @@ def test_provider_job_that_never_finishes_times_out(clock, kind):
     assert (job.polls, job.downloads) == (5, [])  # t = 0, 5, 10, 15, 20
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_tripo's timeout_s counts only its own sleeps, not wall clock: slow polls "
-    "overrun it many times over and poll_interval_s=0 never times out",
-)
 @pytest.mark.parametrize(
     "poll_cost,interval", [(100.0, 5), (1.0, 0)], ids=["slow-polls", "zero-interval"]
 )

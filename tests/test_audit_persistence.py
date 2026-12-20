@@ -259,12 +259,6 @@ def test_a_bundle_imports_into_a_fresh_sqlite_db(tmp_path):
     assert _generators(target) == [(1, "g1", "G1", "text_to_3d")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public.import_bundle builds the target schema with create_all, not "
-    "ensure_schema, so a SQLite DB from before a column existed (generator.paradigm) fails the "
-    "import with OperationalError: no such column",
-)
 def test_a_bundle_imports_into_a_sqlite_db_from_before_a_column_existed(tmp_path):
     _write_bundle(tmp_path / "bundle", {"generator": [_GEN_ROW]})
     target = tmp_path / "preview.db"
@@ -393,12 +387,6 @@ def test_the_uploader_skips_identical_and_replaces_resized_blobs(tmp_path):
     assert older.read(_MANIFEST_KEY) == new
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public._upload_assets treats an equal byte size as identical, so a re-published "
-    "blob whose content changed but whose length did not (a gallery manifest naming 2.jpg instead "
-    "of 1.jpg) is skipped and storage keeps the old one",
-)
 def test_the_uploader_replaces_a_changed_blob_of_the_same_size(tmp_path):
     old = json.dumps([{"file": "1.jpg", "passed_qa": True}]).encode()
     new = json.dumps([{"file": "2.jpg", "passed_qa": True}]).encode()
@@ -521,12 +509,6 @@ def test_harvest_plan_finds_a_live_vote_above_the_study_range(tmp_path):
     assert (p["vote_collisions"], p["comparison_collisions"]) == ([], [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="harvest_live_votes.plan only reads public votes with id > the study's max id, so a "
-    "live vote whose id the study already used for a different vote is neither harvested nor "
-    "reported as a collision: it is silently left behind",
-)
 def test_harvest_plan_reports_a_live_vote_whose_id_the_study_already_used(tmp_path):
     study, public = tmp_path / "study.db", tmp_path / "public.db"
     # Vote 2 in the study is an internal vote the public instance never saw.
@@ -626,12 +608,6 @@ def test_a_complete_contact_sheet_is_reused_and_decodes(tmp_path, monkeypatch):
     assert _decodes(tmp_path / "renders" / "7_multi4.png") == (32, 32)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_render.render_contact_sheets writes the sheet in place, so a write cut short "
-    "(ENOSPC) leaves a truncated PNG newer than its mesh, which sheet_is_current then accepts "
-    "forever: the next run skips it and the judge is handed a corrupt image",
-)
 def test_a_partially_written_contact_sheet_is_rendered_again(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ASSET_DIR", tmp_path)
     _mesh(tmp_path)

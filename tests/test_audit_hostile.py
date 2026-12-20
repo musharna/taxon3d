@@ -136,24 +136,10 @@ def test_an_unused_in_range_id_is_an_ordinary_miss(case, monkeypatch):
     assert r.json()["detail"] == _expected_detail(case, MISSING_ID)
 
 
-#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422, and the
-#: app/routes/vote.py routes (flag, kvote, media, media_lod, vote) answer their own 404 since #319;
-#: these do not.
-_UNBOUNDED_ID_ROUTES = {"submit", "trait_page"}
-_OVERFLOW_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="an integer id past 2**63-1 reaches db.get() and SQLite raises OverflowError: a 500",
-)
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(c, marks=_OVERFLOW_XFAIL) if c in _UNBOUNDED_ID_ROUTES else c
-        for c in sorted(_ID_CASES)
-    ],
-)
+#: The admin routes bound their ids (`_PathId`, app/routes/admin.py) and answer 422, the
+#: app/routes/vote.py routes (flag, kvote, media, media_lod, vote) answer their own 404 since #319,
+#: and submit and trait_page check the id against the column (app/ingest.py `_id_fits`).
+@pytest.mark.parametrize("case", sorted(_ID_CASES))
 def test_id_past_int64_is_refused_not_a_server_error(case, monkeypatch):
     monkeypatch.setattr(config, "INTERNAL_PAGES_ENABLED", True)
     # positive control: an ordinary unused id, the same route answers normally

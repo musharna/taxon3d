@@ -62,10 +62,6 @@ def test_readme_stats_without_arguments_writes_the_snapshot(monkeypatch, tmp_pat
     assert json.loads(capsys.readouterr().out) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="readme_stats.py ignores argv: --help overwrites docs/stats/readme.json",
-)
 def test_readme_stats_help_prints_usage_and_writes_nothing(monkeypatch, tmp_path, capsys):
     readme_stats, out = _readme_stats_setup(monkeypatch, tmp_path)
     monkeypatch.setattr(sys, "argv", ["readme_stats.py", "--help"])
@@ -128,10 +124,6 @@ def test_fetch_benchmarks_without_arguments_fetches_and_records(monkeypatch, tmp
     assert capsys.readouterr().out == "  + 1UBQ\nmanifest now has 1 entries\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fetch_benchmarks.py ignores argv: --help downloads from RCSB and rewrites manifest.json",
-)
 def test_fetch_benchmarks_help_prints_usage_and_fetches_nothing(monkeypatch, tmp_path, capsys):
     fetch_benchmarks, assets, manifest, urls = _fetch_benchmarks_setup(monkeypatch, tmp_path)
     monkeypatch.setattr(sys, "argv", ["fetch_benchmarks.py", "--help"])
@@ -157,10 +149,6 @@ def test_gen_og_image_without_arguments_writes_the_card(monkeypatch, tmp_path, c
     assert capsys.readouterr().out == f"wrote {out} ({out.stat().st_size} bytes)\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="gen_og_image.py ignores argv: --help overwrites the tracked app/static/og-default.png",
-)
 def test_gen_og_image_help_prints_usage_and_writes_nothing(monkeypatch, tmp_path, capsys):
     from scripts import gen_og_image
 
@@ -213,10 +201,6 @@ def test_render_gt_without_arguments_bakes_each_species(monkeypatch, capsys):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="render_gt.py ignores argv: --help re-bakes and overwrites every GT GLB in storage",
-)
 def test_render_gt_help_prints_usage_and_bakes_nothing(monkeypatch, capsys):
     render_gt, baked = _render_gt_setup(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["render_gt.py", "--help"])
@@ -296,8 +280,8 @@ def test_judge_vlm_dry_run_alone_never_reaches_the_paid_judge(monkeypatch, capsy
 #
 # A bare `sqlite3.connect` CREATES the file when it is missing, so a typo'd path leaves an empty
 # 0-byte DB behind and the run dies with an `OperationalError: no such table` traceback, even in
-# the default dry run. promote_generators now opens with `mode=ro`/`rw` and refuses; the other
-# two still create the file.
+# the default dry run. promote_generators, rederive_completeness and tag_cohorts_from_study now
+# open with `mode=ro`/`rw` and refuse.
 
 
 def _seed_rederive_db(path):
@@ -323,10 +307,6 @@ def test_rederive_completeness_dry_run_on_a_real_db(monkeypatch, tmp_path, capsy
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="rederive_completeness.py --db <missing> creates an empty DB file, then tracebacks",
-)
 def test_rederive_completeness_missing_db_is_refused_and_not_created(monkeypatch, tmp_path):
     from scripts import rederive_completeness
 
@@ -421,10 +401,6 @@ def test_tag_cohorts_from_study_tags_a_real_copy(monkeypatch, tmp_path, capsys):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="tag_cohorts_from_study.py --prod-copy <missing> creates an empty DB, then tracebacks",
-)
 def test_tag_cohorts_from_study_missing_copy_is_refused_and_not_created(monkeypatch, tmp_path):
     from scripts import tag_cohorts_from_study
 
@@ -497,17 +473,44 @@ def test_backfill_paradigms_commit_writes_a_classified_generator(monkeypatch, tm
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backfill_paradigms.py --commit with an unmapped generator tracebacks (ValueError); "
-    "its clean 'UNMAPPED ... exit 1' branch is unreachable",
-)
 def test_backfill_paradigms_commit_refuses_unmapped_with_exit_1(monkeypatch, tmp_path, capsys):
     backfill_paradigms, _ = _backfill_db(tmp_path, monkeypatch, slug="mystery-gen", source="weird")
     assert backfill_paradigms.main(["--commit"]) == 1
     assert capsys.readouterr().out == (
         "\nUNMAPPED (1): ['mystery-gen']\nAdd rules for these before --commit.\n"
     )
+
+
+def test_backfill_paradigms_commit_with_any_unmapped_writes_nothing(monkeypatch, tmp_path, capsys):
+    """Was a bug: --commit raised ValueError here instead of the clean refusal. The refusal is
+    all-or-nothing: a classifiable generator beside an unmapped one is not written either."""
+    import sqlite3
+
+    backfill_paradigms, path = _backfill_db(
+        tmp_path, monkeypatch, slug="mystery-gen", source="weird"
+    )
+    with sqlite3.connect(path) as c:
+        c.execute(
+            "INSERT INTO generator (id, slug, name, description, kind, is_anonymous, paradigm) "
+            "VALUES (6, 'fal:hyper3d', 'H', '', 'model', 0, '')"
+        )
+        c.execute(
+            "INSERT INTO model_output (id, task_id, generator_id, title, asset_path, "
+            "asset_format, meta_json, n_comparisons, is_gold, created, source) "
+            "VALUES (10, 1, 6, 'o', 'b.glb', 'glb', '{}', 0, 0, '2026-01-01', 'api:fal:hyper3d')"
+        )
+        c.commit()
+    assert backfill_paradigms.main(["--commit"]) == 1
+    out = capsys.readouterr().out
+    assert f"  {'fal:hyper3d':40s} -> image_recon\n" in out  # positive control: it was classified
+    assert out.endswith("\nUNMAPPED (1): ['mystery-gen']\nAdd rules for these before --commit.\n")
+    with sqlite3.connect(path) as c:
+        assert c.execute(
+            "SELECT id, paradigm FROM generator WHERE id IN (5, 6) ORDER BY id"
+        ).fetchall() == [
+            (5, ""),
+            (6, ""),
+        ]
 
 
 def _verify_inputs_setup(monkeypatch):
@@ -589,11 +592,6 @@ def test_validate_completeness_writes_a_passing_report(monkeypatch, tmp_path):
     assert "- Binary agreement kappa=0.750 — MODERATE, clearing the preregistered 0.6 gate" in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="validate_completeness.py --apply crashes (TypeError formatting None) when no "
-    "output has both a human label and a prediction",
-)
 def test_validate_completeness_with_no_eval_set_reports_and_exits_2(monkeypatch, tmp_path):
     from app.completeness_validation import agreement
 
@@ -749,11 +747,6 @@ def test_add_reference_photo_writes_under_the_asset_dir(monkeypatch, tmp_path, c
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_api_recon.py reads the reference photo from <repo>/data/assets, not "
-    "config.ASSET_DIR, so with BIO3D_DATA_DIR set it reports the photo missing",
-)
 def test_generate_api_recon_reads_the_reference_from_the_asset_dir(monkeypatch, tmp_path, capsys):
     import app.image3d
     from app import config
@@ -809,10 +802,6 @@ def test_qa_reference_gallery_independence_only_reports_on_stdout(monkeypatch, t
     assert cap.err == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="qa_reference_gallery.py prints its REFUSING error (exit 2) on stdout, not stderr",
-)
 def test_qa_reference_gallery_refusal_goes_to_stderr(monkeypatch, tmp_path, capsys):
     qa_reference_gallery = _qa_gallery_setup(monkeypatch, tmp_path, with_input_sidecar=False)
     assert qa_reference_gallery.main() == 2
@@ -857,11 +846,6 @@ def test_label_server_imports_an_existing_seed_then_serves(monkeypatch, tmp_path
     assert served == [{"host": "127.0.0.1", "port": 8765, "log_level": "warning"}]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="label_server.py --seed <missing file> is skipped silently and the server starts "
-    "without the prior verdicts",
-)
 def test_label_server_missing_seed_is_an_error(monkeypatch, tmp_path, capsys):
     label_server, sample, store, served = _label_server_setup(monkeypatch, tmp_path)
     typo = tmp_path / "calibration_lables.csv"

@@ -397,3 +397,23 @@ def test_a_crop_that_matches_nothing_exits_naming_it(db_factory, harness):
         _rubric_task(db, TAXON)
     with pytest.raises(SystemExit, match="--crop 'quercus' matched no taxon with a task"):
         commission_arena.main(["--roster", "m1", "--crop", "quercus", "--dry-run"])
+
+
+def test_an_unbalanced_quote_in_the_sandbox_prefix_is_refused_by_the_parser(
+    db_factory, harness, capsys
+):
+    """--sandbox-prefix is read as shell words, so an unclosed quote is a usage error before any
+    call is billed; str.split used to hand Blender a wrapper named "'/opt/my" instead."""
+    llm_calls, blender = harness
+    with db_factory() as db:
+        _rubric_task(db, TAXON)
+    with pytest.raises(SystemExit) as exc:
+        commission_arena.main(["--roster", "m1", "--sandbox-prefix", "'/opt/my tools/heavy-run"])
+    assert exc.value.code == 2
+    assert "--sandbox-prefix" in capsys.readouterr().err
+    assert llm_calls == [] and blender.calls == [] and _rows(db_factory) == []
+    # positive control: the same path, quoted, reaches the preflight as one argv element
+    assert (
+        commission_arena.main(["--roster", "m1", "--sandbox-prefix", "'/opt/my tools/w' -x"]) == 0
+    )
+    assert blender.calls[0] == ["/opt/my tools/w", "-x", "blender", "--version"]

@@ -5,6 +5,7 @@ vote-driven Rating.
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
 
@@ -53,13 +54,26 @@ def _get_or_create_metric(db: Session, output_id: int) -> Metric:
     return m
 
 
+def _store_error(m: Metric, detail: str) -> None:
+    """Mark the row as this run's error. Every result field is reset: the row may hold an
+    earlier run's score, and the spotlight and the board read those fields beside the status."""
+    for name in _RESULT_FIELDS:
+        setattr(m, name, None)
+    m.scorer_version = ""
+    m.gt_version_hash = ""
+    m.status = "error"
+    m.detail = detail
+
+
 def score_and_store(db: Session, output: ModelOutput, *, scorer=_default_scorer) -> Metric:
     """Score one output's GLB vs its task GT and upsert a Metric row (best-effort).
 
     `scorer(glb_bytes, species_slug) -> dict` is injectable so tests run without the live
     microservice. A scorer/read failure, or a card holding a value no Metric column can
-    (non-finite, the wrong type, wider than its column), stores status='error' and never
-    raises.
+    (non-finite, the wrong type, wider than its column), stores status='error', clearing any
+    earlier run's scores, and never raises. The one exception is ScoringDisabled: scoring
+    switched off is the instance's state, not this output's failure, so it is raised and no
+    row is touched (rescore_all reports it instead of overwriting promoted scores).
 
     Ordering matters for concurrency: the (multi-second) scorer HTTP round-trip runs
     FIRST, with only read-only DB access (the species-slug lookup). The Metric row is
@@ -75,21 +89,21 @@ def score_and_store(db: Session, output: ModelOutput, *, scorer=_default_scorer)
         # The scorer resolves GT by SPECIES SLUG (not the bio3d Task PK); injected fakes
         # ignore the second arg, so unit tests pass with a None slug.
         card = scorer(glb, slug)
+    except ScoringDisabled:
+        raise  # the instance's state, not this output's failure: leave its row alone
     except Exception as e:  # noqa: BLE001 — best-effort; capture and continue the batch
         scorer_err = str(e)
 
     # --- write phase: short-lived lock only ---
     m = _get_or_create_metric(db, output.id)
     if scorer_err is not None or card is None:
-        m.status = "error"
-        m.detail = scorer_err or "scorer returned no card"
+        _store_error(m, scorer_err or "scorer returned no card")
         db.flush()
         return m
     try:
         fields = _card_fields(card)
     except Exception as e:  # noqa: BLE001 — best-effort; capture and continue the batch
-        m.status = "error"
-        m.detail = str(e)
+        _store_error(m, str(e))
     else:
         for name, value in fields.items():
             setattr(m, name, value)
@@ -144,6 +158,23 @@ def _text(where: str, v, column: str):
     return v
 
 
+# The nullable Metric columns a card fills (scorer_version and gt_version_hash are NOT NULL, ""
+# when unknown): an error row resets them all, so no earlier run's score outlives it.
+_RESULT_FIELDS = (
+    "chamfer",
+    "nearest_shape_distance",
+    "nearest_gt_idx",
+    "fscore",
+    "tau",
+    "coverage",
+    "gt_band_lo",
+    "gt_band_hi",
+    "species_verdict",
+    "point_count",
+    "icp_seed",
+)
+
+
 def _card_fields(card: dict) -> dict:
     """Map a scorer card onto Metric columns, or raise naming the first field no column can
     hold. Pure: the row is written only once the whole card has mapped, so a bad card never
@@ -171,7 +202,11 @@ def _card_fields(card: dict) -> dict:
     band = card.get("band") or {}
     fields["gt_band_lo"] = _finite("band.band_median", band.get("band_median"))
     fields["gt_band_hi"] = _finite("band.band_p75", band.get("band_p75"))
+    # `within_variation` is the scorer's yes or no, and only a JSON boolean says which: read by
+    # its truthiness, the strings "false" and "FAIL" were stored as a PASS.
     wv = card.get("within_variation")
+    if wv is not None and not isinstance(wv, bool):
+        raise ValueError(f"scorer card within_variation is not a boolean: {wv!r}")
     fields["species_verdict"] = (
         ("PASS" if wv else "FAIL")
         if wv is not None
@@ -197,6 +232,11 @@ def rescore_all(db: Session, *, scorer=_default_scorer) -> dict:
 
     Skips non-mesh (PDB/SDF) outputs AND mesh outputs whose Task has no species slug
     (the demo meshes) — only Mode-B recon-benchmark GLBs are scored against the service.
+
+    When the scorer refuses because scoring is off (the public instance, whose scores are
+    promoted, never recomputed) the run stops at the first output it would have scored, no
+    score is overwritten, and the tally carries a "disabled" key with the reason. (Recording the
+    refusal as each output's error would overwrite every promoted score with status="error".)
     """
     outs = db.execute(select(ModelOutput).where(ModelOutput.is_gold.is_(False))).scalars().all()
     scored = errors = skipped = 0
@@ -207,7 +247,17 @@ def rescore_all(db: Session, *, scorer=_default_scorer) -> dict:
         if species_slug_for_task(db, o.task_id) is None:
             skipped += 1  # not a recon-benchmark task
             continue
-        m = score_and_store(db, o, scorer=scorer)
+        try:
+            m = score_and_store(db, o, scorer=scorer)
+        except ScoringDisabled as e:
+            # Raised before this output's write phase, so there is nothing of it to undo.
+            return {
+                "outputs": len(outs),
+                "scored": scored,
+                "errors": errors,
+                "skipped": skipped,
+                "disabled": str(e),
+            }
         if m.status == "ok":
             scored += 1
         else:
@@ -363,7 +413,7 @@ def recon_method_leaderboard(db: Session, task_id: int) -> list[dict]:
             organ_by_gen[o.generator_id].append(om)
 
     names = generator_display_names(db)
-    rows = []
+    ranked: list[tuple[float, dict]] = []  # (unrounded mean, row)
     for gid, ms in by_gen.items():
         chamfers = [m.chamfer for m in ms]
         fscores = [m.fscore for m in ms if m.fscore is not None]
@@ -389,9 +439,11 @@ def recon_method_leaderboard(db: Session, task_id: int) -> list[dict]:
             "gt_band": [best_m.gt_band_lo, best_m.gt_band_hi],
         }
         row.update(_organ_summary(organ_by_gen.get(gid, [])))
-        rows.append(row)
-    rows.sort(key=lambda r: r["chamfer_mean"])
-    return rows
+        ranked.append((chamfer_mean, row))
+    # Rank on the measured mean, not its 4-dp display: a worse method whose mean rounds to the
+    # same value as a better one's was ordered by storage instead.
+    ranked.sort(key=lambda p: p[0])
+    return [row for _, row in ranked]
 
 
 def _organ_summary(oms: list[OrganMetric]) -> dict:
@@ -496,6 +548,13 @@ def _rank_avg(values: list[float]) -> list[float]:
     return ranks
 
 
+def _rank_spans(values: list[float]) -> list[tuple[int, int]]:
+    """The 1-based ranks (ascending) each of `values` can take, as (first, last): a tied value
+    spans every place its tie group holds, an untied one a single place."""
+    ordered = sorted(values)
+    return [(bisect.bisect_left(ordered, v) + 1, bisect.bisect_right(ordered, v)) for v in values]
+
+
 def agreement(db: Session, task_id: int) -> dict:
     """Vote↔metric agreement: metric rank (chamfer asc) vs Mode-A BT rank (bt desc).
 
@@ -586,6 +645,18 @@ def agreement(db: Session, task_id: int) -> dict:
     else:
         status = "ok"
 
+    # The badge, like the Spearman, ranks the voted methods among themselves, and a tie places
+    # nothing: a method disagrees when no place it can take by the metric is one it can take by
+    # the votes. Comparing the display ranks instead badged a voted method below a vote-less one
+    # (counted in its metric rank, not in its vote rank), and badged ties by storage order.
+    m_span = _rank_spans([e["chamfer"] for e in common])
+    v_span = _rank_spans([-e["bt"] for e in common])
+    disagree = {
+        e["generator_id"]
+        for e, (m_lo, m_hi), (v_lo, v_hi) in zip(common, m_span, v_span, strict=True)
+        if m_hi < v_lo or v_hi < m_lo
+    }
+
     rows = []
     for e in by_chamfer:
         mr = metric_rank[e["generator_id"]]
@@ -595,7 +666,7 @@ def agreement(db: Session, task_id: int) -> dict:
                 "generator": e["generator"],
                 "metric_rank": mr,
                 "vote_rank": vr,
-                "disagree": vr is not None and mr != vr,  # metric and votes rank it differently
+                "disagree": e["generator_id"] in disagree,  # metric and votes rank it differently
             }
         )
     return {

@@ -307,7 +307,8 @@ geometry) and **deduplicated** by content hash within a (task, generator).
 JSON/upload endpoints:
 
 - `GET  /api/tasks` — list task ids/slugs to target.
-- `POST /api/categories` · `POST /api/generators` — upsert by slug.
+- `POST /api/categories` · `POST /api/generators` — upsert by slug. Give a generator its
+  `paradigm` (e.g. `"image_recon"`); one without a paradigm is never served for voting.
 - `POST /api/tasks` — create a task (`{category, title, prompt}`).
 - `POST /api/outputs` — multipart upload (`task_id`, `generator_slug`, optional
   `generator_name`, `title`, `meta` JSON, `file`). Returns `{id, created, ...}`

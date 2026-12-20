@@ -222,14 +222,6 @@ def _build_release_at(db_session, store, parent: Path, monkeypatch, wall_clock: 
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "build_dataset_release writes the release tarball with tarfile 'w:gz' defaults, so the "
-        "gzip header mtime and every member's mtime/uid/uname are the build machine's, not the "
-        "data's: identical inputs give a different .tar.gz on every build"
-    ),
-)
 def test_release_tarball_is_byte_identical_for_identical_inputs(db_session, tmp_path, monkeypatch):
     _release_fixture(db_session)
     store = _store(tmp_path / "src")
