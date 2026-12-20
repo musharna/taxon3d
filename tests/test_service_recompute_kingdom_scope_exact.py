@@ -54,6 +54,7 @@ def test_replaces_this_scope_and_returns_the_counts(db, monkeypatch):
         players=[g1.id, g3.id, g2.id, g4.id, g5.id],  # a skipped player between two kept
         matches=[(g1.id, g2.id), (g2.id, g1.id)],
         groups=[1, 1],
+        ties=[True, True],
     )
     bt = record_bt(
         monkeypatch,
@@ -77,7 +78,7 @@ def test_replaces_this_scope_and_returns_the_counts(db, monkeypatch):
         (
             [g1.id, g3.id, g2.id, g4.id, g5.id],
             [(g1.id, g2.id), (g2.id, g1.id)],
-            {"bootstrap": 9, "groups": [1, 1]},
+            {"bootstrap": 9, "groups": [1, 1], "ties": [True, True]},
         )
     ]
     db.rollback()  # commit=True made it durable

@@ -410,11 +410,6 @@ def test_ranking_names_unknown_match_ids_when_players_is_nonempty(fit):
     assert str(ei.value) == "matches reference ids not in players: [2]"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ranking._fit_strengths returns {} for empty players before checking that matches "
-    "name only known ids, so a vote log of unknown ids fits to an empty board",
-)
 @pytest.mark.parametrize("fit", ["bradley_terry", "significance_matrix"])
 def test_ranking_names_unknown_match_ids_when_players_is_empty(fit):
     from app import ranking

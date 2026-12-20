@@ -76,6 +76,7 @@ def rebuild(
     idx = {s: i for i, s in enumerate(slugs)}
     matches: list[tuple[int, int]] = []
     groups: list[int] = []
+    ties: list[bool] = []  # each half of a split tie: fitted as a win, counted as half a game
     gkeys: dict[str, int] = {}
     for n, r in enumerate(prefs):
         if r["criterion"] != criterion:
@@ -91,14 +92,17 @@ def rebuild(
         if r["winner"] == "a":
             matches.append((a, b))
             groups.append(g)
+            ties.append(False)
         elif r["winner"] == "b":
             matches.append((b, a))
             groups.append(g)
+            ties.append(False)
         elif r["winner"] == "tie":
             matches.extend([(a, b), (b, a)])
             groups.extend([g, g])
+            ties.extend([True, True])
     res = ranking.bradley_terry(
-        list(range(len(slugs))), matches, bootstrap=bootstrap, groups=groups
+        list(range(len(slugs))), matches, bootstrap=bootstrap, groups=groups, ties=ties
     )
     rows = [
         {

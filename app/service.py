@@ -410,6 +410,30 @@ def _matches_for_scope(
     verified_only=True further restricts to votes from a session with a linked
     User (VoterSession.user_id set) — the "verified-only" leaderboard scope.
     """
+    matches, groups, _ties = _bt_matches_for_scope(
+        db,
+        criterion_id,
+        category_id,
+        include_ties,
+        verified_only,
+        category_ids=category_ids,
+    )
+    return matches, groups
+
+
+def _bt_matches_for_scope(
+    db: Session,
+    criterion_id: int,
+    category_id: int | None = None,
+    include_ties: bool = True,
+    verified_only: bool = False,
+    *,
+    category_ids: set[int] | None = None,
+) -> tuple[list[tuple[int, int]], list[int], list[bool]]:
+    """`_matches_for_scope`, plus one flag per match marking each half of a split tie.
+
+    `ranking.bradley_terry(..., ties=...)` takes the flags so a tie counts as ONE game in
+    `n_games` (as `apply_vote` and `head_to_head_record` count it), not one per half."""
     rows = _scope_rows(
         db,
         criterion_id,
@@ -419,19 +443,23 @@ def _matches_for_scope(
     )
     matches: list[tuple[int, int]] = []
     groups: list[int] = []
+    ties: list[bool] = []
     for gen_a, gen_b, winner, gkey in rows:
         if winner == "a":
             matches.append((gen_a, gen_b))
             groups.append(gkey)
+            ties.append(False)
         elif winner == "b":
             matches.append((gen_b, gen_a))
             groups.append(gkey)
+            ties.append(False)
         elif winner == "tie" and include_ties:
             matches.append((gen_a, gen_b))
             groups.append(gkey)
             matches.append((gen_b, gen_a))
             groups.append(gkey)
-    return matches, groups
+            ties.extend((True, True))
+    return matches, groups, ties
 
 
 def _scope_rows(
@@ -769,10 +797,12 @@ def _verified_leaderboard_rows_uncached(
         cat = db.execute(select(Category).where(Category.slug == category)).scalars().first()
         category_id = cat.id if cat else None
     players = _players_for_scope(db, category_id, category_ids=category_ids)
-    matches, groups = _matches_for_scope(
+    matches, groups, ties = _bt_matches_for_scope(
         db, crit.id, category_id, verified_only=True, category_ids=category_ids
     )
-    result = ranking.bradley_terry(players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups)
+    result = ranking.bradley_terry(
+        players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups, ties=ties
+    )
     names = generator_display_names(db)
     gens = _generators_by_id(db, players)
     rows = []
@@ -811,8 +841,10 @@ def kingdom_leaderboard_rows(
     if crit is None:
         return []
     players = _players_for_scope(db, category_ids=category_ids)
-    matches, groups = _matches_for_scope(db, crit.id, category_ids=category_ids)
-    result = ranking.bradley_terry(players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups)
+    matches, groups, ties = _bt_matches_for_scope(db, crit.id, category_ids=category_ids)
+    result = ranking.bradley_terry(
+        players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups, ties=ties
+    )
     names = generator_display_names(db)
     gens = _generators_by_id(db, players)
     rows = []
@@ -956,9 +988,11 @@ def recompute_scope(
     db: Session, criterion: Criterion, category_id: int | None, commit: bool = True
 ) -> dict:
     """Refit Bradley-Terry for one (criterion, category) scope and cache Rating rows."""
-    matches, groups = _matches_for_scope(db, criterion.id, category_id)
+    matches, groups, ties = _bt_matches_for_scope(db, criterion.id, category_id)
     players = sorted(set(_players_for_scope(db, category_id)) | {p for m in matches for p in m})
-    result = ranking.bradley_terry(players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups)
+    result = ranking.bradley_terry(
+        players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups, ties=ties
+    )
     for gid in players:
         rating = get_or_create_rating(db, gid, criterion.id, category_id)
         rating.bt_score = result.scores.get(gid, ranking.BT_BASE)
@@ -989,8 +1023,10 @@ def recompute_kingdom_scope(
     longer has one.
     """
     players = _players_for_scope(db, category_ids=category_ids)
-    matches, groups = _matches_for_scope(db, criterion.id, category_ids=category_ids)
-    result = ranking.bradley_terry(players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups)
+    matches, groups, ties = _bt_matches_for_scope(db, criterion.id, category_ids=category_ids)
+    result = ranking.bradley_terry(
+        players, matches, bootstrap=config.BT_BOOTSTRAP, groups=groups, ties=ties
+    )
     db.execute(
         delete(KingdomRating).where(
             KingdomRating.kingdom == kingdom, KingdomRating.criterion_id == criterion.id

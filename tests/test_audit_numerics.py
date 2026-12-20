@@ -132,11 +132,6 @@ def test_board_counts_a_decisive_vote_as_one_game(db):
     assert games == {ga: 1, gb: 1}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a single tie vote is stored as n_games=2 per generator (split tie counted twice)",
-)
 def test_board_counts_a_tie_vote_as_one_game(db):
     # ranking.BTResult documents "ties count as 1" and head_to_head_record counts a tie as ONE
     # game, but _matches_for_scope splits a tie into (a,b)+(b,a) and bradley_terry counts both.
