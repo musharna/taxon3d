@@ -210,12 +210,6 @@ _DECODE_EXPECTED = {
 
 @posix_only
 @pytest.mark.parametrize("which", sorted(_DECODE_EXPECTED))
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Blender's stderr is decoded with the locale codec (subprocess text=True), so one "
-    "non-ASCII byte raises UnicodeDecodeError instead of the module's own failure",
-)
 def test_blender_stderr_with_utf8_bytes_is_reported_not_crashed_on(tmp_path, which):
     # Blender prints the names it imports; a mesh called "Pétale" is ordinary botany.
     fake = _fake_exe(

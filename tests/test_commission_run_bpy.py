@@ -156,6 +156,8 @@ def test_blender_is_started_headless_on_our_runner_in_a_throwaway_directory(blen
     (call,) = blender.calls
     cwd = call.kwargs["cwd"]
     assert call.args == (["blender", "--background", "--python", f"{cwd}/runner.py"],)
+    # The child publishes its pid (its process group's id) so the whole group can be killed.
+    assert callable(call.kwargs.pop("preexec_fn"))
     assert call.kwargs == {
         "env": {**commission._sandbox_env(out), "GEN_SCRIPT": f"{cwd}/gen.py"},
         "cwd": cwd,
@@ -164,6 +166,7 @@ def test_blender_is_started_headless_on_our_runner_in_a_throwaway_directory(blen
         "encoding": "utf-8",  # whatever the locale: the script's output is not ours to trust
         "errors": "replace",
         "timeout": 120,
+        "start_new_session": True,  # one process group holding everything the script starts
     }
     # The directory the script runs in was made for this run under the system temp directory. It
     # held the model's script and our runner, nothing else, and it is gone once the run is over.

@@ -582,11 +582,6 @@ def test_openrouter_complete_retries_a_rate_limit():
     assert (out, post.n, slept) == ("print(1)", 2, [1])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission.openrouter_complete retries a non-retryable 401/402/400 three times "
-    "(3 billed calls + 3 s per cell) before raising",
-)
 @pytest.mark.parametrize("code", [400, 401, 402])
 def test_openrouter_complete_does_not_retry_a_client_error(code):
     import httpx
@@ -600,11 +595,6 @@ def test_openrouter_complete_does_not_retry_a_client_error(code):
     assert (post.n, slept) == (1, [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission.openrouter_complete turns a 200 error body into a bare KeyError "
-    "'choices' that names neither the model nor the provider's message",
-)
 def test_openrouter_complete_names_the_model_for_a_200_error_body():
     from app import commission
 
@@ -615,6 +605,26 @@ def test_openrouter_complete_names_the_model_for_a_200_error_body():
         commission.openrouter_complete(post, "m/x", "p", api_key="k", sleep_fn=lambda s: None)
     assert post.n == 3
     assert "m/x" in str(ei.value) and "Provider returned error" in str(ei.value)
+
+
+def test_vision_complete_names_the_model_for_a_200_error_body():
+    """The same body through the agentic critic's client, which shares the retry and the parse."""
+    from app import agentic
+
+    ok = {"choices": [{"message": {"content": "looks like a leaf"}}]}
+    # Positive control: a transient error body is retried and the next good answer returned.
+    post = _Post(_or_resp(200, {"error": {"code": 502, "message": "x"}}), _or_resp(200, ok))
+    out = agentic.vision_complete(
+        post, "m/v", "p", b"\x89PNG", api_key="k", sleep_fn=lambda s: None
+    )
+    assert (out, post.n) == ("looks like a leaf", 2)
+
+    body = {"error": {"code": 502, "message": "Provider returned error"}}
+    post = _Post(*[_or_resp(200, body)] * 3)
+    with pytest.raises(RuntimeError) as ei:
+        agentic.vision_complete(post, "m/v", "p", b"\x89PNG", api_key="k", sleep_fn=lambda s: None)
+    assert post.n == 3
+    assert "m/v" in str(ei.value) and "Provider returned error" in str(ei.value)
 
 
 def _commission_run(post, capsys, caplog):
@@ -662,8 +672,8 @@ def test_commission_run_batch_stops_on_an_account_failure(capsys, caplog):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="commission.run_batch drops the exception behind every dispatch_failed cell; "
-    "nothing printed or logged names the cause",
+    reason="the cause is now printed (see the test below), but this pins 3 calls for a 400, which "
+    "test_openrouter_complete_does_not_retry_a_client_error forbids: a 400 is called once",
 )
 def test_commission_run_batch_reports_the_cause_of_a_dispatch_failure(capsys, caplog):
     msg = "acme/typo is not a valid model ID"
@@ -673,6 +683,25 @@ def test_commission_run_batch_reports_the_cause_of_a_dispatch_failure(capsys, ca
     assert hb == [(1, 1, "acme/typo", 10, "dispatch_failed")]
     assert post.n == 3
     assert "400 Bad Request" in seen
+
+
+@pytest.mark.parametrize(
+    ("code", "calls", "cause"),
+    [(400, 1, "400 Bad Request"), (503, 3, "503 Service Unavailable")],
+    ids=["client-error-not-retried", "server-error-retried"],
+)
+def test_commission_run_batch_prints_the_cause_of_each_dispatch_failure(
+    capsys, caplog, code, calls, cause
+):
+    """A dispatch_failed cell writes no row, so the printed line is the only record of why: a
+    typo'd model id (400, called once) and an outage (503, retried) must both name their cause."""
+    post = _Post(*[_or_resp(code, {"error": {"message": "no"}})] * 3)
+    counts, hb, seen = _commission_run(post, capsys, caplog)
+    # Positive control: the cell really was a dispatch failure, counted and reported as one.
+    assert counts["dispatch_failed"] == 1
+    assert hb == [(1, 1, "acme/typo", 10, "dispatch_failed")]
+    assert post.n == calls
+    assert "'acme/typo'" in seen and cause in seen
 
 
 def _html_502(url, **kw):

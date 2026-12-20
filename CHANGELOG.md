@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **The commissioned-generation harness stops billing, hiding and leaking on
+  failure.** `openrouter_complete` no longer retries a 400, 401, 402 or other
+  non-retryable 4xx (three billed calls and three seconds per cell); 408, 429,
+  5xx and transport errors are still retried. An error object returned with a
+  200 is a `RuntimeError` naming the model and the provider's message, not a
+  bare `KeyError: 'choices'`. `run_batch` prints the cause of every
+  `dispatch_failed` cell, the only record of it since no row is written. A
+  `run_bpy` timeout (or any other end of the run) now kills every process the
+  model's script or a forking sandbox wrapper started, not only the direct
+  child. `preflight_sandbox` and `agentic.render_glb_png` decode Blender's
+  stderr as UTF-8 whatever the locale, so a mesh named `Pétale` is reported in
+  the harness's own error instead of a `UnicodeDecodeError` or mojibake.
 - **The public preference export (`/api/export.json`) survives a dangling
   vote and names its timezone.** One vote whose output or generator row was
   gone raised `AttributeError` and took the route down; it is now skipped, as
