@@ -10,6 +10,10 @@ design spec (internal).
 
 ### Fixed
 
+- **The documented public env boots.** `deploy/.env.public.example` and deploy/README.md §4
+  turned the captcha on with only `BIO3D_CAPTCHA_SECRET`, so a public instance configured as
+  documented refused to start for want of `BIO3D_CAPTCHA_SITE_KEY`. Both now list the site key
+  next to the secret.
 - **The commissioned-generation harness stops billing, hiding and leaking on
   failure.** `openrouter_complete` no longer retries a 400, 401, 402 or other
   non-retryable 4xx (three billed calls and three seconds per cell); 408, 429,

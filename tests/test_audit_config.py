@@ -603,11 +603,6 @@ def test_an_unknown_captcha_provider_refuses_to_boot(monkeypatch):
         _load(monkeypatch, {**env, "BIO3D_CAPTCHA_PROVIDER": "h-captcha"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deploy/.env.public.example and deploy/README.md set BIO3D_REQUIRE_CAPTCHA=true but "
-    "never mention BIO3D_CAPTCHA_SITE_KEY, so the documented public env cannot boot",
-)
 def test_the_documented_public_env_boots(monkeypatch):
     example = envfile.parse_env_file((REPO / "deploy" / ".env.public.example").read_text())
     # positive control: the example IS a public, captcha-on configuration with a secret
