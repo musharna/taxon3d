@@ -434,11 +434,6 @@ def test_recompute_judge_all_rejects_an_unknown_view_condition(monkeypatch):
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="integrity.verify_captcha posts an unrecognised BIO3D_CAPTCHA_PROVIDER "
-    "(e.g. 'recaptcha') to Turnstile instead of failing loud naming the provider",
-)
 def test_verify_captcha_rejects_an_unknown_provider(monkeypatch):
     from app import config, integrity
 
@@ -506,11 +501,6 @@ def test_load_env_file_names_the_file_for_an_unsafe_key(tmp_path):
     assert str(ei.value).startswith(f"{tmp_path / '.env'} sets ['BIO3D_DATABASE_URL']")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="envfile.load_env_file lets a bare UnicodeDecodeError escape for a non-UTF-8 .env "
-    "(PowerShell writes UTF-16), naming neither the file nor the encoding needed",
-)
 def test_load_env_file_names_the_file_when_it_is_not_utf8(tmp_path):
     from app.envfile import load_env_file
 

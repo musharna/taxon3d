@@ -35,10 +35,19 @@ DB_DESTINATION_VARS = frozenset({"BIO3D_DATABASE_URL", "BIO3D_DB_PATH", "BIO3D_D
 # tab, NEL, U+2028 and U+2029, which cut a value holding one short and read the rest as a new line.
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
+# As in a shell, a `#` starts a comment only after a space or tab: `URL=https://x/#top` keeps its
+# fragment, `KEY=sk-abc  # rotated` is just `sk-abc`. A quoted value keeps every `#` inside it.
+_INLINE_COMMENT = re.compile(r"[ \t]+#")
+
+
+def _quoted(value: str) -> bool:
+    return len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+
 
 def parse_env_file(text: str) -> dict[str, str]:
     """KEY=VALUE per line. Skips blanks, #-comments and lines with no name before the `=`;
-    tolerates `export` (followed by any whitespace) and surrounding quotes."""
+    tolerates `export` (followed by any whitespace), surrounding quotes and a trailing
+    ` # comment` after an unquoted (or quoted) value."""
     pairs: dict[str, str] = {}
     for raw in _LINE_END.split(text):
         line = raw.strip()
@@ -50,7 +59,9 @@ def parse_env_file(text: str) -> dict[str, str]:
         key, value = key.strip(), value.strip()
         if not sep or not key:
             continue
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        if not _quoted(value):
+            value = _INLINE_COMMENT.split(value, maxsplit=1)[0]
+        if _quoted(value):
             value = value[1:-1]
         pairs[key] = value
     return pairs
@@ -94,7 +105,16 @@ def load_env_file(root: Path, environ: MutableMapping[str, str] | None = None) -
         return []
 
     # utf-8-sig: a byte-order mark (Windows editors write one) is not part of the first name.
-    pairs = parse_env_file(path.read_text(encoding="utf-8-sig"))
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        # A bare decode error names neither the file nor the fix, and it stops every import of
+        # app.config. PowerShell's `>` and `Out-File` write UTF-16, the usual way this happens.
+        raise ValueError(
+            f"{path} is not UTF-8 text ({exc.reason} at byte {exc.start}); re-save it as UTF-8 "
+            "(in PowerShell: Set-Content -Encoding utf8)"
+        ) from exc
+    pairs = parse_env_file(text)
     if unsafe := DB_DESTINATION_VARS & pairs.keys():
         raise UnsafeEnvFile(
             f"{path} sets {sorted(unsafe)} — a .env must never choose the database. The test "

@@ -939,11 +939,6 @@ def test_bpy_sandbox_env_drops_every_credential_bearing_url():
 # --- the repo .env loader ---------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="parse_env_file keeps an inline ' # comment' as part of an unquoted value, so "
-    "'KEY=sk-abc  # rotated' yields 'sk-abc  # rotated'",
-)
 def test_an_inline_comment_is_not_part_of_the_value():
     # positive control: a '#' with no space before it, and a quoted one, are part of the value
     assert envfile.parse_env_file('URL=https://x.example/#top\nQ="a # b"\n') == {
