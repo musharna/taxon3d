@@ -1421,10 +1421,6 @@ def test_readme_stats_golden(mem_db):
     assert compute(mem_db) == {"outputs_votable": 3, "entrants": 1, "tasks_active": 1, "votes": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="readme_stats counts app-hidden generators (e.g. trellis) and their outputs in the README headline",
-)
 def test_readme_stats_excludes_app_hidden_generators(mem_db):
     from app import service
     from scripts.readme_stats import compute
@@ -1434,10 +1430,6 @@ def test_readme_stats_excludes_app_hidden_generators(mem_db):
     assert compute(mem_db) == {"outputs_votable": 2, "entrants": 1, "tasks_active": 1, "votes": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="web_common._hero_stats counts app-hidden generators in the home page's 'N generators'",
-)
 def test_hero_stats_excludes_app_hidden_generators(mem_db):
     from app.web_common import _hero_stats
 
@@ -1445,3 +1437,18 @@ def test_hero_stats_excludes_app_hidden_generators(mem_db):
     hs = _hero_stats(mem_db)
     assert (hs["total_votes"], hs["tasks_count"]) == (0, 1)  # positive control
     assert hs["models_count"] == 1
+
+
+def test_hero_stats_outputs_count_excludes_app_hidden_generators(mem_db):
+    """_hero_stats' outputs_count ('N outputs' on the home and arena hero) counted the outputs of
+    app-hidden generators (here trellis's h1.glb) that no page displays. The visible generator's
+    outputs are the positive control: adding one more still raises the count."""
+    from app import service
+    from app.web_common import _hero_stats
+
+    vis, hid = _hidden_and_visible(mem_db)
+    assert service.app_hidden_generator_ids(mem_db) == {hid.id}  # positive control
+    assert _hero_stats(mem_db)["outputs_count"] == 2  # v1, v2; h1 is app-hidden
+    _out(mem_db, mem_db.query(Task).one(), vis, "v3.glb")
+    mem_db.commit()
+    assert _hero_stats(mem_db)["outputs_count"] == 3  # positive control: visible output counts

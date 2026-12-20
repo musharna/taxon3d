@@ -2410,6 +2410,14 @@ design spec (internal).
   refuses a path outside the asset directory instead of rendering a different
   file, and closes its page on a timeout and its browser, Playwright driver
   and local server when the run ends.
+- **The home and arena hero counts and the README headline leave out
+  app-hidden generators.** `_hero_stats` counted every `kind="model"`
+  generator, and every visible output, including the internal-only generators
+  the rest of the app never shows (`config.APP_HIDDEN_GENERATOR_SLUGS`, e.g.
+  `trellis`, plus the hidden sources and paradigms); `scripts/readme_stats.py`
+  counted their outputs and listed them as entrants. Both now exclude
+  `service.app_hidden_generator_ids()`, the set every other public page
+  already hides.
 
 ## [0.2.0] - 2026-09-06
 

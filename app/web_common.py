@@ -153,6 +153,9 @@ def _hero_stats(db: Session) -> dict:
     """Cheap headline counts shared by the home hero and the arena hero, so both
     pages report the same numbers (votes cast / distinct models / active tasks /
     live kingdoms)."""
+    # App-hidden generators (service.app_hidden_generator_ids) are never displayed anywhere in
+    # the app, so neither they nor their outputs count toward what the hero says is on display.
+    app_hidden = service.app_hidden_generator_ids(db)
 
     return {
         "total_votes": matchmaking.total_votes(db),
@@ -162,10 +165,14 @@ def _hero_stats(db: Session) -> dict:
         # from two internal ones). Counts visible outputs only — hidden ones are not on display,
         # so claiming them would be the same overstatement in a different place.
         "outputs_count": db.execute(
-            select(func.count(ModelOutput.id)).where(ModelOutput.hidden_at.is_(None))
+            select(func.count(ModelOutput.id)).where(
+                ModelOutput.hidden_at.is_(None), ModelOutput.generator_id.notin_(app_hidden)
+            )
         ).scalar_one(),
         "models_count": db.execute(
-            select(func.count(func.distinct(Generator.id))).where(Generator.kind == "model")
+            select(func.count(func.distinct(Generator.id))).where(
+                Generator.kind == "model", Generator.id.notin_(app_hidden)
+            )
         ).scalar_one(),
         "tasks_count": db.execute(
             select(func.count(Task.id)).where(Task.active.is_(True))
