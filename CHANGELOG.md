@@ -483,6 +483,12 @@ design spec (internal).
   it listed one deletion fewer than the real run made. A negative
   `--keep-days` put the cutoff in the future and deleted every copy past the
   floor; it is now a usage error before anything is uploaded or deleted.
+- **`publish_hf_dataset.py` no longer calls a public repo private, and a short
+  R2 upload names what differed.** The `repo :` line always said `(PRIVATE)`,
+  the visibility requested at creation, but an existing repo keeps its own, so
+  an upload to the public dataset printed `(PRIVATE)` above `It is PUBLIC`;
+  the line now reads the repo's real visibility. `backup_to_r2.py`'s
+  size-check failure now names the object key and both byte counts.
 - **`scripts/score_semantic.py`: a stopped run left its renderer running, and
   failures were counted but never named.** Each render runs in its own session
   so a wedge can be killed as a group, which also meant the terminal's Ctrl-C

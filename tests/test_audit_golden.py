@@ -520,10 +520,6 @@ def test_publish_hf_dry_run_golden(monkeypatch, tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="publish_hf_dataset prints 'repo : <url> (PRIVATE)' before checking; an existing public repo stays public",
-)
 def test_publish_hf_repo_line_does_not_claim_private_for_public_repo(monkeypatch, tmp_path):
     tree, tok = _hf_tree(tmp_path)
     tail = "\nuploaded. Review at https://huggingface.co/datasets/o/r\nIt is {}\n"
