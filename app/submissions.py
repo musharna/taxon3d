@@ -12,17 +12,23 @@ import datetime as dt
 import json
 import uuid
 from pathlib import Path
+from typing import NoReturn
 
 from sqlalchemy import delete, func, insert, literal, select, text, update
 from sqlalchemy.orm import Session
 
-from . import ingest
+from . import ingest, paradigms
 from .models import Generator, ModelOutput, Submission, Task
 from .storage import get_storage
 
 
 def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+class UnknownSubmission(ingest.IngestError):
+    """No submission has this id. A distinct type from "already moderated" so the admin routes
+    can answer it as the 404 their sibling routes give an unknown id, not as a 400 conflict."""
 
 
 #: A row the public submit route inserts BEFORE it reads the upload, to hold one of the session's
@@ -116,7 +122,11 @@ def create_submission(
     stats = ingest.validate_asset(data, ext)  # reject unparseable/empty up front
     # Submitter-supplied keys first, server-computed ones last: the moderator reads sha256 and
     # the geometry stats from this record, so the submitter must not be able to restate them.
-    provenance = {**(meta or {}), "sha256": ingest.sha256(data), "submitted": True, **stats}
+    # `lod` is server-owned too: the export stamps it on outputs it generated a decimated
+    # companion for, and the ballot advertises /media/o/{id}.lod.glb on its word alone
+    # (routes/vote._arena_lod_url). A submitted asset has no companion, so the flag is dropped.
+    submitted = {k: v for k, v in (meta or {}).items() if k != "lod"}
+    provenance = {**submitted, "sha256": ingest.sha256(data), "submitted": True, **stats}
     meta_json = json.dumps(provenance)
     rel = str(Path("submissions") / f"{uuid.uuid4().hex}.{ext.lower()}").replace("\\", "/")
     fields = {
@@ -156,26 +166,46 @@ def _claim_pending(db: Session, submission_id: int, status: str, note: str) -> S
         .execution_options(synchronize_session=False)
     )
     if claimed.rowcount != 1:
-        current = db.execute(
-            select(Submission.status).where(Submission.id == submission_id)
-        ).scalar()
-        if current is None:
-            raise ingest.IngestError("Unknown submission.")
-        raise ingest.IngestError(f"Submission already {current}.")
+        _refuse(db, submission_id)
     return db.get(Submission, submission_id, populate_existing=True)
+
+
+def _refuse(db: Session, submission_id: int) -> NoReturn:
+    """Raise the reason `submission_id` cannot be moderated: it does not exist, or it is not
+    `pending` (already moderated, or a `reserved` slot with no asset yet)."""
+    current = db.execute(select(Submission.status).where(Submission.id == submission_id)).scalar()
+    if current is None:
+        raise UnknownSubmission("Unknown submission.")
+    raise ingest.IngestError(f"Submission already {current}.")
 
 
 def approve(db: Session, submission_id: int, note: str = "") -> ModelOutput:
     """Approve a pending submission → create a ModelOutput reusing the stored blob.
 
     `generator_name` is the submitter's; it names a generator this approval creates and never
-    renames one that already exists under the slug."""
-    sub = _claim_pending(db, submission_id, "approved", note)
-    gen = db.execute(
-        select(Generator).where(Generator.slug == sub.generator_slug)
-    ).scalars().first() or ingest.upsert_generator(
-        db, sub.generator_slug, name=sub.generator_name or None
+    renames one that already exists under the slug.
+
+    The generator goes through `ingest.upsert_generator` with the paradigm the canonical
+    classifier gives its slug, as `ingest.register_output` does, whether or not the slug is new:
+    a generator with no paradigm is off the arena vote roster, so an approved output under it
+    would never be served, and an existing blank row is healed here rather than left off it.
+    The claim (the conditional UPDATE that decides between concurrent moderators) comes after."""
+    pending = db.execute(
+        select(Submission.generator_slug, Submission.generator_name).where(
+            Submission.id == submission_id, Submission.status == "pending"
+        )
+    ).first()
+    if pending is None:
+        _refuse(db, submission_id)
+    slug, name = pending
+    known = db.execute(select(Generator.id).where(Generator.slug == slug)).first() is not None
+    gen = ingest.upsert_generator(
+        db,
+        slug,
+        name=None if known else (name or None),
+        paradigm=paradigms.classify_paradigm(slug, "model", set()),
     )
+    sub = _claim_pending(db, submission_id, "approved", note)
     task = db.get(Task, sub.task_id)
     output = ModelOutput(
         task_id=sub.task_id,

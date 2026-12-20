@@ -329,6 +329,8 @@ def admin_approve(
     _require_admin(_admin_token_of(request, token))
     try:
         submissions.approve(db, submission_id, note)
+    except submissions.UnknownSubmission as exc:
+        raise HTTPException(404, f"Unknown submission {submission_id}.") from exc
     except ingest.IngestError as exc:
         raise HTTPException(400, str(exc)) from exc
     db.commit()
@@ -346,6 +348,8 @@ def admin_reject(
     _require_admin(_admin_token_of(request, token))
     try:
         submissions.reject(db, submission_id, note)
+    except submissions.UnknownSubmission as exc:
+        raise HTTPException(404, f"Unknown submission {submission_id}.") from exc
     except ingest.IngestError as exc:
         raise HTTPException(400, str(exc)) from exc
     db.commit()

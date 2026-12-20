@@ -430,11 +430,6 @@ def test_caller_meta_sha256_cannot_make_new_bytes_vanish(env):
     assert second["id"] != first.json()["id"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submissions.approve upserts the generator without classifying its paradigm, so an "
-    "approved community output is off the vote roster and never served",
-)
 def test_approved_submission_reaches_the_arena(env):
     c, tag = env
     # Positive control: the SAME kind of slugs through the admin ingest path are served.
@@ -459,11 +454,6 @@ def test_approved_submission_reaches_the_arena(env):
     assert {served.json()["a"]["output_id"], served.json()["b"]["output_id"]} == set(approved)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submitter-supplied meta {'lod': true} survives approval, so the ballot advertises "
-    "a /media/o/{id}.lod.glb that 404s",
-)
 def test_submitter_meta_cannot_advertise_a_missing_lod(env):
     c, tag = env
     # Generators already on the roster (classified by the ingest path) so approval keeps them.
