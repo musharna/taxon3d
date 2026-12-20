@@ -716,10 +716,6 @@ def test_validate_asset_molecular_golden():
         ingest.validate_asset(b"HEADER x\nEND\n", "pdb")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.validate_asset accepts an mmCIF whose _atom_site loop holds zero atoms (PDB raises)",
-)
 def test_validate_asset_rejects_atomless_cif():
     from app import ingest
 

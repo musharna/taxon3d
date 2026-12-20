@@ -462,11 +462,6 @@ def test_gltf_upload_with_an_external_buffer_is_refused_without_reading_it(tmp_p
         assert str(ei.value).startswith("Could not parse gltf asset: ")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.validate_asset accepts a GLB whose texture image has an external URI, so a "
-    "public /api/submit upload makes moderator and voter browsers fetch an arbitrary URL",
-)
 @pytest.mark.parametrize(
     "uri",
     ["https://tracker.example/p.png", "file:///etc/passwd", "../../api/next"],

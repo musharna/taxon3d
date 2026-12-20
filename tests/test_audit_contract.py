@@ -511,10 +511,6 @@ def test_validate_asset_documented_kinds():
         ingest.validate_asset(b"solid x", "stl")
 
 
-@bug(
-    "ingest.validate_asset accepts an mmCIF/CIF whose _atom_site loop has zero ATOM/HETATM rows "
-    "(returns atoms=0) despite documenting that empty assets raise IngestError"
-)
 def test_validate_asset_rejects_atomless_mmcif():
     # Controls: a populated CIF is accepted; an atomless PDB is rejected.
     populated = b"data_x\nloop_\n_atom_site.group_PDB\nATOM 1\n"

@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **Uploads are refused when they hold no atoms or point outside themselves.** An mmCIF/CIF
+  whose `_atom_site` loop had no `ATOM`/`HETATM` rows was stored with `atoms: 0`; it is now a
+  400, as an atomless PDB already was. A GLB or glTF whose texture image named an external URI
+  (`https://…`, `file://…` or a relative path) was accepted, because trimesh skips an image it
+  cannot load, so a public `/api/submit` upload made every moderator's and voter's browser
+  fetch that URL; images must now be embedded (a `bufferView` or a `data:` URI).
 - **The recon scorer client no longer leaks a scorer password and always fails as
   `ScorerError`.** A `BIO3D_RECON_SCORER_URL` of the form `https://user:password@host`
   printed its password in every scorer error, and `score_and_store` stored that text in
