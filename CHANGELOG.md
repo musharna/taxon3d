@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **Volume conversion no longer leans on a deprecated NumPy setter.** Every
+  `volume_to_glb` call raised NumPy 2.5's "Setting the shape on a NumPy array"
+  `DeprecationWarning` from inside scikit-image 0.26's `marching_cubes`, which
+  still assigns `.shape`; the NumPy release that drops the setter would have
+  made every scan conversion fail. NumPy is held at 2.4.6 until a scikit-image
+  release stops assigning shapes.
 - **Reference-gallery QA reads recon-input sidecars as UTF-8 under any locale.**
   `reference_qa.recon_input_photo_ids` (used by `scripts/qa_reference_gallery.py`)
   decoded each `*_ref*.json` sidecar with the locale's codec, so under a non-UTF-8

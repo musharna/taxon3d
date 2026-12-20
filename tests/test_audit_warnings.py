@@ -572,11 +572,6 @@ def test_volume_to_glb_works_with_only_the_known_numpy_deprecation_silenced(tmp_
     assert _glb_counts(glb) == (6, 8)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="volume_to_glb triggers NumPy 2.5's 'Setting the shape on a NumPy array' "
-    "DeprecationWarning inside scikit-image 0.26 marching_cubes; it breaks when NumPy removes it",
-)
 def test_volume_to_glb_triggers_no_deprecation(tmp_path):
     """app/volume_convert.py:130 calls `skimage.measure.marching_cubes`, whose Lewiner path
     assigns `ar.shape = ...` (skimage/measure/_marching_cubes_lewiner.py:213 and :237). The
