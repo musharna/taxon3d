@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A bare string where a list belongs is refused, and a completeness rescore
+  in one transaction keeps one row.** `calibration.build_calibration_set`
+  given `criteria_slugs="overall"` deleted the whole calibration set, then
+  read the string one letter at a time and drew no pairs; it now raises
+  `TypeError` before anything is deleted. `paradigms.classify_paradigm` given
+  `sources="api:text:meshy"` matched no source rule and returned `None`; it
+  now raises `TypeError` too. `completeness.upsert_completeness` called twice
+  for one output before a commit added a second row, which the unique
+  `output_id` refused at commit; it now flushes before its lookup and updates
+  the pending row.
 - **D-Gen keeps one arena entrant per model and task, and stops on an account failure.** A
   second `scripts/run_dgen.py` run of a model added a second votable output for the same
   task; it now records its rounds and best round but leaves the first entrant, and the mesh

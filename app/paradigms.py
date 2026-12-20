@@ -73,7 +73,14 @@ def classify_paradigm(slug: str, kind: str, sources: set[str]) -> str | None:
 
     ``kind`` is accepted for the callers' uniform signature and does not affect the result.
     Shared by the backfill script, promote (which auto-heals a blank paradigm at the study
-    boundary), and at-ingest tagging."""
+    boundary), and at-ingest tagging. ``sources`` is a collection; a bare ``str`` raises
+    ``TypeError``."""
+    if isinstance(sources, (str, bytes)):
+        # A bare string would be iterated one character at a time, so no source rule could match.
+        raise TypeError(
+            f"sources must be a collection of source strings, not "
+            f"{type(sources).__name__} {sources!r}"
+        )
     s = slug.lower()
     src = {x.lower() for x in sources}
 
