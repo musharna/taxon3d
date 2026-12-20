@@ -10,6 +10,17 @@ design spec (internal).
 
 ### Fixed
 
+- **Three offline scripts read the right input and report failure on stderr.**
+  `scripts/label_server.py --seed` naming a file that does not exist now stops
+  with a usage error (exit 2) instead of warning and starting the labeler
+  without the prior verdicts. A seed CSV saved with a UTF-8 byte-order mark (a
+  spreadsheet's desktop copy) is read instead of failing with
+  `KeyError: 'output_id'`. `scripts/generate_api_recon.py` reads the reference
+  photo from the configured asset store (`BIO3D_DATA_DIR/assets`), the place
+  its per-output provenance already names, not the checkout's `data/assets`,
+  so a deployment with `BIO3D_DATA_DIR` set no longer reports the photo
+  missing. `scripts/qa_reference_gallery.py` prints its `REFUSING` error
+  (exit 2) on stderr.
 - **`rederive_completeness.py` and `tag_cohorts_from_study.py` refuse a database
   path that does not exist.** A typo'd `--db` or `--prod-copy` created an empty
   database file (even on the default dry run) and then stopped on a

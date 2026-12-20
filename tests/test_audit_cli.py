@@ -747,11 +747,6 @@ def test_add_reference_photo_writes_under_the_asset_dir(monkeypatch, tmp_path, c
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generate_api_recon.py reads the reference photo from <repo>/data/assets, not "
-    "config.ASSET_DIR, so with BIO3D_DATA_DIR set it reports the photo missing",
-)
 def test_generate_api_recon_reads_the_reference_from_the_asset_dir(monkeypatch, tmp_path, capsys):
     import app.image3d
     from app import config
@@ -807,10 +802,6 @@ def test_qa_reference_gallery_independence_only_reports_on_stdout(monkeypatch, t
     assert cap.err == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="qa_reference_gallery.py prints its REFUSING error (exit 2) on stdout, not stderr",
-)
 def test_qa_reference_gallery_refusal_goes_to_stderr(monkeypatch, tmp_path, capsys):
     qa_reference_gallery = _qa_gallery_setup(monkeypatch, tmp_path, with_input_sidecar=False)
     assert qa_reference_gallery.main() == 2
@@ -855,11 +846,6 @@ def test_label_server_imports_an_existing_seed_then_serves(monkeypatch, tmp_path
     assert served == [{"host": "127.0.0.1", "port": 8765, "log_level": "warning"}]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="label_server.py --seed <missing file> is skipped silently and the server starts "
-    "without the prior verdicts",
-)
 def test_label_server_missing_seed_is_an_error(monkeypatch, tmp_path, capsys):
     label_server, sample, store, served = _label_server_setup(monkeypatch, tmp_path)
     typo = tmp_path / "calibration_lables.csv"

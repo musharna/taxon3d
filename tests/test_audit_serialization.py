@@ -366,11 +366,6 @@ def test_label_merge_seed_plain_utf8_control(tmp_path):
     assert store == {(8, "fruit"): {"human_verdict": "absent", "note": "desk copy"}}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="label_server.merge_seed reads the desktop seed CSV without utf-8-sig: a BOM-prefixed "
-    "copy raises KeyError 'output_id'",
-)
 def test_label_merge_seed_accepts_a_utf8_bom(tmp_path):
     control: dict = {}
     plain = _write_text(tmp_path / "plain.csv", _seed_csv(""))
