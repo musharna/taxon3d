@@ -325,6 +325,53 @@ def test_concurrent_approvals_creating_one_new_generator_slug(
     assert a.query(ModelOutput).filter_by(generator_id=gens[0].id).count() == len(approved)
 
 
+@pytest.mark.parametrize("insert_path", ["on_conflict", "savepoint"])
+def test_a_lost_generator_race_reads_the_winner_with_a_locking_read(
+    tmp_path, monkeypatch, insert_path
+):
+    """After losing the slug race, the loser must read the winner's row with a locking read.
+
+    Under MySQL's default REPEATABLE READ a plain SELECT answers from the snapshot the loser's
+    first read took, before the winner committed, so it finds no row: the SAVEPOINT path then
+    re-raised the IntegrityError (a 500) and `upsert_generator` returned None. SQLite cannot show
+    that snapshot, so this pins the read itself: every Generator read the loser issues after the
+    conflict, compiled for MySQL, must carry a lock clause."""
+    from sqlalchemy.dialects import mysql
+
+    monkeypatch.setattr(ingest, "_insert_ignores_conflict", lambda _d: insert_path == "on_conflict")
+    a, b = _file_db(tmp_path)
+    sub = _pending_submission(a, slug="race-read-gen")
+    sibling = _pending_submission(a, slug="race-read-gen")
+    a.commit()
+
+    state = {"fired": False, "recording": True}
+    reads: list[str] = []
+
+    @event.listens_for(a.get_bind(), "before_cursor_execute")
+    def _race(_conn, _cursor, statement, *_rest):  # noqa: ANN001
+        if not state["fired"] and statement.lstrip().upper().startswith("INSERT INTO GENERATOR"):
+            state["fired"] = True
+            submissions.approve(b, sibling.id, note="winner")
+            b.commit()
+
+    @event.listens_for(a, "do_orm_execute")
+    def _record(orm_ctx):  # noqa: ANN001
+        stmt = orm_ctx.statement
+        if not (state["fired"] and state["recording"] and orm_ctx.is_select):
+            return
+        if Generator.__table__ in stmt.get_final_froms():
+            reads.append(str(stmt.compile(dialect=mysql.dialect())))
+
+    out = submissions.approve(a, sub.id, note="loser of the slug race")
+    state["recording"] = False  # the checks below are the test's own reads
+    a.commit()
+    # Positive control: the race resolved, both approved under the one generator B created.
+    gens = a.query(Generator).filter_by(slug="race-read-gen").all()
+    assert len(gens) == 1 and out.generator_id == gens[0].id
+    assert reads, "the loser never read the generator back after the conflict"
+    assert all("LOCK IN SHARE MODE" in sql for sql in reads), reads
+
+
 # ----------------------------------------------------------------- KBallot lifecycle
 
 

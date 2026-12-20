@@ -250,9 +250,8 @@ def upsert_generator(
             # Omitted, not NULL, when unknown: the column is NOT NULL with a "" default.
             **({"paradigm": paradigm} if paradigm else {}),
         )
-        created = _insert_generator(db, row)
-        gen = _by_slug()
-        if created:
+        if _insert_generator(db, row):
+            gen = _by_slug()
             if not paradigm and config.ARENA_VOTE_PARADIGMS:
                 logger.warning(
                     "generator %r created with no paradigm — it is OFF the arena vote roster "
@@ -262,6 +261,7 @@ def upsert_generator(
                     sorted(config.ARENA_VOTE_PARADIGMS),
                 )
             return gen
+        gen = _committed_generator(db, slug)
         name = None  # a concurrent request created and named it; this call did not
     if name:
         gen.name = name
@@ -296,10 +296,22 @@ def _insert_generator(db: Session, row: Generator) -> bool:
         with db.begin_nested():
             db.add(row)
     except IntegrityError:
-        if db.execute(select(Generator.id).where(Generator.slug == row.slug)).first() is None:
+        if _committed_generator(db, row.slug) is None:
             raise  # the conflict was not this slug after all
         return False
     return True
+
+
+def _committed_generator(db: Session, slug: str) -> Generator | None:
+    """The generator a concurrent transaction committed under `slug`, read after losing the race.
+
+    A locking read (FOR SHARE; LOCK IN SHARE MODE on MySQL), not a plain SELECT: under MySQL's
+    default REPEATABLE READ a plain read answers from the snapshot this transaction's first read
+    took, before the winner committed, so it would find no row and the conflict would surface as
+    an IntegrityError again. A locking read sees the latest committed row. Postgres (READ
+    COMMITTED) would see it either way; SQLite renders no lock clause."""
+    stmt = select(Generator).where(Generator.slug == slug).with_for_update(read=True)
+    return db.execute(stmt).scalars().first()
 
 
 def create_task(
