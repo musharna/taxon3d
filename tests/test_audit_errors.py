@@ -261,10 +261,6 @@ def test_backup_main_names_the_missing_secret(monkeypatch, tmp_path):
     assert ei.value.code == "BACKUP_S3_BUCKET is not set"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backup_to_r2 size-mismatch exit names neither the object key nor the two sizes",
-)
 def test_backup_main_size_mismatch_names_the_key_and_sizes(monkeypatch, tmp_path):
     main, calls = _backup_main(monkeypatch, tmp_path, remote_size=7)
     with pytest.raises(SystemExit) as ei:
@@ -441,11 +437,6 @@ def _judge_world(monkeypatch):
     return db
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="service.recompute_judge_all (/admin/recompute_judge) accepts any view_condition, "
-    "reports ok and writes a judge board of 0-game rows under the typo",
-)
 def test_recompute_judge_all_rejects_an_unknown_view_condition(monkeypatch):
     from app import service
     from app.models import JudgeRating
@@ -758,11 +749,6 @@ def test_recon_client_wraps_an_http_error_in_scorer_error(monkeypatch):
     assert str(ei.value).startswith("recon scorer at http://scorer.test: Server error '502")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_client.score_output/score_structure let a non-JSON 200 escape as a bare "
-    "JSONDecodeError instead of ScorerError naming the scorer URL",
-)
 @pytest.mark.parametrize("fn", ["score_output", "score_structure"])
 def test_recon_client_wraps_a_non_json_200_in_scorer_error(monkeypatch, fn):
     from app import recon_client
@@ -885,11 +871,6 @@ def test_score_semantic_raises_when_the_tool_block_is_missing():
     assert str(ei.value) == "no record_admissibility tool_use block in response"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="semantic._parse defaults a missing/None verdict to 'uncertain' (admit), so an "
-    "empty or truncated tool call is stored as evaluated-and-admitted",
-)
 @pytest.mark.parametrize("inp", [{}, {"verdict": None}], ids=["missing", "null"])
 def test_score_semantic_rejects_a_tool_call_without_a_verdict(inp):
     from app import semantic
@@ -957,11 +938,6 @@ def _refine(complete_fn, td):
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dgen.refine_loop records our own 402/401 account failure as the model's error "
-    "rounds (and feeds it back as 'fix this error'), burning the taxon on resume",
-)
 def test_refine_loop_stops_on_an_account_failure(tmp_path):
     import httpx
 
@@ -1454,11 +1430,6 @@ def test_media_on_remote_storage_with_a_missing_blob_is_404(client, monkeypatch)
     assert client.get(f"/media/o/{oid}.glb").status_code == 404
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="/api/benchmark?task_id=<unknown> answers 200 with an empty board, "
-    "indistinguishable from a real task with no scores",
-)
 def test_api_benchmark_for_an_unknown_task_is_404(client, monkeypatch):
     from app import config
 

@@ -520,10 +520,6 @@ def test_publish_hf_dry_run_golden(monkeypatch, tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="publish_hf_dataset prints 'repo : <url> (PRIVATE)' before checking; an existing public repo stays public",
-)
 def test_publish_hf_repo_line_does_not_claim_private_for_public_repo(monkeypatch, tmp_path):
     tree, tok = _hf_tree(tmp_path)
     tail = "\nuploaded. Review at https://huggingface.co/datasets/o/r\nIt is {}\n"
@@ -720,10 +716,6 @@ def test_validate_asset_molecular_golden():
         ingest.validate_asset(b"HEADER x\nEND\n", "pdb")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ingest.validate_asset accepts an mmCIF whose _atom_site loop holds zero atoms (PDB raises)",
-)
 def test_validate_asset_rejects_atomless_cif():
     from app import ingest
 
@@ -863,10 +855,6 @@ def test_commission_arena_sandbox_argv_golden(monkeypatch, mem_db):
     assert seen[1][5] == "--python" and seen[1][6].endswith("runner.py")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commission_arena splits --sandbox-prefix on whitespace, so a wrapper path with a space breaks",
-)
 def test_commission_arena_sandbox_prefix_honours_quoting(monkeypatch, mem_db):
     seen = _commission_argv(
         monkeypatch,
@@ -998,10 +986,6 @@ def test_analyse_wave_report_golden(mem_db):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="analyse_wave reports the upper-middle ballot count as the median for an even number of voters",
-)
 def test_analyse_wave_median_of_even_cohort(mem_db):
     from scripts import analyse_wave as aw
 
@@ -1170,10 +1154,6 @@ def test_flag_untextured_apply_golden(monkeypatch, mem_db):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="flag_untextured --dry-run prints 'cleared N' (past tense) although nothing was cleared",
-)
 def test_flag_untextured_dry_run_says_would_clear(monkeypatch, mem_db):
     outs = _untextured_rows(mem_db)
     out = _flag_untextured(monkeypatch, mem_db, ["--dry-run"], {"grey1.glb", "grey2.glb"})
@@ -1242,10 +1222,6 @@ def test_validate_completeness_pass_golden(monkeypatch, mem_db, tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="validate_completeness calls a kappa of 0.000 'LOW, just below the preregistered 0.6 gate'",
-)
 def test_validate_completeness_zero_kappa_is_not_just_below(monkeypatch, mem_db, tmp_path):
     rows = [
         ("present_correct", "", "complete"),
@@ -1263,11 +1239,6 @@ def test_validate_completeness_zero_kappa_is_not_just_below(monkeypatch, mem_db,
     assert "just below" not in interp
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="validate_completeness crashes formatting a None kappa when no output is in both GT and the metric",
-)
 def test_validate_completeness_with_nothing_to_compare_writes_a_report(
     monkeypatch, mem_db, tmp_path
 ):
@@ -1450,10 +1421,6 @@ def test_readme_stats_golden(mem_db):
     assert compute(mem_db) == {"outputs_votable": 3, "entrants": 1, "tasks_active": 1, "votes": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="readme_stats counts app-hidden generators (e.g. trellis) and their outputs in the README headline",
-)
 def test_readme_stats_excludes_app_hidden_generators(mem_db):
     from app import service
     from scripts.readme_stats import compute
@@ -1463,10 +1430,6 @@ def test_readme_stats_excludes_app_hidden_generators(mem_db):
     assert compute(mem_db) == {"outputs_votable": 2, "entrants": 1, "tasks_active": 1, "votes": 0}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="web_common._hero_stats counts app-hidden generators in the home page's 'N generators'",
-)
 def test_hero_stats_excludes_app_hidden_generators(mem_db):
     from app.web_common import _hero_stats
 
@@ -1474,3 +1437,18 @@ def test_hero_stats_excludes_app_hidden_generators(mem_db):
     hs = _hero_stats(mem_db)
     assert (hs["total_votes"], hs["tasks_count"]) == (0, 1)  # positive control
     assert hs["models_count"] == 1
+
+
+def test_hero_stats_outputs_count_excludes_app_hidden_generators(mem_db):
+    """_hero_stats' outputs_count ('N outputs' on the home and arena hero) counted the outputs of
+    app-hidden generators (here trellis's h1.glb) that no page displays. The visible generator's
+    outputs are the positive control: adding one more still raises the count."""
+    from app import service
+    from app.web_common import _hero_stats
+
+    vis, hid = _hidden_and_visible(mem_db)
+    assert service.app_hidden_generator_ids(mem_db) == {hid.id}  # positive control
+    assert _hero_stats(mem_db)["outputs_count"] == 2  # v1, v2; h1 is app-hidden
+    _out(mem_db, mem_db.query(Task).one(), vis, "v3.glb")
+    mem_db.commit()
+    assert _hero_stats(mem_db)["outputs_count"] == 3  # positive control: visible output counts

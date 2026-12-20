@@ -117,6 +117,22 @@ def _coefficients(p_bot: float, delta: float) -> tuple[float, float]:
     return b0, _logit(p_vis) - b0
 
 
+def voter_cap(n_voters: int) -> int:
+    """Most ballots one voter may cast in a wave of n_voters (CAP_FRAC of the expected total)."""
+    return max(1, int(round(CAP_FRAC * n_voters * MEAN_CLUSTER)))
+
+
+def expected_ballots(n_voters: int) -> int:
+    """Expected ballot total for n_voters under the cap the simulation applies.
+
+    n_voters * MEAN_CLUSTER is the UNCAPPED mean; at small n the cap binds on the heavy voters
+    (at n=40 it is 41, and 46 clusters capped at 41 sum to 735, not 943), so the design the power
+    was simulated on casts fewer ballots than that."""
+    cap = voter_cap(n_voters)
+    capped = sum(min(s, cap) for s in WAVE2_CLUSTER_SIZES)
+    return int(round(n_voters * capped / len(WAVE2_CLUSTER_SIZES)))
+
+
 def draw_voters(n_voters: int, cap: int, rng: np.random.Generator) -> np.ndarray:
     """Ballot counts for n_voters, resampled from the wave-2 distribution and capped."""
     sizes = rng.choice(np.asarray(WAVE2_CLUSTER_SIZES), size=n_voters, replace=True)
@@ -141,8 +157,7 @@ def simulate_trial(
     arm, or both arms constant at the same value (Welch's t is 0/0 there)."""
     b0, b1 = _coefficients(p_bot, delta)
     if ballots_per_voter is None:
-        cap = max(1, int(round(CAP_FRAC * n_voters * MEAN_CLUSTER)))
-        sizes = draw_voters(n_voters, cap, rng)
+        sizes = draw_voters(n_voters, voter_cap(n_voters), rng)
     else:
         sizes = np.full(n_voters, int(ballots_per_voter), dtype=int)
 
@@ -282,7 +297,7 @@ def main() -> int:
                     "gap_marginal": round(realized_gap(p_bot, d, seed=args.seed), 4),
                     "voters_for_80pct": n,
                     "power_at_that_n": round(p, 3),
-                    "ballots_at_that_n": int(round(n * MEAN_CLUSTER)),
+                    "ballots_at_that_n": expected_ballots(n),
                     "cost_usd": round(cost_for(n), 2),
                     "censored": p < 0.8,
                 }

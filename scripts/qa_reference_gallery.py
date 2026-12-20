@@ -162,7 +162,8 @@ def main() -> int:
         # as "every reference is independent" rather than "we could not tell".
         print(
             f"REFUSING: no recon input photos found under {REFERENCE_ROOT} — the independence "
-            f"check would abstain on every image and report a clean run."
+            f"check would abstain on every image and report a clean run.",
+            file=sys.stderr,
         )
         return 2
     print(f"{len(input_photo_ids)} recon input photos on record — reference independence enforced")

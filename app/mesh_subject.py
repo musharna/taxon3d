@@ -148,7 +148,8 @@ def scenery_plane_names(scene) -> list[str]:
 def _rewrite_without(path: Path, scene, strip: list[str], kept: list[str], backup_dir) -> None:
     """Drop ``strip`` from ``scene`` and rewrite ``path`` in place, safely.
 
-    Backs up first when ``backup_dir`` is given, writes to a temp file and
+    Backs up first when ``backup_dir`` is given (once: an existing backup of the
+    same file name is the original and is kept), writes to a temp file and
     verifies the reloaded geometry set is exactly ``kept`` BEFORE swapping it in
     via ``os.replace``. So a concurrent reader (a running server) never sees a
     truncated GLB, and a rewrite that lost or gained geometry never lands.
@@ -156,7 +157,11 @@ def _rewrite_without(path: Path, scene, strip: list[str], kept: list[str], backu
     if backup_dir is not None:
         backup_dir = Path(backup_dir)
         backup_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, backup_dir / path.name)
+        # The backup is the file as it was before any strip. A later pass over the same file
+        # (a re-run batch, another name) finds that copy here; copying again would replace the
+        # only original with an already-stripped file.
+        if not (backup_dir / path.name).exists():
+            shutil.copy2(path, backup_dir / path.name)
 
     for name in strip:
         scene.delete_geometry(name)

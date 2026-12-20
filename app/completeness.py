@@ -146,6 +146,10 @@ def upsert_completeness(
     """Insert or overwrite the single Completeness row for an output. Caller commits."""
     from app.models import Completeness
 
+    # SessionLocal is autoflush=False, so the lookup below cannot see a row an earlier
+    # uncommitted call left pending; flush first so a second call in the same transaction
+    # updates that row instead of adding a duplicate (output_id is UNIQUE).
+    db.flush()
     row = db.query(Completeness).filter_by(output_id=output_id).one_or_none()
     if row is None:
         row = Completeness(output_id=output_id)

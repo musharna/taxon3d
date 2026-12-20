@@ -28,7 +28,6 @@ from __future__ import annotations
 import re
 import uuid
 
-import pytest
 from sqlalchemy import event, select
 
 from app import matchmaking, service
@@ -171,10 +170,6 @@ def _trait_scope(db, n: int, *, tier: str = "hard"):
     return [g.name for g in gens]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="trait_leaderboard (on public /coverage) issues one model_output SELECT per TraitScore",
-)
 def test_trait_leaderboard_does_not_query_per_trait_score(db_session):
     db = db_session
     small_names = _trait_scope(db, SMALL)
@@ -200,10 +195,6 @@ def _tier_n(rows: list[dict], tier: str) -> int:
     return next((r["n_outputs"] for r in rows if r["tier"] == tier), 0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="tier_trait_accuracy (/difficulty) issues one model_output SELECT per TraitScore",
-)
 def test_tier_trait_accuracy_does_not_query_per_trait_score(db_session):
     db = db_session
     before, _ = _count(db, lambda: service.tier_trait_accuracy(db))
@@ -220,10 +211,6 @@ def test_tier_trait_accuracy_does_not_query_per_trait_score(db_session):
     assert big.from_table("model_output") == small.from_table("model_output")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="completeness_rows issues a model_output and a trait_rubric SELECT per Completeness row",
-)
 def test_completeness_rows_does_not_query_per_row(db_session):
     db = db_session
 
@@ -282,10 +269,6 @@ def _judge_scope(db, n: int):
     return crit.id, task.category_id, expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_judge_matches_for_scope issues two model_output SELECTs per judge vote",
-)
 def test_judge_matches_for_scope_does_not_query_per_vote(db_session):
     db = db_session
     crit_id, cat_s, expected_s = _judge_scope(db, SMALL)
@@ -370,10 +353,6 @@ def _kingdom_judge_ratings(db, kingdom: str, n: int):
     return {g.name: 1200.0 + i for i, g in enumerate(gens)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cached_kingdom_judge_leaderboard_rows issues one generator SELECT per cached row",
-)
 def test_cached_kingdom_judge_board_does_not_query_generator_per_row(db_session):
     db = db_session
     k_small, k_big = f"ks{_tag()}", f"kb{_tag()}"
@@ -414,10 +393,6 @@ def _kingdom_ratings(db, kingdom: str, n: int):
     return {g.name: 1300.0 + i for i, g in enumerate(gens)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cached_kingdom_leaderboard_rows (kingdom /leaderboard) does a generator SELECT per row",
-)
 def test_cached_kingdom_board_does_not_query_generator_per_row(db_session):
     db = db_session
     k_small, k_big = f"ks{_tag()}", f"kb{_tag()}"
@@ -453,10 +428,6 @@ def _vote_scope(db, n: int):
     return task.category_id, {g.id for g in gens}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="kingdom_leaderboard_rows (live kingdom board) does a generator SELECT per player",
-)
 def test_kingdom_leaderboard_rows_does_not_query_generator_per_player(db_session):
     db = db_session
     cat_s, players_s = _vote_scope(db, SMALL)
@@ -567,9 +538,11 @@ def test_perceptual_tier_ranking_is_flat_and_memoised(db_session, monkeypatch):
     assert {r["generator"] for r in easy["rows"]} == names_s
 
     _, hit = _count(db, lambda: service.tier_perceptual_ranking(db, "overall", "wc-cond"))
+    _, excluded = _count(db, lambda: service.mode_a_excluded_generator_ids(db))
     # criterion + (count, max id) + the tier map, which is part of the signature so a re-tiered
-    # task moves (#318); nothing else on a memo hit, and no more as the corpus grows
-    assert hit.n == 3
+    # task moves (#318), + the Mode-A exclusion set's reads, part of it so a generator flagged
+    # untextured drops out; nothing else on a memo hit, and no more as the corpus grows
+    assert hit.n == 3 + excluded.n
 
     seed(BIG)
     blocks_b, big = _count(db, lambda: service.tier_perceptual_ranking(db, "overall", "wc-cond"))
@@ -614,10 +587,6 @@ def _pairable_tasks(db, n_tasks: int):
     return cat.id, task_ids
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pick_task (every /api/next) lazy-loads task.outputs with one SELECT per active task",
-)
 def test_pick_task_does_not_query_per_active_task(db_session):
     db = db_session
     cat_s, tasks_s = _pairable_tasks(db, SMALL)

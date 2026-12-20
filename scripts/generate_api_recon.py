@@ -312,7 +312,7 @@ def main() -> int:
     import argparse
     import os
 
-    from app import recon_service
+    from app import config, recon_service
     from app.database import SessionLocal
     from app.image3d import PROVIDERS
 
@@ -333,13 +333,15 @@ def main() -> int:
     args = ap.parse_args()
     crop = CROPS[args.crop]
 
-    ref = Path(__file__).resolve().parent.parent / crop["image"]
+    # storage-relative path of the reference (asset store root is data/assets/) for per-output
+    # provenance; the photo is read from that same place in the configured asset store, so a
+    # BIO3D_DATA_DIR deployment reads the photo its provenance names, not the checkout's copy.
+    input_image_rel = crop["image"].split("data/assets/", 1)[-1]
+    ref = Path(config.ASSET_DIR) / input_image_rel
     if not ref.exists():
         print(f"reference image missing: {ref} — source the CC photo first")
         return 1
     image_bytes = ref.read_bytes()
-    # storage-relative path of the reference (asset store root is data/assets/) for per-output provenance
-    input_image_rel = crop["image"].split("data/assets/", 1)[-1]
     try:
         selected = select_providers(PROVIDERS, args.only)
     except ValueError as exc:

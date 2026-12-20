@@ -537,11 +537,6 @@ def test_flags_hide_at_threshold_and_repeat_flags_are_idempotent(mem):
     assert mem.query(OutputFlag).filter_by(output_id=o.id).count() == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="flags.record_flag re-hides an admin-restored output when a session that ALREADY "
-    "flagged it repeats the flag: the 'idempotent' repeat counts the old flag toward threshold",
-)
 def test_admin_restore_is_not_undone_by_a_repeated_flag(mem):
     from app import flags
 
@@ -685,13 +680,15 @@ def test_a_second_dgen_promotion_does_not_rewrite_the_first_entrants_mesh(mem, t
         )
         mem.flush()
         assert (it.is_best, it.output_id) == (True, oid)
-        return mem.get(ModelOutput, oid)
+        return None if oid is None else mem.get(ModelOutput, oid)
 
     first = promote(b"RUN-1-MESH")
     # Positive control: the first entrant serves the mesh it was promoted with.
     assert (tmp_path / "assets" / first.asset_path).read_bytes() == b"RUN-1-MESH"
     second = promote(b"RUN-2-MESH")
-    assert (tmp_path / "assets" / second.asset_path).read_bytes() == b"RUN-2-MESH"
+    # One entrant per (task, generator): the second run marks its best round, adds no entrant.
+    assert second is None
+    assert mem.query(ModelOutput).filter_by(task_id=t.id).count() == 1
     # Votes already cast on `first` were cast on RUN-1's mesh; it must still be that mesh.
     assert (tmp_path / "assets" / first.asset_path).read_bytes() == b"RUN-1-MESH"
 

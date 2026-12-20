@@ -509,12 +509,6 @@ def test_harvest_plan_finds_a_live_vote_above_the_study_range(tmp_path):
     assert (p["vote_collisions"], p["comparison_collisions"]) == ([], [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="harvest_live_votes.plan only reads public votes with id > the study's max id, so a "
-    "live vote whose id the study already used for a different vote is neither harvested nor "
-    "reported as a collision: it is silently left behind",
-)
 def test_harvest_plan_reports_a_live_vote_whose_id_the_study_already_used(tmp_path):
     study, public = tmp_path / "study.db", tmp_path / "public.db"
     # Vote 2 in the study is an internal vote the public instance never saw.
@@ -614,12 +608,6 @@ def test_a_complete_contact_sheet_is_reused_and_decodes(tmp_path, monkeypatch):
     assert _decodes(tmp_path / "renders" / "7_multi4.png") == (32, 32)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_render.render_contact_sheets writes the sheet in place, so a write cut short "
-    "(ENOSPC) leaves a truncated PNG newer than its mesh, which sheet_is_current then accepts "
-    "forever: the next run skips it and the judge is handed a corrupt image",
-)
 def test_a_partially_written_contact_sheet_is_rendered_again(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ASSET_DIR", tmp_path)
     _mesh(tmp_path)

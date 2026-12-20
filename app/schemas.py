@@ -38,6 +38,9 @@ class GeneratorIn(BaseModel):
     description: str = ""
     kind: str = "model"
     is_anonymous: bool = True
+    # The arena vote pool is an allowlist over paradigms (config.ARENA_VOTE_PARADIGMS): a
+    # generator without one is never served for voting. See ingest.upsert_generator.
+    paradigm: str | None = None
 
 
 class TaskIn(BaseModel):

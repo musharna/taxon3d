@@ -10,6 +10,157 @@ design spec (internal).
 
 ### Fixed
 
+- **Leaderboards follow sign-ins, untextured flags and same-generator votes; kingdom boards
+  stop querying per row.** The verified board was memoised on the vote table alone, so a
+  voter who signed in stayed off it, and one who signed out kept counting, until someone
+  else voted; its watermark now also reads the signed-in sessions (their count and newest
+  update), in the same single statement. The /difficulty perceptual board's memo likewise
+  kept a generator newly flagged untextured in its tiers until a judge vote landed. A human
+  vote between two outputs of one generator moved that generator's Elo by -K/2 and counted
+  two games; it now leaves Elo and game count alone, as the Bradley-Terry fit already did.
+  `/admin/recompute_judge` with an unknown `view_condition` (a typo such as `mutli4`)
+  reported ok and cached a judge board of 0-game rows; `service.recompute_judge_all` now
+  raises a `ValueError` naming the condition before writing anything (the route answers
+  500). The kingdom boards (live and cached, human and judge), the verified board, the
+  trend sparkline and the judge match scan read generators and outputs in one query each
+  instead of one or more per row or judge vote.
+- **Volume conversion no longer leans on a deprecated NumPy setter.** Every
+  `volume_to_glb` call raised NumPy 2.5's "Setting the shape on a NumPy array"
+  `DeprecationWarning` from inside scikit-image 0.26's `marching_cubes`, which
+  still assigns `.shape`; the NumPy release that drops the setter would have
+  made every scan conversion fail. NumPy is held at 2.4.6 until a scikit-image
+  release stops assigning shapes.
+- **Reference-gallery QA reads recon-input sidecars as UTF-8 under any locale.**
+  `reference_qa.recon_input_photo_ids` (used by `scripts/qa_reference_gallery.py`)
+  decoded each `*_ref*.json` sidecar with the locale's codec, so under a non-UTF-8
+  locale (`LC_ALL=C`, many cron and container shells) a valid sidecar with a
+  non-ASCII author name raised `UnicodeDecodeError` and stopped the QA run. The
+  sidecars are now read as UTF-8, as `reference_provenance` already reads them.
+- **The semantic gate no longer admits an empty answer, and the scope judge
+  names a bad rationale.** A `record_admissibility` call with no verdict (an
+  empty or truncated tool call, or a `null` verdict) was read as `uncertain`,
+  which admits, so the output was stored as checked and admitted and never
+  scored again; it is now that output's error, nothing is stored, and the next
+  `score_semantic.py` run asks again. A `record_scope` rationale that is not a
+  string (a list, an object, a number) reached the `ModelScope` insert and
+  failed with a database binding error that named no field; `parse_scope` now
+  refuses it by name; an absent or `null` rationale reads as an empty one.
+- **An admin restore of a flagged output stays restored, and `/api/next` no longer
+  queries once per task.** A session that had already flagged an output could flag
+  it again (a stale tab) and re-hide it after an admin restored it: the repeat added
+  no flag but still counted the old one toward the threshold. Only a new session's
+  flag can hide an output now. Picking the ballot's task loaded each active task's
+  outputs and generators with separate queries; they now load in a fixed number of
+  queries, whatever the task count.
+- **Uploads are refused when they hold no atoms or point outside themselves.** An mmCIF/CIF
+  whose `_atom_site` loop had no `ATOM`/`HETATM` rows was stored with `atoms: 0`; it is now a
+  400, as an atomless PDB already was. A GLB or glTF whose texture image named an external URI
+  (`https://…`, `file://…` or a relative path) was accepted, because trimesh skips an image it
+  cannot load, so a public `/api/submit` upload made every moderator's and voter's browser
+  fetch that URL; images must now be embedded (a `bufferView` or a `data:` URI).
+- **The recon scorer client no longer leaks a scorer password and always fails as
+  `ScorerError`.** A `BIO3D_RECON_SCORER_URL` of the form `https://user:password@host`
+  printed its password in every scorer error, and `score_and_store` stored that text in
+  `Metric.detail`, a column the public export ships. The credential is now sent as Basic auth
+  (the same header as before) and kept out of the request URL, so no error text carries it.
+  A 2xx answer that is not JSON (a proxy's HTML page, an empty body) escaped as a bare
+  `JSONDecodeError` that stopped a batch; it is now a `ScorerError` naming the scorer.
+- **Mesh utilities keep the original backup, refuse an unknown up-axis and read
+  meshes where the scene puts them.** A second `strip_named_geometry_from_glb` or
+  `strip_scenery_from_glb` pass over the same file into the same `backup_dir`
+  (the re-run their docstrings invite) replaced the only backup of the original
+  with the already-stripped file; an existing backup is now kept. `array_to_glb`
+  (and `points_to_glb` / `npy_to_glb` through it) read every `up_axis` but `"z"`,
+  `"Z"` included, as "keep as-is", so a Z-up scan stayed on its side with no error;
+  it now takes `None`, `"y"` or `"z"` and refuses anything else. The hero bake's
+  `hero_points.mesh_arrays` ignored glTF node transforms, so parts a scene placed
+  apart were stacked at the origin and an instanced mesh was read once; it now
+  walks the scene's node tree (matrix or TRS, nested, instanced) and refuses a
+  node graph that is not a tree as a malformed GLB.
+- **The trait boards on `/coverage` and `/difficulty` and `/api/completeness.json`
+  no longer issue a query per scored output.** `trait_leaderboard` and
+  `tier_trait_accuracy` fetched each `TraitScore`'s output one at a time, and
+  `completeness_rows` fetched each row's output and its task's rubric, so these
+  pages cost one or two Postgres round trips per scored model. Each now loads
+  its rows in a fixed number of statements; the numbers they show are unchanged.
+- **A bare string where a list belongs is refused, and a completeness rescore
+  in one transaction keeps one row.** `calibration.build_calibration_set`
+  given `criteria_slugs="overall"` deleted the whole calibration set, then
+  read the string one letter at a time and drew no pairs; it now raises
+  `TypeError` before anything is deleted. `paradigms.classify_paradigm` given
+  `sources="api:text:meshy"` matched no source rule and returned `None`; it
+  now raises `TypeError` too. `completeness.upsert_completeness` called twice
+  for one output before a commit added a second row, which the unique
+  `output_id` refused at commit; it now flushes before its lookup and updates
+  the pending row.
+- **D-Gen keeps one arena entrant per model and task, and stops on an account failure.** A
+  second `scripts/run_dgen.py` run of a model added a second votable output for the same
+  task; it now records its rounds and best round but leaves the first entrant, and the mesh
+  its votes were cast on, alone. A 401/402/403 from the provider was recorded as the model's
+  error round, fed back to it as an error to fix, and the taxon skipped as done on resume; the
+  run now stops with nothing recorded for that taxon, as the commission sweep does.
+- **`python -m app.seed` seeds a database a subject seeder touched first.** Running
+  `seed_recon_benchmark` (or any subject seeder) first created a category, and `seed_all`
+  took any category as "already seeded", so no criteria, generators or ratings were made.
+
+- **`scripts/flag_untextured.py` no longer erases a row it cannot read, and
+  `--dry-run` says "would clear".** A `meta_json` that was not a JSON object
+  (truncated text, `null`, a list) was read as empty and then overwritten with
+  `{"untextured": true}`, erasing the row's `sha256` and `input_image`; `null`
+  stopped the run. Such a row is now reported as an error and left unchanged.
+  The dry-run summary said "cleared N" although nothing was written.
+- **`scripts/commission_arena.py --sandbox-prefix` honours shell quoting.** The
+  prefix was split on whitespace, so a quoted wrapper path with a space reached
+  Blender as broken pieces; it is now split as shell words, and an unclosed
+  quote is a usage error before any call is billed.
+- **Research and ingestion routes answer bad ids and unknown tasks as client errors.**
+  `POST /api/submit` with a `task_id`, and `/trait/{output_id}` with an id, past what the id
+  column holds (64 bits on SQLite, 32 on Postgres) was a 500; they are now the route's own 400
+  and 404 for an unknown id. `GET /api/benchmark?task_id=` for a task that does not exist
+  answered 200 with an empty board, which looked like a real task with no scores; it is now a
+  404. `POST /api/generators` and `Taxon3DClient.upsert_generator` now take `paradigm`: the
+  field was silently dropped, so every generator created through the documented ingestion API
+  was off the arena vote roster and never served for voting.
+- **`harvest_live_votes.py` finds a live vote whose id the study already used.**
+  The plan read only public votes with an id above the study's highest, so a
+  live vote that reused an id the study held for a different vote (or took an
+  id below the max that the study never had) was neither harvested nor
+  reported: it stayed behind silently, and `vote_collisions` could never be
+  non-empty. The plan now reads every public vote, skips the ones the study
+  already holds unchanged, and reports a reused id as a collision, which
+  `--apply` refuses as before.
+- **`aprime_power.py` reports the ballots the simulated design casts.**
+  `ballots_at_that_n` was `n × 20.5`, the uncapped mean, while the simulation
+  caps each voter at 5% of the total: at n=40 it printed 820 ballots for a
+  design that casts about 639. It is now the expected capped total.
+- **`analyse_wave.py` prints the median ballot count.** For an even number of
+  voters it printed the upper-middle count (`[1, 2, 3, 100]` gave 3); it now
+  gives the mean of the two middle counts (2.5). Odd-sized cohorts are
+  unchanged.
+- **Three offline scripts read the right input and report failure on stderr.**
+  `scripts/label_server.py --seed` naming a file that does not exist now stops
+  with a usage error (exit 2) instead of warning and starting the labeler
+  without the prior verdicts. A seed CSV saved with a UTF-8 byte-order mark (a
+  spreadsheet's desktop copy) is read instead of failing with
+  `KeyError: 'output_id'`. `scripts/generate_api_recon.py` reads the reference
+  photo from the configured asset store (`BIO3D_DATA_DIR/assets`), the place
+  its per-output provenance already names, not the checkout's `data/assets`,
+  so a deployment with `BIO3D_DATA_DIR` set no longer reports the photo
+  missing. `scripts/qa_reference_gallery.py` prints its `REFUSING` error
+  (exit 2) on stderr.
+- **`rederive_completeness.py` and `tag_cohorts_from_study.py` refuse a database
+  path that does not exist.** A typo'd `--db` or `--prod-copy` created an empty
+  database file (even on the default dry run) and then stopped on a
+  `no such table` traceback. Both now open an existing file only and exit 1
+  with `cannot open database '<path>'`. A failed query also no longer leaves
+  the connection open.
+- **`validate_completeness.py` and `backfill_paradigms.py --commit` report instead of
+  tracebacking.** With no output in both the human GT and the metric, the completeness report
+  crashed formatting a `None` kappa; it now writes the report, says nothing was compared, and
+  exits 2. A failing kappa is described as "below" the 0.6 gate, no longer "just below" (a
+  kappa of 0.000 was called that). `backfill_paradigms.py --commit` with an unmapped generator
+  raised `ValueError`; it now prints the UNMAPPED list, writes nothing, and exits 1.
+
 - **Recon rescoring keeps promoted scores, and the `/benchmark` recon tables rank and badge
   correctly.** On the public instance, where scoring is off, `/admin/rescore` stored "scoring
   disabled" as every recon output's error, so it overwrote every promoted Mode-B score with an
@@ -387,6 +538,12 @@ design spec (internal).
   it listed one deletion fewer than the real run made. A negative
   `--keep-days` put the cutoff in the future and deleted every copy past the
   floor; it is now a usage error before anything is uploaded or deleted.
+- **`publish_hf_dataset.py` no longer calls a public repo private, and a short
+  R2 upload names what differed.** The `repo :` line always said `(PRIVATE)`,
+  the visibility requested at creation, but an existing repo keeps its own, so
+  an upload to the public dataset printed `(PRIVATE)` above `It is PUBLIC`;
+  the line now reads the repo's real visibility. `backup_to_r2.py`'s
+  size-check failure now names the object key and both byte counts.
 - **`scripts/score_semantic.py`: a stopped run left its renderer running, and
   failures were counted but never named.** Each render runs in its own session
   so a wedge can be killed as a group, which also meant the terminal's Ctrl-C
@@ -2295,6 +2452,14 @@ design spec (internal).
   refuses a path outside the asset directory instead of rendering a different
   file, and closes its page on a timeout and its browser, Playwright driver
   and local server when the run ends.
+- **The home and arena hero counts and the README headline leave out
+  app-hidden generators.** `_hero_stats` counted every `kind="model"`
+  generator, and every visible output, including the internal-only generators
+  the rest of the app never shows (`config.APP_HIDDEN_GENERATOR_SLUGS`, e.g.
+  `trellis`, plus the hidden sources and paradigms); `scripts/readme_stats.py`
+  counted their outputs and listed them as entrants. Both now exclude
+  `service.app_hidden_generator_ids()`, the set every other public page
+  already hides.
 
 ## [0.2.0] - 2026-09-06
 

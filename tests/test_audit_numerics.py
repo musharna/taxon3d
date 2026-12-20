@@ -178,11 +178,6 @@ def test_apply_vote_moves_elo_by_half_k_between_two_generators(db):
     assert _elo_after(db, same_generator=False, winner="a") == (1016.0, 1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="apply_vote on a same-generator pair moves that generator's Elo by -K/2 on an 'a' win",
-)
 def test_apply_vote_same_generator_pair_leaves_elo_alone(db):
     # Calibration pairs are built from every output pair on a task (calibration.py
     # _all_pairs_by_task), so two outputs of ONE generator can be served and voted on. The Elo
@@ -464,12 +459,6 @@ def test_mesh_arrays_reads_an_untransformed_box():
     assert p.max(0).tolist() == [0.5, 1.0, 2.0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="hero_points.mesh_arrays ignores glTF node transforms, so parts placed apart in the "
-    "scene are stacked at the origin",
-)
 def test_mesh_arrays_applies_node_translation():
     from app.hero_points import mesh_arrays
 
@@ -564,12 +553,6 @@ def test_aprime_ballots_when_the_cap_never_binds(monkeypatch, tmp_path, capsys):
     assert (row["voters_for_80pct"], row["ballots_at_that_n"]) == (640, 13120)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="aprime_power reports ballots_at_that_n = n * MEAN_CLUSTER, ignoring the per-voter "
-    "cap the simulation applies (820 reported vs 639 simulated at n=40)",
-)
 def test_aprime_ballots_respect_the_per_voter_cap(monkeypatch, tmp_path, capsys):
     from scripts.paper import aprime_power as ap
 
@@ -610,12 +593,6 @@ def test_analyse_wave_top_share_just_over_threshold_is_flagged(db):
     assert "ABOVE the 20% pre-registered threshold" in format_report(r)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="analyse_wave median_votes takes the upper middle element for an even count "
-    "([1, 2, 3, 100] -> 3, not 2.5)",
-)
 def test_analyse_wave_median_even_count(db):
     r = _wave(db, [1, 2, 3, 100])
     _control(r["votes"] == 106, "ballot total")

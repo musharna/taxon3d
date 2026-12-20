@@ -1502,11 +1502,6 @@ def test_a_judge_rationale_that_is_not_a_string_is_refused():
     assert "rationale" in str(e.value)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scope.parse_scope passes a non-string rationale through to ModelScope's insert "
-    "(sibling of 0699673)",
-)
 def test_a_scope_rationale_that_is_not_a_string_is_refused():
     """Sibling of 0699673, still open: app/scope.py:152 returns `data.get("rationale", "")` as
     sent, so a list rationale fails the ModelScope insert with a binding error naming nothing."""
@@ -1634,11 +1629,6 @@ def test_the_hf_preference_table_skips_a_vote_on_a_deleted_generator(mem_db):
     assert len(hf.build_tables(db, include())["preferences"]) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scripts/flag_untextured overwrites an unparseable meta_json with "
-    "{'untextured': true}, erasing the row's sha256 and input_image (sibling of 3a37ddb)",
-)
 def test_flag_untextured_never_overwrites_a_meta_it_cannot_read(mem_db, monkeypatch):
     """Sibling of 3a37ddb (LESSONS 2026-12-14, a failure read as an empty value), still open:
     scripts/flag_untextured.py:51-54 reads an unparseable meta_json as {} and then writes

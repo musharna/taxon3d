@@ -142,6 +142,31 @@ def test_non_finite_meta_is_refused_end_to_end_and_nothing_is_stored(tmp_path):
         c.close()
 
 
+def test_upsert_generator_with_a_paradigm_puts_it_on_the_vote_roster():
+    """The client's paradigm reaches the stored row, so the generator is served for voting; one
+    upserted without a paradigm stays off the roster (positive control for the comparison)."""
+    from fastapi.testclient import TestClient
+
+    from app import service
+    from app.database import SessionLocal
+    from app.main import app
+    from app.models import Generator
+
+    c = Taxon3DClient("http://testserver", admin_token="test-token")
+    c._http.close()
+    c._http = TestClient(app)
+    try:
+        on = c.upsert_generator("client-roster-on", "On", paradigm="image_recon")
+        off = c.upsert_generator("client-roster-off", "Off")
+    finally:
+        c.close()
+    with SessionLocal() as db:
+        excluded = service.vote_pool_excluded_generator_ids(db)
+        assert db.get(Generator, on["id"]).paradigm == "image_recon"
+        assert on["id"] not in excluded
+        assert off["id"] in excluded
+
+
 # ------------------------------------------------------------------------ construction
 
 
