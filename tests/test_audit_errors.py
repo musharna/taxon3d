@@ -1414,11 +1414,6 @@ def test_api_benchmark_for_an_unknown_task_is_404(client, monkeypatch):
     assert r.status_code == 404, r.text[:200]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the request middleware (app/main.py) swallows a kingdom-stats failure with "
-    "`except Exception` and logs nothing, so a broken stats query is invisible",
-)
 def test_kingdom_stats_failure_is_logged(client, monkeypatch, caplog):
     import logging
 

@@ -10,6 +10,28 @@ design spec (internal).
 
 ### Fixed
 
+- **A withheld output is no longer public at `/assets/`.** With the local
+  storage backend, hiding an output stopped `/media/o/{id}` serving it, but the
+  `/assets` static mount still served the same bytes (and its LOD companion) at
+  the path its `asset_path` names. The mount now answers 404 for a hidden
+  output's file unless the request carries the admin cookie, the same rule
+  `/media/o` applies.
+- **The leaderboard share card stays in step with the board.** Its cache was
+  keyed on the vote count alone, so a recompute that rated another model kept
+  serving the old card; it now also keys on the rating rows the card is drawn
+  from. The card's "models ranked" now counts rated models only, not entrants
+  with no game.
+- **An exact 3-point trend move reads "flat" wherever it starts.** The board's
+  momentum arrow compared a raw float difference with 0.03, so the same move
+  read "up" from 0.503 but "flat" from 0.0.
+- **The VLM-judge board loads its generators in one query** instead of one
+  query per rating row.
+- **A failed HF login and a failed kingdom stats strip are now logged.** Both
+  were caught and dropped with no log line, so every login (or every page's
+  stats strip) could fail without the operator seeing why. The login log line
+  carries the failing step and, for a malformed provider response, only its
+  shape (type and key names): never the body, which can hold another token or
+  the user's email, nor the code, token or client secret.
 - **Captcha, `.env` and DB-URL helpers say what went wrong.** A siteverify call
   that fails (network, bad JSON) still refuses the voter but is now logged as a
   warning naming the provider and the error, never the secret or the token. An

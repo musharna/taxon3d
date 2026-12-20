@@ -367,10 +367,6 @@ def test_leaderboard_card_facts_golden(monkeypatch):
     assert main._leaderboard_card_facts(None, "all") == (main.config.SITE_NAME, 3, 2, 17)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main._leaderboard_card_facts counts unrated rows (n_games == 0) as 'models ranked'",
-)
 def test_leaderboard_card_counts_only_ranked_models(monkeypatch):
     from app import main
 
