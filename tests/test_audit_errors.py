@@ -957,11 +957,6 @@ def _refine(complete_fn, td):
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dgen.refine_loop records our own 402/401 account failure as the model's error "
-    "rounds (and feeds it back as 'fix this error'), burning the taxon on resume",
-)
 def test_refine_loop_stops_on_an_account_failure(tmp_path):
     import httpx
 
