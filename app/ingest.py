@@ -18,7 +18,10 @@ import re
 import uuid
 from pathlib import Path
 
-from sqlalchemy import BigInteger, Integer, SmallInteger, select
+from sqlalchemy import BigInteger, Integer, SmallInteger, case, func, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from . import config, gltf_shape, mesh_compress, paradigms
@@ -225,10 +228,46 @@ def upsert_generator(
     paradigm: the row is already there, so the warning never fires again and the row stays
     off-roster forever. A row that already carries a deliberate, non-blank paradigm is left
     alone.
+
+    A concurrent request can create the same slug between the read and the insert here (two
+    moderators approving submissions under one new slug), and `slug` is UNIQUE. A plain ORM
+    flush raised IntegrityError into the caller, which no route answers, so it was a 500. A new
+    slug is now written by one upsert statement (`_generator_upsert`) whose conflict clause
+    does the paradigm heal, so a request that loses the race neither fails nor reads and then
+    writes the winner's row: it waits on that row's lock inside its own statement and leaves
+    the winner's name alone.
     """
     gen = db.execute(select(Generator).where(Generator.slug == slug)).scalars().first()
     if gen is None:
-        if not paradigm and config.ARENA_VOTE_PARADIGMS:
+        db.flush()  # the caller's pending writes go first, as the ORM insert used to flush them
+        values = {
+            "slug": slug,
+            "name": name or slug,
+            "kind": kind,
+            "description": description,
+            "is_anonymous": True,
+            "paradigm": paradigm or "",
+        }
+        stmt = _generator_upsert(db.get_bind().dialect.name, values)
+        if stmt is None:  # a dialect with no upsert form here: the plain insert, as before
+            db.add(Generator(**values))
+            db.flush()
+        else:
+            db.execute(stmt)
+        # Locking, so MySQL's REPEATABLE READ answers with the committed row and not the
+        # snapshot this transaction's first read took (which predates a winner's commit). The
+        # upsert already holds this row's lock, so the read waits on nothing.
+        gen = (
+            db.execute(
+                select(Generator)
+                .where(Generator.slug == slug)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .one()
+        )
+        if not gen.paradigm and config.ARENA_VOTE_PARADIGMS:
             logger.warning(
                 "generator %r created with no paradigm — it is OFF the arena vote roster "
                 "(config.ARENA_VOTE_PARADIGMS=%s) and will never be served for voting. "
@@ -236,22 +275,33 @@ def upsert_generator(
                 slug,
                 sorted(config.ARENA_VOTE_PARADIGMS),
             )
-        gen = Generator(
-            slug=slug,
-            name=name or slug,
-            kind=kind,
-            description=description,
-            is_anonymous=True,
-            paradigm=paradigm,
-        )
-        db.add(gen)
-        db.flush()
-    else:
-        if name:
-            gen.name = name
-        if paradigm and not gen.paradigm:
-            gen.paradigm = paradigm
+        return gen
+    if name:
+        gen.name = name
+    if paradigm and not gen.paradigm:
+        gen.paradigm = paradigm
     return gen
+
+
+def _generator_upsert(dialect: str, values: dict):  # noqa: ANN202
+    """INSERT `values` as a new generator; on a slug that exists, only heal a blank paradigm.
+
+    The heal lives in the conflict clause (ON CONFLICT DO UPDATE on SQLite and Postgres, ON
+    DUPLICATE KEY UPDATE on MySQL/MariaDB) so a request that loses the slug race takes the row's
+    write lock in this one statement. Reading the row and writing the heal afterwards made two
+    losers that both heal each hold a shared lock and each wait to upgrade it: a deadlock on
+    InnoDB and on Postgres. None for a dialect with no form here."""
+    blank = func.coalesce(Generator.paradigm, "") == ""
+    if dialect in ("sqlite", "postgresql"):
+        ins = (sqlite_insert if dialect == "sqlite" else pg_insert)(Generator).values(**values)
+        heal = case((blank, ins.excluded.paradigm), else_=Generator.paradigm)
+        return ins.on_conflict_do_update(index_elements=[Generator.slug], set_={"paradigm": heal})
+    if dialect in ("mysql", "mariadb"):
+        ins = mysql_insert(Generator).values(**values)
+        return ins.on_duplicate_key_update(
+            paradigm=case((blank, ins.inserted.paradigm), else_=Generator.paradigm)
+        )
+    return None
 
 
 def create_task(

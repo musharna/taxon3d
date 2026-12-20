@@ -38,7 +38,7 @@ def test_approve_redirect_carries_token():
         data={"token": config.ADMIN_TOKEN},
         follow_redirects=False,
     )
-    assert r.status_code in (303, 400)  # 303 (redirect w/ token) or 400 (no such submission)
+    assert r.status_code in (303, 404)  # 303 (redirect w/ token) or 404 (no such submission)
     # Wrong token must be refused outright.
     bad = client.post(
         "/admin/submissions/999999/approve", data={"token": "wrong"}, follow_redirects=False

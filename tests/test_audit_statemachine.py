@@ -41,6 +41,7 @@ from app.models import (
     CommissionAttempt,
     DGenIteration,
     DGenRun,
+    Generator,
     KBallot,
     Metric,
     ModelOutput,
@@ -219,11 +220,6 @@ def test_filling_a_slot_twice_is_refused(mem, monkeypatch):
     assert (sub.generator_slug, len(saved)) == ("gen-x", 1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="submissions.approve/reject check status then write without a guard: a concurrent "
-    "second moderation of the same submission succeeds too (lost update / duplicate entrant)",
-)
 @pytest.mark.parametrize("second", ["reject", "approve"])
 def test_concurrent_moderation_of_one_submission_lets_exactly_one_win(
     tmp_path, monkeypatch, second
@@ -269,6 +265,106 @@ def test_concurrent_moderation_of_one_submission_lets_exactly_one_win(
     # Exactly one moderation may take effect; the loser must be told.
     assert errors == 1, (final.status, final.review_note, outputs)
     assert outputs == (1 if final.status == "approved" else 0)
+
+
+@pytest.mark.parametrize("target", ["same", "sibling"])
+def test_concurrent_approvals_creating_one_new_generator_slug(tmp_path, target):
+    """Two approvals that both find a slug's generator missing both try to INSERT it, and
+    `Generator.slug` is UNIQUE. The loser's IntegrityError is not an IngestError, so it was a 500
+    instead of "Submission already approved." (same submission), or a lost approval (a sibling
+    submission under the same new slug, which must succeed too)."""
+    a, b = _file_db(tmp_path)
+
+    # Positive control: sequential approvals under one new slug share one generator.
+    c1, c2 = _pending_submission(a, slug="ctl-gen"), _pending_submission(a, slug="ctl-gen")
+    a.commit()
+    o1 = submissions.approve(a, c1.id)
+    o2 = submissions.approve(a, c2.id)
+    a.commit()
+    assert o1.generator_id == o2.generator_id
+
+    sub = _pending_submission(a, slug="brand-new-gen")
+    sibling = _pending_submission(a, slug="brand-new-gen")
+    a.commit()
+    other = sub if target == "same" else sibling
+
+    # Interleave: request A has read that no generator exists and is about to INSERT one;
+    # request B approves (creating the generator) and commits in between.
+    fired = {"n": 0}
+
+    @event.listens_for(a.get_bind(), "before_cursor_execute")
+    def _race(_conn, _cursor, statement, *_rest):  # noqa: ANN001
+        # Request A issues the first generator INSERT; B's own INSERT runs after `fired` is set.
+        if fired["n"] == 0 and statement.lstrip().upper().startswith("INSERT INTO GENERATOR"):
+            fired["n"] += 1
+            submissions.approve(b, other.id, note="second")
+            b.commit()
+
+    errors = 0
+    try:
+        submissions.approve(a, sub.id, note="first")
+        a.commit()
+    except ingest.IngestError:
+        errors += 1
+        a.rollback()
+    assert fired["n"] == 1
+
+    a.expire_all()
+    gens = a.query(Generator).filter_by(slug="brand-new-gen").all()
+    assert len(gens) == 1
+    approved = [s for s in (sub, sibling) if a.get(Submission, s.id).status == "approved"]
+    assert errors == (1 if target == "same" else 0)
+    assert len(approved) == (1 if target == "same" else 2)
+    assert a.query(ModelOutput).filter_by(generator_id=gens[0].id).count() == len(approved)
+
+
+def test_a_lost_generator_race_heals_in_its_insert_and_never_shares_a_lock(tmp_path):
+    """A request that loses the slug race must not read the winner's row and then write it.
+
+    Reading it with a shared lock (FOR SHARE / LOCK IN SHARE MODE) and then writing the paradigm
+    heal deadlocks two losers that both heal, on InnoDB and on Postgres; a plain read instead
+    misses the row under MySQL's REPEATABLE READ. SQLite can show neither, so this pins the
+    statements the loser sends: no UPDATE of the generator after its INSERT, no shared-lock read
+    (compiled for MySQL), and a read-back that is a locking read."""
+    from sqlalchemy.dialects import mysql
+
+    a, b = _file_db(tmp_path)
+    state: dict = {"a_conn": None, "recording": True}
+    after_insert: list[str] = []
+    reads: list[str] = []
+
+    @event.listens_for(a.get_bind(), "before_cursor_execute")
+    def _race(conn, _cursor, statement, *_rest):  # noqa: ANN001
+        if state["a_conn"] is None and statement.lstrip().upper().startswith(
+            "INSERT INTO GENERATOR"
+        ):
+            state["a_conn"] = conn
+            ingest.upsert_generator(b, "race-heal-gen", name="Winner")  # no paradigm: blank
+            b.commit()
+        if conn is state["a_conn"]:
+            after_insert.append(statement.lstrip().upper())
+
+    @event.listens_for(a, "do_orm_execute")
+    def _record(orm_ctx):  # noqa: ANN001
+        stmt = orm_ctx.statement
+        if state["a_conn"] is not None and state["recording"] and orm_ctx.is_select:
+            if Generator.__table__ in stmt.get_final_froms():
+                reads.append(str(stmt.compile(dialect=mysql.dialect())))
+
+    gen = ingest.upsert_generator(a, "race-heal-gen", name="Loser", paradigm="agentic")
+    a.flush()
+    a.commit()
+    state["recording"] = False  # the checks below are the test's own reads
+
+    # Positive control: the race resolved to the winner's one row, named by the winner and
+    # healed with the paradigm the loser knew.
+    rows = a.query(Generator).filter_by(slug="race-heal-gen").all()
+    assert [(r.id, r.name, r.paradigm) for r in rows] == [(gen.id, "Winner", "agentic")]
+    assert after_insert and after_insert[0].startswith("INSERT INTO GENERATOR")
+    assert not [q for q in after_insert if q.startswith("UPDATE GENERATOR")], after_insert
+    assert reads, "the loser never read the generator back"
+    assert not [q for q in reads if "LOCK IN SHARE MODE" in q], reads
+    assert all("FOR UPDATE" in q for q in reads), reads
 
 
 # ----------------------------------------------------------------- KBallot lifecycle

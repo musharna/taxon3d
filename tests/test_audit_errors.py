@@ -1075,11 +1075,6 @@ def test_generate_lod_refuses_and_removes_an_unreadable_output(monkeypatch, tmp_
     assert not dst.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mesh_compress.compress_glb: an unreadable toolchain output raises NotAGlb "
-    "('not a binary glTF container') naming no file, which ends export_public unnamed",
-)
 def test_compress_glb_removes_dst_and_names_the_source_for_an_unreadable_output(
     monkeypatch, tmp_path
 ):
@@ -1110,11 +1105,6 @@ def _texture_glb() -> bytes:
     return _glb(js, png)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="texture_downscale.downscale_glb swallows an encoder failure (Pillow without WebP) "
-    "as an ordinary 'skipped' texture, silently disabling downscaling for the corpus",
-)
 def test_downscale_glb_does_not_report_an_encoder_failure_as_a_skip(monkeypatch):
     from PIL import Image
 
@@ -1359,11 +1349,6 @@ def test_admin_hide_unknown_output_is_404(client):
     assert (r.status_code, r.json()) == (404, {"detail": "Unknown output"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="approving/rejecting an unknown submission answers 400 'Unknown submission.' "
-    "(no id) where the sibling admin routes answer 404",
-)
 @pytest.mark.parametrize("action", ["approve", "reject"])
 def test_admin_unknown_submission_is_404_naming_the_id(client, action):
     from app import config

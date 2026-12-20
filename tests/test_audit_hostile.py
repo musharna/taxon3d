@@ -103,15 +103,15 @@ _ID_CASES = {
         "post",
         "/admin/submissions/{id}/approve",
         lambda i: {"data": {"token": ADMIN}},
-        400,
-        "Unknown submission.",
+        404,
+        "Unknown submission {id}.",
     ),
     "admin_reject": (
         "post",
         "/admin/submissions/{id}/reject",
         lambda i: {"data": {"token": ADMIN}},
-        400,
-        "Unknown submission.",
+        404,
+        "Unknown submission {id}.",
     ),
 }
 
@@ -123,7 +123,7 @@ def _hit(case: str, ident: int):
 
 def _expected_detail(case: str, ident: int) -> str:
     detail = _ID_CASES[case][4]
-    return f"Unknown task_id {ident}." if detail is None else detail
+    return f"Unknown task_id {ident}." if detail is None else detail.format(id=ident)
 
 
 @pytest.mark.parametrize("case", sorted(_ID_CASES))
