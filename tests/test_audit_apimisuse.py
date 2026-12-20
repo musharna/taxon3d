@@ -596,10 +596,6 @@ def test_strip_named_geometry_backs_up_the_original_on_first_apply(tmp_path):
     assert _geometry_names(backups / "m.glb") == ["Body", "Cylinder", "Plinth"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a second strip into the same backup_dir overwrites the original backup with the stripped file",
-)
 def test_strip_named_geometry_second_apply_keeps_the_original_backup(tmp_path):
     from app import mesh_subject
 
@@ -711,10 +707,6 @@ def test_array_to_glb_up_axis_z_rotates_and_none_does_not():
     assert array_to_glb(verts, up_axis="z") == array_to_glb(verts, up_axis="z")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="array_to_glb treats any up_axis other than 'z' (e.g. 'Z') as None and skips the rotation",
-)
 def test_array_to_glb_up_axis_upper_case_is_not_silently_ignored():
     import numpy as np
 

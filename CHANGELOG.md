@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **Mesh utilities keep the original backup, refuse an unknown up-axis and read
+  meshes where the scene puts them.** A second `strip_named_geometry_from_glb` or
+  `strip_scenery_from_glb` pass over the same file into the same `backup_dir`
+  (the re-run their docstrings invite) replaced the only backup of the original
+  with the already-stripped file; an existing backup is now kept. `array_to_glb`
+  (and `points_to_glb` / `npy_to_glb` through it) read every `up_axis` but `"z"`,
+  `"Z"` included, as "keep as-is", so a Z-up scan stayed on its side with no error;
+  it now takes `None`, `"y"` or `"z"` and refuses anything else. The hero bake's
+  `hero_points.mesh_arrays` ignored glTF node transforms, so parts a scene placed
+  apart were stacked at the origin and an instanced mesh was read once; it now
+  walks the scene's node tree (matrix or TRS, nested, instanced) and refuses a
+  node graph that is not a tree as a malformed GLB.
 - **The trait boards on `/coverage` and `/difficulty` and `/api/completeness.json`
   no longer issue a query per scored output.** `trait_leaderboard` and
   `tier_trait_accuracy` fetched each `TraitScore`'s output one at a time, and

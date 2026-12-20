@@ -464,12 +464,6 @@ def test_mesh_arrays_reads_an_untransformed_box():
     assert p.max(0).tolist() == [0.5, 1.0, 2.0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="hero_points.mesh_arrays ignores glTF node transforms, so parts placed apart in the "
-    "scene are stacked at the origin",
-)
 def test_mesh_arrays_applies_node_translation():
     from app.hero_points import mesh_arrays
 
