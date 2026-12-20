@@ -10,6 +10,18 @@ design spec (internal).
 
 ### Fixed
 
+- **The public preference export (`/api/export.json`) survives a dangling
+  vote and names its timezone.** One vote whose output or generator row was
+  gone raised `AttributeError` and took the route down; it is now skipped, as
+  every leaderboard already skips it. `voted_at` carried no offset although
+  the stored value is UTC, so a consumer outside UTC read it hours off; it now
+  ends in `+00:00`.
+- **Benchmark manifest provenance reaches the output row.** A manifest
+  entry's `source`, `license` and `attribution` were kept only in
+  `meta_json`, so the row read `source=bio3d-arena` with no licence and the
+  release LICENSE declared the third-party asset our own CC-BY-4.0 work. They
+  are now written to the row's columns; a value the column cannot hold, or
+  one that is not a string, fails that entry instead of being truncated.
 - **A mesh whose blob is missing from S3/R2 is a 404, not a 500.**
   `/media/o/{id}.{ext}` on remote storage read the object and let the
   backend's "no such key" error escape. A failed read now asks the backend

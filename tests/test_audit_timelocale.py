@@ -418,12 +418,6 @@ def test_epoch_constant_is_the_instant_it_names():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="dataset.build_preference_records emits voted_at as a naive ISO string; the stored "
-    "value is UTC, so a consumer outside UTC parses it hours off",
-)
 def test_dataset_voted_at_names_its_utc_offset(db_session, process_tz):
     from app import dataset
 
