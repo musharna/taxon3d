@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`scripts/flag_untextured.py` no longer erases a row it cannot read, and
+  `--dry-run` says "would clear".** A `meta_json` that was not a JSON object
+  (truncated text, `null`, a list) was read as empty and then overwritten with
+  `{"untextured": true}`, erasing the row's `sha256` and `input_image`; `null`
+  stopped the run. Such a row is now reported as an error and left unchanged.
+  The dry-run summary said "cleared N" although nothing was written.
+- **`scripts/commission_arena.py --sandbox-prefix` honours shell quoting.** The
+  prefix was split on whitespace, so a quoted wrapper path with a space reached
+  Blender as broken pieces; it is now split as shell words, and an unclosed
+  quote is a usage error before any call is billed.
 - **Research and ingestion routes answer bad ids and unknown tasks as client errors.**
   `POST /api/submit` with a `task_id`, and `/trait/{output_id}` with an id, past what the id
   column holds (64 bits on SQLite, 32 on Postgres) was a 500; they are now the route's own 400
