@@ -273,11 +273,6 @@ def test_zero_retry_attempts_is_refused_before_anything_is_created():
     assert list(jv.submit_batch(fake, _REQ, sleep_fn=lambda s: None, retry_attempts=1)) == ["x-1-2"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="judge_vlm.py:302 retries batches.create() on APITimeoutError, so a create the server "
-    "already accepted is sent again: two billed batches despite the 'no re-create' docstring",
-)
 def test_a_create_that_timed_out_after_sending_is_not_sent_again():
     request = httpx.Request("POST", "https://api.anthropic.invalid/v1/messages/batches")
     timeout = anthropic.APITimeoutError(request=request)
@@ -289,6 +284,26 @@ def test_a_create_that_timed_out_after_sending_is_not_sent_again():
         jv.submit_batch(fake, _REQ, sleep_fn=lambda s: None)
 
     assert [c for c in fake.calls if c[0] == "create"] == [("create", 1)]
+
+
+def test_a_create_that_lost_its_connection_is_not_sent_again_but_a_5xx_is():
+    """A dropped connection leaves the create's outcome as unknown as a timeout does, so it is
+    raised, not re-sent. Positive control: a 5xx is the server answering that it failed, so that
+    create is re-sent and the run completes with one batch."""
+    request = httpx.Request("POST", "https://api.anthropic.invalid/v1/messages/batches")
+    dropped = _Batches(create_plan=[anthropic.APIConnectionError(request=request)])
+
+    with pytest.raises(anthropic.APIConnectionError):
+        jv.submit_batch(dropped, _REQ, sleep_fn=lambda s: None)
+    assert dropped.calls == [("create", 1)]
+
+    five_xx = anthropic.InternalServerError(
+        "boom", response=httpx.Response(500, request=request), body=None
+    )
+    answered = _Batches(create_plan=[five_xx])
+    assert list(jv.submit_batch(answered, _REQ, sleep_fn=lambda s: None)) == ["x-1-2"]
+    assert answered.calls[:2] == [("create", 1), ("create", 1)]
+    assert len(answered.batches) == 1
 
 
 # --------------------------------------------------------------------------------------------

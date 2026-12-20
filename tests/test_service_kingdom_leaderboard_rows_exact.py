@@ -37,6 +37,7 @@ def test_the_whole_board_and_every_call(db, monkeypatch):
         players=[g1.id, g2.id, g3.id, g4.id, 999],
         matches=[(g1.id, g2.id)],
         groups=[5],
+        ties=[False],
         names={g1.id: "Alpha label"},
     )
     bt = record_bt(
@@ -57,7 +58,11 @@ def test_the_whole_board_and_every_call(db, monkeypatch):
         ("names", db),
     ]
     assert bt == [
-        ([g1.id, g2.id, g3.id, g4.id, 999], [(g1.id, g2.id)], {"bootstrap": 13, "groups": [5]})
+        (
+            [g1.id, g2.id, g3.id, g4.id, 999],
+            [(g1.id, g2.id)],
+            {"bootstrap": 13, "groups": [5], "ties": [False]},
+        )
     ]
     assert rows == [
         {

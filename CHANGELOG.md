@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **A tie vote counts as one game on the Bradley-Terry boards.** The fit
+  credits a tie as one win each way, and the game count counted both halves,
+  so after a recompute one tie showed as 2 games per generator (on the global,
+  category, kingdom and verified-only boards, and in
+  `scripts/reproduce_board.py`). Since a model turns "firm" at 30 games,
+  15 ties made one firm. Ties now count once, as the per-vote Elo count and the
+  head-to-head record already did. Scores and intervals are unchanged. Also, a
+  fit with no players now names unknown generator ids in the vote log, as it
+  already did when the board had players, instead of returning an empty board.
+
 - **Leaderboards follow sign-ins, untextured flags and same-generator votes; kingdom boards
   stop querying per row.** The verified board was memoised on the vote table alone, so a
   voter who signed in stayed off it, and one who signed out kept counting, until someone
@@ -307,6 +317,15 @@ design spec (internal).
   task → model_output → task) was inserted before that output, so an
   FK-enforcing target refused the bundle; the column is now written once the
   rows it names exist.
+- **`scripts/judge_vlm.py --batch` no longer sends a batch twice, and names
+  the requests that failed.** `submit_batch` retried `batches.create()` on a
+  timeout or dropped connection like the read-only poll, so a create the
+  server had already accepted was sent again and billed twice. The create is
+  now re-sent only after an error that proves no batch was made (a 5xx); a
+  timeout or connection error is raised for the operator to check the
+  console. An errored, canceled, expired or missing batch result was counted
+  without a word; each is now reported on stderr with its `custom_id` and, for
+  an errored one, the API's error type and message.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them
