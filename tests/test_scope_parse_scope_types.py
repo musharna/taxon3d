@@ -104,3 +104,55 @@ def test_a_string_is_plant_fails_its_own_output_and_the_rest_are_written():
     assert res == {"written": 2, "skipped": 0, "errors": 1}
     # the bad reply is stored as nothing, so the next run asks about that output again
     assert rows == {_OIDS[0]: True, _OIDS[2]: False}
+
+
+# ------------------------------------------------------------------ rationale
+
+
+@pytest.mark.parametrize(
+    "value, type_name",
+    [(["a", "b"], "list"), ({"why": "x"}, "dict"), (True, "bool"), (3, "int"), (0.5, "float")],
+)
+def test_a_non_string_rationale_is_refused_by_name(value, type_name):
+    """Regression: parse_scope returned the rationale as sent, and ModelScope's insert failed on
+    it with a driver binding error that named no tool or field."""
+    with pytest.raises(ValueError) as exc:
+        scope.parse_scope(_reply(rationale=value))
+    assert str(exc.value) == f"record_scope: 'rationale' is {type_name}, not a string"
+
+
+@pytest.mark.parametrize("payload", [{"rationale": None}, {}])
+def test_a_null_or_omitted_rationale_is_none_given(payload):
+    base = {"is_plant": True, "visible_parts": ["fruit"]}
+    out = scope.parse_scope(_resp({**base, **payload}))
+    assert out == {"is_plant": True, "visible_parts": ["fruit"], "rationale": ""}
+
+
+def test_a_list_rationale_fails_its_own_output_and_the_rest_are_written():
+    good = {"is_plant": True, "visible_parts": ["foliage"], "rationale": "a shrub"}
+    replies = {
+        _OIDS[0]: good,
+        _OIDS[1]: {**good, "rationale": ["a", "b"]},
+        _OIDS[2]: {**good, "rationale": "another shrub"},
+    }
+
+    def classify_fn(species, prompt, b64):
+        return scope.parse_scope(_resp(replies[species]))
+
+    work = [{"output_id": oid, "species": oid, "prompt": "p"} for oid in _OIDS]
+    with SessionLocal() as db:
+        db.query(ModelScope).filter(ModelScope.output_id.in_(_OIDS)).delete(False)
+        db.commit()
+        res = scope_judge.run_batch(
+            db,
+            classify_fn=classify_fn,
+            sheet_b64=lambda oid: "ZmFrZQ==",
+            work=work,
+            judge_model="scope-types-test",
+        )
+        rows = {
+            s.output_id: s.rationale
+            for s in db.query(ModelScope).filter(ModelScope.output_id.in_(_OIDS)).all()
+        }
+    assert res == {"written": 2, "skipped": 0, "errors": 1}
+    assert rows == {_OIDS[0]: "a shrub", _OIDS[2]: "another shrub"}

@@ -876,11 +876,6 @@ def test_score_semantic_raises_when_the_tool_block_is_missing():
     assert str(ei.value) == "no record_admissibility tool_use block in response"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="semantic._parse defaults a missing/None verdict to 'uncertain' (admit), so an "
-    "empty or truncated tool call is stored as evaluated-and-admitted",
-)
 @pytest.mark.parametrize("inp", [{}, {"verdict": None}], ids=["missing", "null"])
 def test_score_semantic_rejects_a_tool_call_without_a_verdict(inp):
     from app import semantic

@@ -155,10 +155,20 @@ def parse_scope(response) -> dict:
                 raise ValueError(
                     f"record_scope: 'is_plant' is {type(is_plant).__name__}, not a boolean"
                 )
+            # ModelScope.rationale is a text column: an absent or null rationale is none given;
+            # any other non-string failed the insert with a binding error naming no field, as
+            # in judge.parse_verdict and traits.parse_traits.
+            rationale = data.get("rationale")
+            if rationale is None:
+                rationale = ""
+            elif not isinstance(rationale, str):
+                raise ValueError(
+                    f"record_scope: 'rationale' is {type(rationale).__name__}, not a string"
+                )
             return {
                 "is_plant": is_plant,
                 "visible_parts": sorted(set(parts)),
-                "rationale": data.get("rationale", ""),
+                "rationale": rationale,
             }
     raise ValueError("no record_scope tool_use block in response")
 

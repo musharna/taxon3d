@@ -128,17 +128,17 @@ def test_any_tool_input_parses_to_a_verdict_or_raises_valueerror(payload):
 )
 def test_only_a_record_admissibility_block_is_read(content):
     """The first block of the forced tool is the answer; any other tool's block is ignored, and a
-    response without one is a ValueError."""
+    response without one, or whose call carries no verdict, is a ValueError."""
     ours = [b for b in content if b.type == "tool_use" and b.name == "record_admissibility"]
     try:
         parsed = _parse(NS(content=content))
     except ValueError:
         if ours and isinstance(ours[0].input, dict):
-            assert isinstance(ours[0].input.get("verdict"), (list, dict))
+            verdict = ours[0].input.get("verdict")
+            assert verdict is None or isinstance(verdict, (list, dict))
         return
     assert ours
-    first = ours[0].input or {}
-    assert parsed["verdict"] == first.get("verdict", "uncertain")
+    assert parsed["verdict"] == ours[0].input["verdict"]
 
 
 # ------------------------------------------------------------------ the request

@@ -10,6 +10,15 @@ design spec (internal).
 
 ### Fixed
 
+- **The semantic gate no longer admits an empty answer, and the scope judge
+  names a bad rationale.** A `record_admissibility` call with no verdict (an
+  empty or truncated tool call, or a `null` verdict) was read as `uncertain`,
+  which admits, so the output was stored as checked and admitted and never
+  scored again; it is now that output's error, nothing is stored, and the next
+  `score_semantic.py` run asks again. A `record_scope` rationale that is not a
+  string (a list, an object, a number) reached the `ModelScope` insert and
+  failed with a database binding error that named no field; `parse_scope` now
+  refuses it by name; an absent or `null` rationale reads as an empty one.
 - **An admin restore of a flagged output stays restored, and `/api/next` no longer
   queries once per task.** A session that had already flagged an output could flag
   it again (a stale tab) and re-hide it after an admin restored it: the repeat added
