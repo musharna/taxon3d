@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app import config  # noqa: E402
 from app.dbguard import add_write_target_args, confirm_write_target  # noqa: E402
-from app.database import Base, engine_kwargs  # noqa: E402
+from app.database import engine_kwargs, ensure_schema  # noqa: E402
 from app.storage import StorageBackend, get_storage  # noqa: E402
 from scripts.export_public import EXPORT_MODELS  # noqa: E402
 
@@ -64,23 +64,31 @@ def _upload_assets(b: Path, storage: StorageBackend, *, attempts: int = 4) -> di
     record — and the only recovery on offer was to re-upload everything that had already
     landed, plus re-run the row import, because the two phases were welded together.
 
-    So: `size()` makes the pass resumable (re-running costs a HEAD per object, not a PUT), and
+    So: `size()` makes the pass resumable (re-running costs a HEAD per object, plus a GET for
+    each one already present at the right size, not a PUT), and
     the retry loop keeps a transient network fault from ending the run at all. Together they
     make the upload converge on a bad link instead of merely being likely to survive one.
 
     The HEAD is retried as well as the PUT. It crosses the same link, and the S3 backend's
     `size()` re-raises every fault that is not a 404 — so a retry around the PUT alone still let
     one corrupted record on a HEAD end the run.
+
+    An equal size is not an identical object, so a size match is confirmed by reading the stored
+    copy back (a GET, also retried). A mismatched size needs no read: it is already a change.
     """
     sent = skipped = replaced = 0
     for rel, p in _bundle_assets(b):
         # "Already there AND identical", not merely "already there". Re-publishing a mesh at a
         # key that already holds an older version is the NORMAL case for a release — an
         # exists()-only check skips every one of them, reports success, and changes nothing.
-        # That would have silently discarded a 9.1x recompression of the whole corpus.
+        # That would have silently discarded a 9.1x recompression of the whole corpus. A
+        # size-only check had the same hole one level down: a gallery manifest re-published
+        # naming 2.jpg instead of 1.jpg is the same length, and was skipped.
         local_size = p.stat().st_size
         remote_size = _retrying(lambda: storage.size(rel), f"HEAD {rel}", attempts)
-        if remote_size == local_size:
+        if remote_size == local_size and (
+            _retrying(lambda: storage.read(rel), f"GET {rel}", attempts) == p.read_bytes()
+        ):
             skipped += 1
             continue
         if remote_size is not None:
@@ -204,18 +212,53 @@ def import_bundle(
     return counts
 
 
+def _forward_references(models) -> dict[str, tuple[str, ...]]:
+    """Per table, the attributes of FKs that point at a table merged at or after it.
+
+    EXPORT_MODELS is an FK-safe order only for an acyclic graph, and the graph has a cycle:
+    `task.reference_asset_id -> model_output -> task`. Whichever of the two goes first names a
+    row that does not exist yet, so an FK-enforcing target (the public Postgres instance)
+    refuses the insert. The importer breaks the cycle by writing these columns NULL on the first
+    pass and setting them once every row has landed.
+    """
+    pos = {m.__tablename__: i for i, m in enumerate(models)}
+    out: dict[str, tuple[str, ...]] = {}
+    for i, model in enumerate(models):
+        mapper = sqla_inspect(model)
+        later = tuple(
+            mapper.get_property_by_column(fk.parent).key
+            for fk in model.__table__.foreign_keys
+            if pos.get(fk.column.table.name, -1) >= i
+        )
+        if later:
+            out[model.__tablename__] = later
+    return out
+
+
 def _import_rows(eng, tables: dict) -> dict:
     """Merge every non-board table, reload the board caches, then resync id sequences."""
     counts = {}
-    Base.metadata.create_all(eng)
+    # ensure_schema, not create_all: create_all only adds missing TABLES, so a SQLite target from
+    # before a column existed (generator.paradigm) failed the first merge on "no such column".
+    ensure_schema(eng)
+    forward = _forward_references(EXPORT_MODELS)
+    deferred = []  # (merged instance, {attr: value}) to set once the referenced rows exist
     with Session(eng) as s:
-        for model in EXPORT_MODELS:  # FK-safe order
+        for model in EXPORT_MODELS:  # FK-safe order, cycles broken via `forward`
             name = model.__tablename__
             if name in BOARD_CACHE_TABLES:
                 continue  # handled below by replace_board_caches (natural-key tables)
             for d in tables.get(name, []):
-                s.merge(model(**_coerce_datetimes(model, d)))  # merge = idempotent by PK
+                d = _coerce_datetimes(model, d)
+                later = {k: d[k] for k in forward.get(name, ()) if d.get(k) is not None}
+                obj = s.merge(model(**{**d, **dict.fromkeys(later)}))  # idempotent by PK
+                if later:
+                    deferred.append((obj, later))
             counts[name] = len(tables.get(name, []))
+        s.flush()
+        for obj, later in deferred:
+            for k, v in later.items():
+                setattr(obj, k, v)
         s.commit()
     # After the referenced rows (generator, criterion) exist, so the FKs resolve.
     counts.update(replace_board_caches(eng, tables))

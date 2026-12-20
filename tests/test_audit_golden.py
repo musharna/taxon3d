@@ -567,10 +567,6 @@ def test_import_public_upload_counts_golden(tmp_path):
     assert (st.read("sub/b.glb"), st.read("gt/g.glb")) == (b"NEW-LONGER", b"GT")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public._upload_assets skips a changed blob whose byte size happens to match",
-)
 def test_import_public_replaces_same_size_changed_blob(tmp_path):
     from app.storage import LocalStorageBackend
     from scripts.import_public import _upload_assets
