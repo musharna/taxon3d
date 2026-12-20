@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **`rederive_completeness.py` and `tag_cohorts_from_study.py` refuse a database
+  path that does not exist.** A typo'd `--db` or `--prod-copy` created an empty
+  database file (even on the default dry run) and then stopped on a
+  `no such table` traceback. Both now open an existing file only and exit 1
+  with `cannot open database '<path>'`. A failed query also no longer leaves
+  the connection open.
 - **`validate_completeness.py` and `backfill_paradigms.py --commit` report instead of
   tracebacking.** With no output in both the human GT and the metric, the completeness report
   crashed formatting a `None` kappa; it now writes the report, says nothing was compared, and

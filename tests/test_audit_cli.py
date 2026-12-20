@@ -280,8 +280,8 @@ def test_judge_vlm_dry_run_alone_never_reaches_the_paid_judge(monkeypatch, capsy
 #
 # A bare `sqlite3.connect` CREATES the file when it is missing, so a typo'd path leaves an empty
 # 0-byte DB behind and the run dies with an `OperationalError: no such table` traceback, even in
-# the default dry run. promote_generators now opens with `mode=ro`/`rw` and refuses; the other
-# two still create the file.
+# the default dry run. promote_generators, rederive_completeness and tag_cohorts_from_study now
+# open with `mode=ro`/`rw` and refuse.
 
 
 def _seed_rederive_db(path):
@@ -307,10 +307,6 @@ def test_rederive_completeness_dry_run_on_a_real_db(monkeypatch, tmp_path, capsy
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="rederive_completeness.py --db <missing> creates an empty DB file, then tracebacks",
-)
 def test_rederive_completeness_missing_db_is_refused_and_not_created(monkeypatch, tmp_path):
     from scripts import rederive_completeness
 
@@ -405,10 +401,6 @@ def test_tag_cohorts_from_study_tags_a_real_copy(monkeypatch, tmp_path, capsys):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="tag_cohorts_from_study.py --prod-copy <missing> creates an empty DB, then tracebacks",
-)
 def test_tag_cohorts_from_study_missing_copy_is_refused_and_not_created(monkeypatch, tmp_path):
     from scripts import tag_cohorts_from_study
 
