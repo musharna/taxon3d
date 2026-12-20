@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **The trait boards on `/coverage` and `/difficulty` and `/api/completeness.json`
+  no longer issue a query per scored output.** `trait_leaderboard` and
+  `tier_trait_accuracy` fetched each `TraitScore`'s output one at a time, and
+  `completeness_rows` fetched each row's output and its task's rubric, so these
+  pages cost one or two Postgres round trips per scored model. Each now loads
+  its rows in a fixed number of statements; the numbers they show are unchanged.
 - **A bare string where a list belongs is refused, and a completeness rescore
   in one transaction keeps one row.** `calibration.build_calibration_set`
   given `criteria_slugs="overall"` deleted the whole calibration set, then
