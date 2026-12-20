@@ -1598,11 +1598,6 @@ def _vote_on_a_deleted_generator(db):
     return t, (o1, o2), gone
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dataset.build_preference_records reads .slug off db.get(Generator) with no None "
-    "check, so /api/export.json 500s on one vote whose generator is gone (sibling of 6d145e5)",
-)
 def test_the_public_preference_export_skips_a_vote_on_a_deleted_generator(mem_db):
     """Sibling of 6d145e5 (LESSONS 2026-12-12, an attribute read off a lookup that can miss),
     still open: app/dataset.py:79-80 is `db.get(Generator, out_a.generator_id).slug`, and lines
@@ -1619,11 +1614,6 @@ def test_the_public_preference_export_skips_a_vote_on_a_deleted_generator(mem_db
     assert [(r["generator_a"], r["generator_b"]) for r in after["votes"]] == [("g1", "g2")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="scripts/export_hf_dataset._side reads .slug off db.get(Generator) with no None "
-    "check, so the HF build dies on one vote whose generator is gone (sibling of 6d145e5)",
-)
 def test_the_hf_preference_table_skips_a_vote_on_a_deleted_generator(mem_db):
     """Sibling of 6d145e5, still open: scripts/export_hf_dataset.py:374 is
     `db.get(Generator, o.generator_id).slug`, so the dataset build raises AttributeError on a
@@ -1680,11 +1670,6 @@ def test_flag_untextured_never_overwrites_a_meta_it_cannot_read(mem_db, monkeypa
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_service.score_and_store reads within_variation by truthiness, so a scorer "
-    "card's 'false' is stored as PASS (sibling of d0412ab)",
-)
 def test_a_within_variation_string_is_not_read_as_pass(mem_db, monkeypatch):
     """Sibling of d0412ab (truthiness read as an answer), still open: app/recon_service.py:106-109
     stores `"PASS" if wv else "FAIL"`, so a card whose `within_variation` is "false" or "FAIL"

@@ -367,10 +367,6 @@ def test_leaderboard_card_facts_golden(monkeypatch):
     assert main._leaderboard_card_facts(None, "all") == (main.config.SITE_NAME, 3, 2, 17)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main._leaderboard_card_facts counts unrated rows (n_games == 0) as 'models ranked'",
-)
 def test_leaderboard_card_counts_only_ranked_models(monkeypatch):
     from app import main
 
@@ -567,10 +563,6 @@ def test_import_public_upload_counts_golden(tmp_path):
     assert (st.read("sub/b.glb"), st.read("gt/g.glb")) == (b"NEW-LONGER", b"GT")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public._upload_assets skips a changed blob whose byte size happens to match",
-)
 def test_import_public_replaces_same_size_changed_blob(tmp_path):
     from app.storage import LocalStorageBackend
     from scripts.import_public import _upload_assets

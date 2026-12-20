@@ -569,7 +569,6 @@ def test_gold_rate_nan_is_refused_or_finite():
     assert math.isfinite(got["GOLD_RATE"]) and 0.0 <= got["GOLD_RATE"] <= 1.0, got["GOLD_RATE"]
 
 
-@bug("BIO3D_REQUIRE_CAPTCHA='true\\n' is not stripped and reads as False: captcha fails open")
 def test_require_captcha_tolerates_a_trailing_newline():
     keys = {"BIO3D_CAPTCHA_SITE_KEY": "0x-site", "BIO3D_CAPTCHA_SECRET": "sek"}
     on = _reload_config_with({**keys, "BIO3D_REQUIRE_CAPTCHA": "true"})

@@ -330,10 +330,6 @@ def _judge_ratings(db, n: int):
     return {g.name: 1100.0 + i for i, g in enumerate(gens)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="main._judge_leaderboard_rows issues one generator SELECT per JudgeRating row",
-)
 def test_judge_leaderboard_rows_does_not_query_generator_per_rating(db_session):
     from app import main
 
@@ -656,10 +652,6 @@ def test_vote_pool_predicate_costs_nothing_per_output(db_session):
     assert verdicts == {o.id: (o.id == outs[0].id) for o in outs}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="calibration ballot re-reads the session's voted pairs and 4 rows once per pair",
-)
 def test_calibration_ballot_does_not_query_per_pair(db_session, monkeypatch):
     from app.routes import vote as vote_routes
 

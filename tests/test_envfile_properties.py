@@ -52,6 +52,8 @@ def _bare_safe(value: str) -> bool:
     """A value that reads back unchanged when written with no quotes around it."""
     if value != value.strip():
         return False
+    if re.search(r"[ \t]#", value):  # unquoted, ` #` starts an inline comment
+        return False
     return not (len(value) >= 2 and value[0] == value[-1] and value[0] in _quotes)
 
 

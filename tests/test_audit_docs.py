@@ -299,11 +299,10 @@ def test_deploy_env_example_is_a_public_deploy_with_captcha_on():
     assert example["BIO3D_REQUIRE_CAPTCHA"] == "true"
     assert example["BIO3D_CAPTCHA_PROVIDER"] == "turnstile"
     assert "BIO3D_RECON_SCORER_URL=` empty in\n`.env.public.example`" in DEPLOY_README
-    # Positive control: given the site key the example lacks, the file boots a public instance.
+    # Positive control: given a real site key, the file boots a public instance.
     got = _config(
         ["IS_PUBLIC_DEPLOY", "REQUIRE_CAPTCHA", "STORAGE_BACKEND", "COOKIE_SECURE"],
-        **example,
-        BIO3D_CAPTCHA_SITE_KEY="public-site-key",
+        **{**example, "BIO3D_CAPTCHA_SITE_KEY": "public-site-key"},
     )
     assert got == {
         "IS_PUBLIC_DEPLOY": True,
@@ -313,12 +312,6 @@ def test_deploy_env_example_is_a_public_deploy_with_captcha_on():
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deploy/.env.public.example (and deploy/README.md §4) set BIO3D_REQUIRE_CAPTCHA=true "
-    "with only BIO3D_CAPTCHA_SECRET, so the documented public env dies at import "
-    "(app/config.py:208) for want of BIO3D_CAPTCHA_SITE_KEY",
-)
 def test_deploy_env_example_as_documented_boots():
     example = _public_example_env()
     # Positive control on the fixture itself: it is the file the runbook names, read whole.

@@ -10,6 +10,152 @@ design spec (internal).
 
 ### Fixed
 
+- **Recon rescoring keeps promoted scores, and the `/benchmark` recon tables rank and badge
+  correctly.** On the public instance, where scoring is off, `/admin/rescore` stored "scoring
+  disabled" as every recon output's error, so it overwrote every promoted Mode-B score with an
+  error. It now leaves them alone and says in the recon tally (`disabled`) that scoring is off,
+  as the organ tally already did. An error row no longer keeps an earlier run's chamfer,
+  F-score, coverage and verdict, which the spotlight showed beside its "no objective score"
+  flag. A scorer card whose `within_variation` was the string `"false"` or `"FAIL"` was stored
+  as a PASS; a value that is not a boolean is now that output's error. The per-method board
+  ordered two methods whose mean chamfers round to the same four decimals by storage order; it
+  now ranks on the measured mean. The vote-vs-metric table's ≠ badge marked a voted method
+  below a vote-less one even when the metric and the votes put it in the same place, and marked
+  methods with tied votes by storage order; it now ranks the voted methods among themselves, and
+  a tie places neither method above the other.
+- **The documented public env boots.** `deploy/.env.public.example` and deploy/README.md §4
+  turned the captcha on with only `BIO3D_CAPTCHA_SECRET`, so a public instance configured as
+  documented refused to start for want of `BIO3D_CAPTCHA_SITE_KEY`. Both now list the site key
+  next to the secret.
+- **The commissioned-generation harness stops billing, hiding and leaking on
+  failure.** `openrouter_complete` no longer retries a 400, 401, 402 or other
+  non-retryable 4xx (three billed calls and three seconds per cell); 408, 429,
+  5xx and transport errors are still retried. An error object returned with a
+  200 is a `RuntimeError` naming the model and the provider's message, not a
+  bare `KeyError: 'choices'`. `run_batch` prints the cause of every
+  `dispatch_failed` cell, the only record of it since no row is written. A
+  `run_bpy` timeout (or any other end of the run) now kills every process the
+  model's script or a forking sandbox wrapper started, not only the direct
+  child. `preflight_sandbox` and `agentic.render_glb_png` decode Blender's
+  stderr as UTF-8 whatever the locale, so a mesh named `Pétale` is reported in
+  the harness's own error instead of a `UnicodeDecodeError` or mojibake.
+- **The public preference export (`/api/export.json`) survives a dangling
+  vote and names its timezone.** One vote whose output or generator row was
+  gone raised `AttributeError` and took the route down; it is now skipped, as
+  every leaderboard already skips it. `voted_at` carried no offset although
+  the stored value is UTC, so a consumer outside UTC read it hours off; it now
+  ends in `+00:00`.
+- **Benchmark manifest provenance reaches the output row.** A manifest
+  entry's `source`, `license` and `attribution` were kept only in
+  `meta_json`, so the row read `source=bio3d-arena` with no licence and the
+  release LICENSE declared the third-party asset our own CC-BY-4.0 work. They
+  are now written to the row's columns; a value the column cannot hold, or
+  one that is not a string, fails that entry instead of being truncated.
+- **A mesh whose blob is missing from S3/R2 is a 404, not a 500.**
+  `/media/o/{id}.{ext}` on remote storage read the object and let the
+  backend's "no such key" error escape. A failed read now asks the backend
+  whether the object exists and answers the local branch's 404 "Asset
+  missing" when it does not; any other read failure still raises.
+- **A captcha solved on a refused vote no longer has to be solved again.**
+  `/api/vote` and `/api/kvote` saved a session's captcha verification in the
+  same transaction as the vote, so a request refused after the gate passed
+  (an unknown, foreign or already-voted ballot) rolled it back. The token is
+  single-use and already spent, so after a restart or on another machine the
+  voter was locked out. The verification is now committed as soon as the gate
+  passes.
+- **The calibration ballot reads a fixed number of rows however large the
+  set.** It looked up each pair's criterion, task and two outputs, and re-ran
+  the session's voted-pairs query, once per pair. They are now read in bulk
+  up front.
+- **A withheld output is no longer public at `/assets/`.** With the local
+  storage backend, hiding an output stopped `/media/o/{id}` serving it, but the
+  `/assets` static mount still served the same bytes (and its LOD companion) at
+  the path its `asset_path` names. The mount now answers 404 for a hidden
+  output's file unless the request carries the admin cookie, the same rule
+  `/media/o` applies.
+- **The leaderboard share card stays in step with the board.** Its cache was
+  keyed on the vote count alone, so a recompute that rated another model kept
+  serving the old card; it now also keys on the rating rows the card is drawn
+  from. The card's "models ranked" now counts rated models only, not entrants
+  with no game.
+- **An exact 3-point trend move reads "flat" wherever it starts.** The board's
+  momentum arrow compared a raw float difference with 0.03, so the same move
+  read "up" from 0.503 but "flat" from 0.0.
+- **The VLM-judge board loads its generators in one query** instead of one
+  query per rating row.
+- **A failed HF login and a failed kingdom stats strip are now logged.** Both
+  were caught and dropped with no log line, so every login (or every page's
+  stats strip) could fail without the operator seeing why. The login log line
+  carries the failing step and, for a malformed provider response, only its
+  shape (type and key names): never the body, which can hold another token or
+  the user's email, nor the code, token or client secret.
+- **Captcha, `.env` and DB-URL helpers say what went wrong.** A siteverify call
+  that fails (network, bad JSON) still refuses the voter but is now logged as a
+  warning naming the provider and the error, never the secret or the token. An
+  unrecognised `BIO3D_CAPTCHA_PROVIDER` (e.g. `recaptcha`) is a `ValueError`
+  naming it, instead of posting the secret to Turnstile and refusing everyone.
+  In the repo `.env`, a ` # comment` after a value is no longer part of it
+  (`KEY=sk-abc  # rotated` is `sk-abc`; a `#` with no space before it, or
+  inside quotes, is kept), and a file that is not UTF-8 (PowerShell's `>`
+  writes UTF-16) is a `ValueError` naming the file and the fix. The
+  write-target banner now also masks a `?password=` query parameter, which
+  SQLAlchemy passes to the driver as the connection password.
+- **Dataset exports: dangling votes, timestamps, LOD stamping and the
+  release tarball.** The Hugging Face preference table skips a vote whose
+  output or generator row is gone, as the boards do, instead of the whole
+  build dying with `AttributeError`. Every HF dataset timestamp now names its
+  UTC offset (`+00:00`); a naive string read as the consumer's local time. The
+  public bundle's LOD stamp refuses a `meta_json` that is not JSON or not a
+  JSON object with a `ValueError` naming the output, where it used to write
+  `{"lod": true}` over the stored provenance (or raise a bare `TypeError`).
+  `build_dataset_release` writes a byte-identical `.tar.gz` for identical
+  inputs: the gzip header carries no timestamp or temp-file name, and members
+  carry no build-time mtime.
+- **Maintenance scripts honour `--help` and report failure in their exit code.**
+  `readme_stats.py`, `fetch_benchmarks.py`, `gen_og_image.py` and `render_gt.py`
+  never read their arguments, so `--help` (or any flag) ran the job: it
+  overwrote `docs/stats/readme.json` or the tracked `og-default.png`, downloaded
+  from RCSB, or re-baked every ground-truth GLB. They now print usage for
+  `--help` and refuse an unknown flag before touching anything.
+  `fetch_benchmarks.py` exited 0 when a download failed, and
+  `generate_blender.py` exited 0 when every ingest raised; both now exit 1 when
+  any item failed, so a cron job or an `&&` chain sees the failure.
+- **Image-to-3D jobs (`app/image3d.py`) no longer submit a paid job twice,
+  overrun Tripo's timeout, or fail with a bare Python error on a malformed
+  reply.** A fal, Replicate or NVS submit whose reply timed out after the
+  request went out was sent again, so the provider could run and bill the job
+  twice; a submit is now resent only when the connection was never made.
+  Tripo's `timeout_s` counted only its own sleeps, so slow polls overran it
+  many times over and `poll_interval_s=0` never timed out; it is now a
+  wall-clock budget like the other providers'. A null job status (fal,
+  Replicate, NVS) reads as "not finished" instead of raising
+  `AttributeError`, a Tripo success envelope without `data` is an
+  `Image3DError` instead of a `KeyError`, and an NVS contact sheet that is
+  not an image, or too small to cut into its grid, is an `Image3DError`
+  naming the model instead of a PIL error.
+- **`BIO3D_*` settings are read the same way for every variable of a kind, and a value config
+  cannot use stops boot naming its variable.** `BIO3D_COOKIE_SECURE=on` turned Secure cookies
+  OFF, even on a public deploy where they default on; an unrecognised spelling of any switch now
+  leaves its default in place. `BIO3D_REQUIRE_CAPTCHA`, `BIO3D_TRUST_FORWARDED_FOR`,
+  `BIO3D_BEHIND_CLOUDFLARE` and `BIO3D_TRUST_FLY_CLIENT_IP` ignore surrounding whitespace, as
+  the other switches already did, so `"true\n"` no longer leaves the captcha off. An unknown
+  `BIO3D_CAPTCHA_PROVIDER` (which used to become Turnstile and reject every vote) or
+  `BIO3D_STORAGE_BACKEND` (`r2` used to mean local disk) is refused at boot, and a malformed
+  number now says which of the 18 numeric variables held it. A blank `BIO3D_DATA_DIR` or
+  `BIO3D_DB_PATH` means unset instead of the working directory.
+- **The release bundle import (`scripts/import_public.py`) no longer keeps a
+  changed blob, breaks on an older SQLite target, or trips on task reference
+  assets.** A stored object the same size as the bundle's copy counted as
+  identical, so a re-published gallery manifest naming `2.jpg` instead of
+  `1.jpg` was skipped and the old one kept serving; a size match is now
+  confirmed by reading the stored copy back. The target schema was built with
+  `create_all`, which adds tables but not columns, so a SQLite preview DB from
+  before `generator.paradigm` failed with "no such column"; it now goes
+  through `ensure_schema` like every other entry point. A task whose
+  `reference_asset_id` names one of its own outputs (a cycle:
+  task → model_output → task) was inserted before that output, so an
+  FK-enforcing target refused the bundle; the column is now written once the
+  rows it names exist.
 - **Programmatic ingest (`POST /api/outputs`, `ingest.register_output`) keeps
   its dedup and its edge cases.** A `meta` object carrying a `sha256` key
   replaced the computed digest, so re-posting identical bytes stored them

@@ -259,12 +259,6 @@ def test_a_bundle_imports_into_a_fresh_sqlite_db(tmp_path):
     assert _generators(target) == [(1, "g1", "G1", "text_to_3d")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public.import_bundle builds the target schema with create_all, not "
-    "ensure_schema, so a SQLite DB from before a column existed (generator.paradigm) fails the "
-    "import with OperationalError: no such column",
-)
 def test_a_bundle_imports_into_a_sqlite_db_from_before_a_column_existed(tmp_path):
     _write_bundle(tmp_path / "bundle", {"generator": [_GEN_ROW]})
     target = tmp_path / "preview.db"
@@ -393,12 +387,6 @@ def test_the_uploader_skips_identical_and_replaces_resized_blobs(tmp_path):
     assert older.read(_MANIFEST_KEY) == new
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public._upload_assets treats an equal byte size as identical, so a re-published "
-    "blob whose content changed but whose length did not (a gallery manifest naming 2.jpg instead "
-    "of 1.jpg) is skipped and storage keeps the old one",
-)
 def test_the_uploader_replaces_a_changed_blob_of_the_same_size(tmp_path):
     old = json.dumps([{"file": "1.jpg", "passed_qa": True}]).encode()
     new = json.dumps([{"file": "2.jpg", "passed_qa": True}]).encode()

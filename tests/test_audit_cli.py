@@ -62,10 +62,6 @@ def test_readme_stats_without_arguments_writes_the_snapshot(monkeypatch, tmp_pat
     assert json.loads(capsys.readouterr().out) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="readme_stats.py ignores argv: --help overwrites docs/stats/readme.json",
-)
 def test_readme_stats_help_prints_usage_and_writes_nothing(monkeypatch, tmp_path, capsys):
     readme_stats, out = _readme_stats_setup(monkeypatch, tmp_path)
     monkeypatch.setattr(sys, "argv", ["readme_stats.py", "--help"])
@@ -128,10 +124,6 @@ def test_fetch_benchmarks_without_arguments_fetches_and_records(monkeypatch, tmp
     assert capsys.readouterr().out == "  + 1UBQ\nmanifest now has 1 entries\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fetch_benchmarks.py ignores argv: --help downloads from RCSB and rewrites manifest.json",
-)
 def test_fetch_benchmarks_help_prints_usage_and_fetches_nothing(monkeypatch, tmp_path, capsys):
     fetch_benchmarks, assets, manifest, urls = _fetch_benchmarks_setup(monkeypatch, tmp_path)
     monkeypatch.setattr(sys, "argv", ["fetch_benchmarks.py", "--help"])
@@ -157,10 +149,6 @@ def test_gen_og_image_without_arguments_writes_the_card(monkeypatch, tmp_path, c
     assert capsys.readouterr().out == f"wrote {out} ({out.stat().st_size} bytes)\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="gen_og_image.py ignores argv: --help overwrites the tracked app/static/og-default.png",
-)
 def test_gen_og_image_help_prints_usage_and_writes_nothing(monkeypatch, tmp_path, capsys):
     from scripts import gen_og_image
 
@@ -213,10 +201,6 @@ def test_render_gt_without_arguments_bakes_each_species(monkeypatch, capsys):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="render_gt.py ignores argv: --help re-bakes and overwrites every GT GLB in storage",
-)
 def test_render_gt_help_prints_usage_and_bakes_nothing(monkeypatch, capsys):
     render_gt, baked = _render_gt_setup(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["render_gt.py", "--help"])

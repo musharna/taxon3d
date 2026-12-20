@@ -502,11 +502,6 @@ def test_a_submit_that_never_connected_is_sent_again(provider, slept):
     assert slept == [2.0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="image3d.py:287/410/685 retry the paid submit POST on httpx.ReadTimeout (request "
-    "already delivered), so a job the provider accepted is submitted and billed a second time",
-)
 @pytest.mark.parametrize("provider", sorted(_SUBMITS))
 def test_a_submit_whose_reply_timed_out_is_not_sent_again(provider, slept):
     cls, submit, post_url, body, gets, _handle = _SUBMITS[provider]

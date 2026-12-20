@@ -37,7 +37,13 @@ class _Run:
         return subprocess.CompletedProcess(args[0], self.returncode, "Blender 4.2.0\n", self.stderr)
 
 
-_HOW = {"capture_output": True, "text": True, "timeout": 60}
+_HOW = {
+    "capture_output": True,
+    "text": True,
+    "encoding": "utf-8",  # whatever the locale: Blender prints the names it imports
+    "errors": "replace",
+    "timeout": 60,
+}
 
 
 @pytest.fixture
