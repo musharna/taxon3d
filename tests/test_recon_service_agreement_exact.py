@@ -222,7 +222,9 @@ def test_two_methods_one_voted_is_no_votes_and_two_voted_is_ok(db):
         "n_methods": 2,
         "rows": [
             {"generator": "GA", "metric_rank": 1, "vote_rank": None, "disagree": False},
-            {"generator": "GB", "metric_rank": 2, "vote_rank": 1, "disagree": True},
+            # GB is the only voted method, first among them both ways: the vote-less GA above it
+            # is no disagreement (it used to be badged, ranked 2 by the metric over all methods).
+            {"generator": "GB", "metric_rank": 2, "vote_rank": 1, "disagree": False},
         ],
     }
     # Positive control: a vote for the second method makes exactly two in common: ok.

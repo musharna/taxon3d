@@ -343,6 +343,37 @@ def test_recon_rescore_all_on_a_scoring_disabled_instance_refuses_and_keeps_scor
         sdb.close_db(db)
 
 
+def test_recon_rescore_all_on_a_scoring_disabled_instance_keeps_scores(monkeypatch):
+    """The scoring-disabled refusal is the instance's state, not the output's failure: the batch
+    stops, says why in the tally, and the promoted row keeps its scores. (The xfail above pins
+    the same fix but expects `detail is None`, which the row it builds never held: Metric.detail
+    defaults to "".) The positive control is the enabled-scorer test above."""
+    from app import config, recon_service
+    from app.models import Metric, ModelOutput
+    from tests._recon_db import FakeStorage
+
+    db = _scored_recon_world()
+    monkeypatch.setattr(config, "SCORING_ENABLED", False)
+    monkeypatch.setattr(recon_service, "get_storage", lambda: FakeStorage({"o/1.glb": b"g"}))
+    try:
+        before = db.query(Metric).one().detail
+        res = recon_service.rescore_all(db)
+        assert res == {
+            "outputs": 1,
+            "scored": 0,
+            "errors": 0,
+            "skipped": 0,
+            "disabled": "scoring disabled on this instance (empty RECON_SCORER_URL)",
+        }
+        db.expire_all()
+        m = db.query(Metric).one()
+        assert (m.status, m.chamfer, m.fscore, m.detail) == ("ok", 0.012, 0.8, before)
+        with pytest.raises(recon_service.ScoringDisabled):
+            recon_service.score_and_store(db, db.get(ModelOutput, m.output_id))
+    finally:
+        sdb.close_db(db)
+
+
 def test_structure_rescore_all_on_a_scoring_disabled_instance_keeps_scores(monkeypatch):
     from app import config, structure_service
     from app.models import OrganMetric

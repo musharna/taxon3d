@@ -255,12 +255,6 @@ def test_method_leaderboard_orders_distinct_means(db):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="recon_method_leaderboard sorts on the 4-dp rounded mean, so a worse method can "
-    "outrank a better one that rounds to the same value",
-)
 def test_method_leaderboard_sorts_on_the_unrounded_mean(db):
     from app import recon_service
 
@@ -295,12 +289,6 @@ def test_agreement_perfect_order_is_one(db):
     assert [x["disagree"] for x in r["rows"]] == [False, False, False]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="agreement() sets 'disagree' by comparing a metric rank over ALL scored methods with "
-    "a vote rank over the voted subset; an unvoted method shifts every later metric rank",
-)
 def test_agreement_disagree_badge_ignores_unvoted_methods(db):
     # c has no votes. Over the three voted methods, chamfer order == vote order exactly, yet d
     # is metric rank 4 and vote rank 3, so it is badged as a disagreement.
@@ -311,6 +299,20 @@ def test_agreement_disagree_badge_ignores_unvoted_methods(db):
     _control((r["status"], r["n"]) == ("ok", 3), "three voted methods")
     _control(r["spearman"] == 1.0, "Spearman over the voted subset")
     assert [x["disagree"] for x in r["rows"]] == [False, False, False, False]
+
+
+def test_agreement_disagree_badge_marks_a_real_inversion(db):
+    # Positive control for the two badge tests around it: votes put d above b, the metric puts
+    # b above d, so both are badged, and an unvoted c between them changes nothing.
+    r = _agreement(
+        db, [("a", 0.1, 1300.0), ("b", 0.2, 1100.0), ("c", 0.3, None), ("d", 0.4, 1200.0)]
+    )
+    assert [(x["generator"], x["disagree"]) for x in r["rows"]] == [
+        ("A", False),
+        ("B", True),
+        ("C", False),
+        ("D", True),
+    ]
 
 
 _TIED = {"a": (0.1, 1000.0), "b": (0.2, 1000.0), "c": (0.3, 900.0)}
@@ -331,12 +333,6 @@ def test_agreement_is_independent_of_row_order_on_ties():
     assert results == [0.866, 0.866]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="agreement() breaks tied BT scores by row order for the 'disagree' badge, so the "
-    "same data badges a and b as disagreeing or not depending on insertion order",
-)
 def test_agreement_disagree_badge_is_independent_of_row_order_on_ties():
     first, second = (_tied_agreement(o) for o in (("a", "b", "c"), ("b", "a", "c")))
     _control(first["spearman"] == second["spearman"] == 0.866, "order-free Spearman")

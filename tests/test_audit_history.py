@@ -1670,11 +1670,6 @@ def test_flag_untextured_never_overwrites_a_meta_it_cannot_read(mem_db, monkeypa
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_service.score_and_store reads within_variation by truthiness, so a scorer "
-    "card's 'false' is stored as PASS (sibling of d0412ab)",
-)
 def test_a_within_variation_string_is_not_read_as_pass(mem_db, monkeypatch):
     """Sibling of d0412ab (truthiness read as an answer), still open: app/recon_service.py:106-109
     stores `"PASS" if wv else "FAIL"`, so a card whose `within_variation` is "false" or "FAIL"

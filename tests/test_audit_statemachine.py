@@ -614,11 +614,6 @@ def test_metric_error_then_ok_rescore_clears_the_error(mem, tmp_path, monkeypatc
     assert mem.query(Metric).filter_by(output_id=o.id).count() == 1  # upsert, never a 2nd row
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_service.score_and_store ok->error keeps the old chamfer/fscore/verdict on the "
-    "error row, and spotlight._metrics_dict serves them beside an 'unscored' flag",
-)
 def test_metric_ok_then_error_rescore_does_not_keep_stale_scores(mem, tmp_path, monkeypatch):
     from app import recon_service, spotlight
 
@@ -633,6 +628,30 @@ def test_metric_ok_then_error_rescore_does_not_keep_stale_scores(mem, tmp_path, 
     assert spotlight.derive_flags(m) == [("unscored", "no objective score")]
     assert (m.chamfer, m.fscore, m.coverage, m.species_verdict) == (None, None, None, None)
     assert spotlight._metrics_dict(m)["chamfer"] is None
+
+
+def test_metric_ok_then_unreadable_card_clears_the_scores(mem, tmp_path, monkeypatch):
+    """A card no column can hold is an error like a failed scorer, and clears the earlier run's
+    scores the same way. `within_variation` is the scorer's yes or no: the string "false" was
+    read by its truthiness and stored as a PASS over the old row."""
+    from app import recon_service
+
+    o = _metric_output(mem, tmp_path, monkeypatch)
+    m = recon_service.score_and_store(mem, o, scorer=lambda glb, slug: _CARD)
+    assert (m.status, m.chamfer, m.species_verdict, m.gt_version_hash) == (
+        "ok",
+        0.012,
+        "PASS",
+        "sha-1",
+    )  # positive control
+    bad = {**_CARD, "within_variation": "false"}
+    m = recon_service.score_and_store(mem, o, scorer=lambda glb, slug: bad)
+    assert (m.status, m.detail) == (
+        "error",
+        "scorer card within_variation is not a boolean: 'false'",
+    )
+    assert [getattr(m, f) for f in recon_service._RESULT_FIELDS] == [None] * 11
+    assert (m.scorer_version, m.gt_version_hash) == ("", "")
 
 
 # ----------------------------------------------------------------- D-Gen promotion lifecycle
