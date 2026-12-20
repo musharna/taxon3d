@@ -1369,11 +1369,6 @@ def test_admin_upload_for_an_unknown_task_is_4xx_and_stores_nothing(client):
     assert (r.status_code, after - before) == (400, set())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="on remote (S3/R2) storage /media/o/{id}.glb calls storage.read with no exists() "
-    "check, so a missing blob is a 500 where the local branch and the LOD route answer 404",
-)
 def test_media_on_remote_storage_with_a_missing_blob_is_404(client, monkeypatch):
     from app.database import SessionLocal
     from app.models import ModelOutput
