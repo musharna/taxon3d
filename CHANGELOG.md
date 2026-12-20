@@ -10,6 +10,16 @@ design spec (internal).
 
 ### Fixed
 
+- **`BIO3D_*` settings are read the same way for every variable of a kind, and a value config
+  cannot use stops boot naming its variable.** `BIO3D_COOKIE_SECURE=on` turned Secure cookies
+  OFF, even on a public deploy where they default on; an unrecognised spelling of any switch now
+  leaves its default in place. `BIO3D_REQUIRE_CAPTCHA`, `BIO3D_TRUST_FORWARDED_FOR`,
+  `BIO3D_BEHIND_CLOUDFLARE` and `BIO3D_TRUST_FLY_CLIENT_IP` ignore surrounding whitespace, as
+  the other switches already did, so `"true\n"` no longer leaves the captcha off. An unknown
+  `BIO3D_CAPTCHA_PROVIDER` (which used to become Turnstile and reject every vote) or
+  `BIO3D_STORAGE_BACKEND` (`r2` used to mean local disk) is refused at boot, and a malformed
+  number now says which of the 18 numeric variables held it. A blank `BIO3D_DATA_DIR` or
+  `BIO3D_DB_PATH` means unset instead of the working directory.
 - **The release bundle import (`scripts/import_public.py`) no longer keeps a
   changed blob, breaks on an older SQLite target, or trips on task reference
   assets.** A stored object the same size as the bundle's copy counted as
