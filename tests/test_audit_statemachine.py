@@ -267,19 +267,12 @@ def test_concurrent_moderation_of_one_submission_lets_exactly_one_win(
     assert outputs == (1 if final.status == "approved" else 0)
 
 
-@pytest.mark.parametrize("insert_path", ["on_conflict", "savepoint"])
 @pytest.mark.parametrize("target", ["same", "sibling"])
-def test_concurrent_approvals_creating_one_new_generator_slug(
-    tmp_path, monkeypatch, target, insert_path
-):
+def test_concurrent_approvals_creating_one_new_generator_slug(tmp_path, target):
     """Two approvals that both find a slug's generator missing both try to INSERT it, and
     `Generator.slug` is UNIQUE. The loser's IntegrityError is not an IngestError, so it was a 500
     instead of "Submission already approved." (same submission), or a lost approval (a sibling
-    submission under the same new slug, which must succeed too).
-
-    `insert_path` runs both of ingest._insert_generator's forms on this SQLite file: the SQLite
-    ON CONFLICT one, and the portable SAVEPOINT one every other dialect (Postgres, MySQL) gets."""
-    monkeypatch.setattr(ingest, "_insert_ignores_conflict", lambda _d: insert_path == "on_conflict")
+    submission under the same new slug, which must succeed too)."""
     a, b = _file_db(tmp_path)
 
     # Positive control: sequential approvals under one new slug share one generator.
@@ -325,51 +318,53 @@ def test_concurrent_approvals_creating_one_new_generator_slug(
     assert a.query(ModelOutput).filter_by(generator_id=gens[0].id).count() == len(approved)
 
 
-@pytest.mark.parametrize("insert_path", ["on_conflict", "savepoint"])
-def test_a_lost_generator_race_reads_the_winner_with_a_locking_read(
-    tmp_path, monkeypatch, insert_path
-):
-    """After losing the slug race, the loser must read the winner's row with a locking read.
+def test_a_lost_generator_race_heals_in_its_insert_and_never_shares_a_lock(tmp_path):
+    """A request that loses the slug race must not read the winner's row and then write it.
 
-    Under MySQL's default REPEATABLE READ a plain SELECT answers from the snapshot the loser's
-    first read took, before the winner committed, so it finds no row: the SAVEPOINT path then
-    re-raised the IntegrityError (a 500) and `upsert_generator` returned None. SQLite cannot show
-    that snapshot, so this pins the read itself: every Generator read the loser issues after the
-    conflict, compiled for MySQL, must carry a lock clause."""
+    Reading it with a shared lock (FOR SHARE / LOCK IN SHARE MODE) and then writing the paradigm
+    heal deadlocks two losers that both heal, on InnoDB and on Postgres; a plain read instead
+    misses the row under MySQL's REPEATABLE READ. SQLite can show neither, so this pins the
+    statements the loser sends: no UPDATE of the generator after its INSERT, no shared-lock read
+    (compiled for MySQL), and a read-back that is a locking read."""
     from sqlalchemy.dialects import mysql
 
-    monkeypatch.setattr(ingest, "_insert_ignores_conflict", lambda _d: insert_path == "on_conflict")
     a, b = _file_db(tmp_path)
-    sub = _pending_submission(a, slug="race-read-gen")
-    sibling = _pending_submission(a, slug="race-read-gen")
-    a.commit()
-
-    state = {"fired": False, "recording": True}
+    state: dict = {"a_conn": None, "recording": True}
+    after_insert: list[str] = []
     reads: list[str] = []
 
     @event.listens_for(a.get_bind(), "before_cursor_execute")
-    def _race(_conn, _cursor, statement, *_rest):  # noqa: ANN001
-        if not state["fired"] and statement.lstrip().upper().startswith("INSERT INTO GENERATOR"):
-            state["fired"] = True
-            submissions.approve(b, sibling.id, note="winner")
+    def _race(conn, _cursor, statement, *_rest):  # noqa: ANN001
+        if state["a_conn"] is None and statement.lstrip().upper().startswith(
+            "INSERT INTO GENERATOR"
+        ):
+            state["a_conn"] = conn
+            ingest.upsert_generator(b, "race-heal-gen", name="Winner")  # no paradigm: blank
             b.commit()
+        if conn is state["a_conn"]:
+            after_insert.append(statement.lstrip().upper())
 
     @event.listens_for(a, "do_orm_execute")
     def _record(orm_ctx):  # noqa: ANN001
         stmt = orm_ctx.statement
-        if not (state["fired"] and state["recording"] and orm_ctx.is_select):
-            return
-        if Generator.__table__ in stmt.get_final_froms():
-            reads.append(str(stmt.compile(dialect=mysql.dialect())))
+        if state["a_conn"] is not None and state["recording"] and orm_ctx.is_select:
+            if Generator.__table__ in stmt.get_final_froms():
+                reads.append(str(stmt.compile(dialect=mysql.dialect())))
 
-    out = submissions.approve(a, sub.id, note="loser of the slug race")
-    state["recording"] = False  # the checks below are the test's own reads
+    gen = ingest.upsert_generator(a, "race-heal-gen", name="Loser", paradigm="agentic")
+    a.flush()
     a.commit()
-    # Positive control: the race resolved, both approved under the one generator B created.
-    gens = a.query(Generator).filter_by(slug="race-read-gen").all()
-    assert len(gens) == 1 and out.generator_id == gens[0].id
-    assert reads, "the loser never read the generator back after the conflict"
-    assert all("LOCK IN SHARE MODE" in sql for sql in reads), reads
+    state["recording"] = False  # the checks below are the test's own reads
+
+    # Positive control: the race resolved to the winner's one row, named by the winner and
+    # healed with the paradigm the loser knew.
+    rows = a.query(Generator).filter_by(slug="race-heal-gen").all()
+    assert [(r.id, r.name, r.paradigm) for r in rows] == [(gen.id, "Winner", "agentic")]
+    assert after_insert and after_insert[0].startswith("INSERT INTO GENERATOR")
+    assert not [q for q in after_insert if q.startswith("UPDATE GENERATOR")], after_insert
+    assert reads, "the loser never read the generator back"
+    assert not [q for q in reads if "LOCK IN SHARE MODE" in q], reads
+    assert all("FOR UPDATE" in q for q in reads), reads
 
 
 # ----------------------------------------------------------------- KBallot lifecycle
