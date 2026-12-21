@@ -895,7 +895,7 @@ def _documented_import_commands() -> list[list[str]]:
 
 
 def test_deploy_import_with_apply_imports_the_bundle(import_main, tmp_path):
-    """Positive control for the xfail below: the importer writes when told to."""
+    """Positive control for the test below: the importer writes when told to."""
     run, calls = import_main
     assert run(["--bundle", str(tmp_path), "--apply"]) == 0
     assert calls == [(str(tmp_path), True)]
@@ -903,17 +903,14 @@ def test_deploy_import_with_apply_imports_the_bundle(import_main, tmp_path):
     assert calls[-1] == (str(tmp_path), False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deploy/README.md §3 and 'Rebuilding the production database' run "
-    "`python -m scripts.import_public --bundle ...` without --apply; import_public is a dry run "
-    "by default (app/dbguard.py:65) and exits 2 having imported nothing",
-)
 def test_deploy_documented_import_commands_import_the_bundle(import_main, tmp_path):
+    """deploy/README.md §3 and "Rebuilding the production database": each documented command
+    imports. import_public is a dry run without --apply and exits 2 having imported nothing."""
     run, calls = import_main
     commands = _documented_import_commands()
-    # Positive control on the extraction: the runbook's three import invocations.
-    assert commands == [
+    # Positive control on the extraction: the runbook's three import invocations. --apply is left
+    # out of it: whether the documented command imports is what the run below decides.
+    assert [[a for a in argv if a != "--apply"] for argv in commands] == [
         ["--bundle", "public_bundle/v1"],
         ["--bundle", "public_bundle/v1", "--assets-only"],
         ["--bundle", "public_bundle/vN"],
@@ -928,7 +925,7 @@ def test_deploy_documented_import_commands_import_the_bundle(import_main, tmp_pa
     ("script", "flags"),
     [
         ("export_public", ["--tasks", "--generators", "--out", "--dry-run"]),
-        ("import_public", ["--bundle", "--assets-only", "--local-assets"]),
+        ("import_public", ["--bundle", "--apply", "--assets-only", "--local-assets"]),
         ("harvest_live_votes", ["--dry-run", "--apply"]),
         ("submit_indexnow", ["--base-url", "--dry-run"]),
     ],
@@ -1046,23 +1043,18 @@ def test_readme_architecture_names_real_modules():
     assert missing == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="README.md 'Tests' says `pytest -q` runs ~2,700 tests; the suite collects over 4,300",
-)
-def test_readme_test_count_is_roughly_right():
-    claimed = int(re.search(r"\(~([\d,]+) tests\)", README).group(1).replace(",", ""))
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
-        cwd=ROOT,
-        env=_env(),
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    m = re.search(r"^(\d+) tests? collected", proc.stdout, re.M)
-    assert m, proc.stdout[-2000:]
-    collected = int(m.group(1))
-    # Positive control: the claim and the collection were both read.
-    assert claimed == 2700 and collected > 1000
-    assert abs(collected - claimed) / claimed <= 0.25, (claimed, collected)
+def _hard_coded_test_counts(text: str) -> list[str]:
+    """Every "<number> tests" in `text`, with or without a thousands separator, a "k"/"+" suffix
+    or one word between ("2,700 unit tests")."""
+    return re.findall(r"\d[\d,.]*k?\+?\s+(?:[a-z-]+\s+)?tests\b", text, re.I)
+
+
+def test_readme_states_no_hard_coded_test_count():
+    """README "Tests" said `pytest -q` runs ~2,700 tests while the suite collected over 10,000.
+    Every pull request moves that number, so the README may not state one."""
+    # Positive control: the pattern sees the line that went stale, and rewordings of it.
+    for stated in ("(~2,700 tests)", "10844 tests", "over 10k tests", "2,700+ unit tests"):
+        assert _hard_coded_test_counts(f"pytest -q  # vote integrity, {stated}"), stated
+    # Positive control: the section that carried the count is still there to be read.
+    assert "\npytest -q " in README.split("## Tests\n")[1].split("\n## ")[0]
+    assert _hard_coded_test_counts(README) == []
