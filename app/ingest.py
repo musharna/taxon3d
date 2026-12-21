@@ -214,6 +214,7 @@ def upsert_generator(
     kind: str = "model",
     description: str = "",
     paradigm: str | None = None,
+    is_anonymous: bool = True,
 ) -> Generator:
     """Fetch or create a generator.
 
@@ -228,6 +229,8 @@ def upsert_generator(
     paradigm: the row is already there, so the warning never fires again and the row stays
     off-roster forever. A row that already carries a deliberate, non-blank paradigm is left
     alone.
+
+    `is_anonymous`, like `kind` and `description`, is written only when the row is created.
 
     A concurrent request can create the same slug between the read and the insert here (two
     moderators approving submissions under one new slug), and `slug` is UNIQUE. A plain ORM
@@ -245,7 +248,7 @@ def upsert_generator(
             "name": name or slug,
             "kind": kind,
             "description": description,
-            "is_anonymous": True,
+            "is_anonymous": is_anonymous,
             "paradigm": paradigm or "",
         }
         stmt = _generator_upsert(db.get_bind().dialect.name, values)

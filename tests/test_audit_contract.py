@@ -210,10 +210,6 @@ def test_register_output_caller_meta_cannot_break_dedup(http, glb_bytes, other_g
 # ============================================================ /api/generators, /api/categories
 
 
-@bug(
-    "POST /api/generators accepts GeneratorIn.is_anonymous but never passes it on; "
-    "the row is always created with is_anonymous=True"
-)
 def test_upsert_generator_honours_is_anonymous(http):
     # Control: the default (True) round-trips.
     slug_default = f"{PREFIX}-anon-default"
@@ -268,10 +264,6 @@ def test_upsert_generator_and_category_return_documented_shape(http):
     assert http.post("/api/categories", json={"slug": "x", "name": "y"}).status_code == 401
 
 
-@bug(
-    "CategoryIn.slug has no constraint, so POST /api/categories accepts slug '' and creates a "
-    "category that ?category= can never select ('' means all)"
-)
 def test_upsert_category_rejects_empty_slug(http):
     control(
         http.post(
