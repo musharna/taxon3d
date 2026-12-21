@@ -17,6 +17,8 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -2502,6 +2504,18 @@ def readyz():
 app.include_router(admin_routes.router)
 app.include_router(vote_routes.router)
 app.include_router(research_routes.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def _invalid_request(request: Request, exc: RequestValidationError):
+    """FastAPI's own 422 body, without its `input` echo of what the client sent.
+
+    The request parser takes values the response encoder refuses (a bare NaN or Infinity, a lone
+    surrogate such as "\\ud800"), so echoing the rejected value back turned the refusal into a 500.
+    `loc`, `msg` and `type` still say which field was refused and why.
+    """
+    detail = [{k: v for k, v in err.items() if k != "input"} for err in exc.errors()]
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
 
 
 @app.exception_handler(OperationalError)

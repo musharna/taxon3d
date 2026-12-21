@@ -23,6 +23,7 @@ script can import it without standing up an engine.
 
 from __future__ import annotations
 
+import bisect
 import glob
 import io
 import logging
@@ -107,9 +108,12 @@ def _single_line(text: str) -> str:
 def _truncate(d: ImageDraw.ImageDraw, text: str, f: ImageFont.FreeTypeFont, max_width: int) -> str:
     if d.textlength(text, font=f) <= max_width:
         return text
-    while text and d.textlength(text + "…", font=f) > max_width:
-        text = text[:-1]
-    return text + "…"
+    # The longest prefix that fits, by bisection: a prefix only gets wider as it grows, and each
+    # measurement lays out the whole string, so measuring once per dropped character is O(n^2).
+    keep = bisect.bisect_right(
+        range(1, len(text)), max_width, key=lambda n: d.textlength(text[:n] + "…", font=f)
+    )
+    return text[:keep] + "…"
 
 
 def to_png(img: Image.Image) -> bytes:

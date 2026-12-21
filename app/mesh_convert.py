@@ -16,7 +16,7 @@ class MeshConvertError(Exception):
 
 def to_glb(src_path: str, *, max_faces: int | None = None) -> bytes:
     """Load a mesh asset and export GLB bytes. Raises MeshConvertError for a point cloud
-    (no faces) or an empty export.
+    (no faces), for a `max_faces` so small that decimation leaves no face, or an empty export.
 
     `max_faces`: when set and the mesh exceeds it, quadric-decimate down to that face budget
     before export. Laser-scan meshes run to millions of triangles (tens of MB GLB) — far too
@@ -30,6 +30,10 @@ def to_glb(src_path: str, *, max_faces: int | None = None) -> bytes:
         raise MeshConvertError(f"{src_path}: point-cloud / no faces, not renderable")
     if max_faces is not None and len(faces) > max_faces:
         loaded = loaded.simplify_quadric_decimation(face_count=max_faces)
+        if len(loaded.faces) == 0:
+            # Checked on the mesh, as volume_convert does: exported, it is not empty bytes but a
+            # GLB with no mesh in it.
+            raise MeshConvertError(f"{src_path}: max_faces={max_faces} leaves no surface")
     glb = loaded.export(file_type="glb")
     if not glb:
         raise MeshConvertError(f"{src_path}: empty GLB export")

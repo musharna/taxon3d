@@ -33,6 +33,20 @@ def test_to_glb_decimates_above_face_budget(tmp_path):
     assert 0 < len(loaded.faces) <= 2200  # at/under budget (decimator may slightly overshoot)
 
 
+@pytest.mark.parametrize("budget", [0, 1])
+def test_to_glb_names_a_budget_that_leaves_no_face(tmp_path, budget):
+    obj = tmp_path / "box.obj"
+    trimesh.creation.box().export(str(obj))
+    # positive control: a small budget the box survives still converts
+    kept = trimesh.load(
+        trimesh.util.wrap_as_stream(to_glb(str(obj), max_faces=8)), file_type="glb", force="mesh"
+    )
+    assert 0 < len(kept.faces) <= 8
+    with pytest.raises(MeshConvertError) as refused:
+        to_glb(str(obj), max_faces=budget)
+    assert str(refused.value) == f"{obj}: max_faces={budget} leaves no surface"
+
+
 def test_to_glb_no_decimation_when_under_budget(tmp_path):
     box = trimesh.creation.box()  # 12 faces
     obj = tmp_path / "box.obj"

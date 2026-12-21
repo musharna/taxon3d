@@ -10,6 +10,21 @@ design spec (internal).
 
 ### Fixed
 
+- **Concurrent votes no longer overwrite each other, and bad values are refused
+  where they enter.** Two votes at once that shared an output or a generator
+  each added to counts and Elo they had read before the other committed, so
+  one vote's update was lost, and on Postgres a generator's first votes could
+  create its rating twice; the database now does the counting and Elo moves
+  under a row lock. A request body holding `NaN`, `Infinity` or a lone
+  surrogate got a 500, because the 422 echoed the value back; 422 bodies no
+  longer carry `input`, and still name the field and the reason.
+  `BIO3D_VOTE_RATE_WINDOW` at or below 0, `BIO3D_GOLD_RATE` outside 0 to 1,
+  and `nan` or `inf` for any numeric setting now stop startup with the
+  variable's name: a negative window had turned vote limiting off and a `nan`
+  one blocked a voter for good. `mesh_convert.to_glb` raises
+  `MeshConvertError` when `max_faces` is too small to keep a face, instead of
+  returning a GLB with no mesh. Cutting a very long name to fit a share card
+  measures it about a dozen times rather than once per character dropped.
 - **Approved community submissions reach the arena and are moderated cleanly.**
   Approval created a submission's generator without classifying its paradigm,
   so the approved output sat off the vote roster and was never served; the
