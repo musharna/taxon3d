@@ -358,6 +358,8 @@ def test_leaderboard_route_kingdom_query_param_scopes_rows(monkeypatch):
         fungi_slug = f.slug
 
     _patch_kingdom_to_fungi(monkeypatch, fungi_slug)
+    # The hub names leaders only on a board with a firm rank; these fixtures hold one vote each.
+    monkeypatch.setattr(service, "FIRM_VOTE_THRESHOLD", 1)
 
     c = TestClient(app)
     r = c.get("/leaderboard?kingdom=fungi")
