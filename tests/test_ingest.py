@@ -8,7 +8,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.assets_gen import build_asset
+from app.database import SessionLocal
 from app.main import app
+from app.models import Generator
 from app.seed import seed_all
 
 client = TestClient(app)
@@ -118,3 +120,36 @@ def test_auto_generator_creation_and_task_listing():
     ).raise_for_status()
     tasks = {t["id"]: t for t in client.get("/api/tasks").json()["tasks"]}
     assert tasks[task["id"]]["n_outputs"] == 1
+
+
+def test_generator_anonymity_is_set_when_created_and_kept_on_a_later_upsert():
+    """`is_anonymous` is written with the new row, like `kind` and `description`. The schema fills
+    in True when the field is omitted, so a later upsert must not write it back over a False."""
+    slug = "ing-named-gen"
+    for body in (
+        {"slug": slug, "name": "Named", "is_anonymous": False},
+        {"slug": slug, "name": "Renamed"},
+    ):
+        assert client.post("/api/generators", json=body, headers=AUTH).status_code == 200
+        with SessionLocal() as db:
+            gen = db.query(Generator).filter_by(slug=slug).one()
+            assert (gen.name, gen.is_anonymous) == (body["name"], False)
+
+
+def test_generator_slug_must_not_be_empty():
+    """The JSON twin of /admin/generator, which already refuses an empty slug."""
+    assert (
+        client.post(
+            "/api/generators", json={"slug": "ing-nonempty", "name": "N"}, headers=AUTH
+        ).status_code
+        == 200
+    )
+    r = client.post("/api/generators", json={"slug": "", "name": "Empty"}, headers=AUTH)
+    with SessionLocal() as db:
+        created = db.query(Generator).filter_by(slug="").first()
+        if created is not None:  # keep later tests' generator list clean
+            db.delete(created)
+            db.commit()
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", "slug"]
+    assert created is None

@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **`POST /api/generators` stores `is_anonymous`, and the JSON upserts refuse an empty
+  slug.** The field was accepted but dropped, so every generator was created with
+  `is_anonymous=true` whatever the request said. It is now written when the generator is
+  created; a later upsert leaves it alone, as it does `kind` and `description`.
+  `POST /api/categories` and `POST /api/generators` created a row for `slug: ""`, which
+  `?category=` can never select because it reads an empty value as "all". They now answer
+  422, as the admin forms already did.
 - **Concurrent votes no longer overwrite each other, and bad values are refused
   where they enter.** Two votes at once that shared an output or a generator
   each added to counts and Elo they had read before the other committed, so
