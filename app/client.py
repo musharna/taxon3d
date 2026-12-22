@@ -43,9 +43,11 @@ class Taxon3DClient:
         ]
 
     # ---- admin / ingestion ---------------------------------------------------
+    # `name` left out is sent as "", which the server reads as "not given": an existing row keeps
+    # its display name, and a new one is titled from its slug. Sending the slug renamed the row.
     def upsert_category(self, slug: str, name: str | None = None, description: str = "") -> dict:
         return self._post(
-            "/api/categories", json={"slug": slug, "name": name or slug, "description": description}
+            "/api/categories", json={"slug": slug, "name": name or "", "description": description}
         )
 
     def upsert_generator(
@@ -56,7 +58,7 @@ class Taxon3DClient:
         description: str = "",
         paradigm: str | None = None,
     ) -> dict:
-        body = {"slug": slug, "name": name or slug, "kind": kind, "description": description}
+        body = {"slug": slug, "name": name or "", "kind": kind, "description": description}
         if paradigm is not None:
             body["paradigm"] = paradigm
         return self._post("/api/generators", json=body)

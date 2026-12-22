@@ -267,12 +267,12 @@ def test_a_read_missing_its_key_is_a_key_error():
         (
             lambda c: c.upsert_category("flowers"),
             "/api/categories",
-            {"slug": "flowers", "name": "flowers", "description": ""},
+            {"slug": "flowers", "name": "", "description": ""},
         ),
         (
             lambda c: c.upsert_category("flowers", "", "d"),
             "/api/categories",
-            {"slug": "flowers", "name": "flowers", "description": "d"},
+            {"slug": "flowers", "name": "", "description": "d"},
         ),
         (
             lambda c: c.upsert_category("f", "Flowers", "desc"),
@@ -282,7 +282,7 @@ def test_a_read_missing_its_key_is_a_key_error():
         (
             lambda c: c.upsert_generator("g"),
             "/api/generators",
-            {"slug": "g", "name": "g", "kind": "model", "description": ""},
+            {"slug": "g", "name": "", "kind": "model", "description": ""},
         ),
         (
             lambda c: c.upsert_generator("g", "G", "procedural", "x"),
@@ -554,12 +554,12 @@ def test_property_every_path_is_joined_to_the_base_with_exactly_one_slash(prefix
 
 @PROPS
 @given(slug=st.text(min_size=1, max_size=20), name=st.none() | st.text(max_size=20))
-def test_property_name_falls_back_to_slug_exactly_when_it_is_empty(slug, name):
+def test_property_a_name_left_out_is_sent_empty_and_never_as_the_slug(slug, name):
     rec = _Recorder()
     c = _client(rec)
     c.upsert_category(slug, name)
     c.upsert_generator(slug, name)
-    expected = name if name else slug
+    expected = name or ""
     for req in rec.requests:
         body = json.loads(req.content.decode("utf-8"))
         assert body["slug"] == slug

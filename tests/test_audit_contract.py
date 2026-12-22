@@ -345,10 +345,6 @@ def test_client_round_trip_matches_routes(api_client, http, glb_bytes, tmp_path)
     assert set(meta) == {"categories", "criteria"}
 
 
-@bug(
-    "Taxon3DClient.upsert_category(slug) documents name as optional but sends name=slug, "
-    "which renames an existing category's display name to its slug"
-)
 def test_client_upsert_category_without_name_keeps_existing_name(api_client):
     slug = f"{PREFIX}-keep-cat"
     control(api_client.upsert_category(slug, "Pretty Name")["name"] == "Pretty Name", "create")
@@ -360,10 +356,6 @@ def test_client_upsert_category_without_name_keeps_existing_name(api_client):
     assert again["name"] == "Pretty Name"
 
 
-@bug(
-    "Taxon3DClient.upsert_generator(slug) documents name as optional but sends name=slug, "
-    "which renames an existing generator's display name to its slug"
-)
 def test_client_upsert_generator_without_name_keeps_existing_name(api_client):
     slug = f"{PREFIX}-keep-gen"
     control(api_client.upsert_generator(slug, "Pretty Gen")["name"] == "Pretty Gen", "create")
