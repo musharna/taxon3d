@@ -1,12 +1,9 @@
 """Boundary-value audit: zero, one, maximum, off-by-one, empty, very long, NaN/inf, negative.
 
-Test-only. Every confirmed bug that is still open is pinned as a STRICT xfail whose `raises=`
-names the exact way the bug shows today, so the test turns red (XPASS) the moment the bug is
-fixed and must then be un-marked; a test with no marker is a bug already fixed, kept as its
-regression test. Each test also runs a positive control on the valid side of the boundary. A
-control that fails raises `PositiveControlFailed`, which no xfail here accepts, so a broken
-fixture or an unrelated regression is reported as a real failure instead of hiding inside an
-expected one.
+Test-only. Every bug this audit found was pinned as a strict xfail and is now fixed; each test is
+kept as its regression test. Each test also runs a positive control on the valid side of the
+boundary. A control that fails raises `PositiveControlFailed`, not an AssertionError, so a broken
+fixture or an unrelated regression is not mistaken for the bug coming back.
 
 Nothing here makes a network call, starts Blender, runs a subprocess or touches a GPU: HTTP
 clients are replaced with `httpx.Response` fakes and the routes run in-process on TestClient.
@@ -44,11 +41,6 @@ class PositiveControlFailed(Exception):
 def control(ok: bool, msg: str) -> None:
     if not ok:
         raise PositiveControlFailed(msg)
-
-
-def bug(reason: str, raises: type[BaseException] = AssertionError):
-    """Strict xfail that accepts only the failure the bug produces today."""
-    return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
 
 
 def _strict_json(raw: bytes | str):
@@ -113,7 +105,6 @@ def test_vote_comparison_id_past_sqlite_int_max_is_4xx_not_500(client):
     assert 400 <= past_max.status_code < 500, past_max.status_code
 
 
-@bug("a NaN literal in an int JSON field 500s: the 422 body echoes NaN, which JSONResponse refuses")
 def test_vote_nan_literal_in_body_is_422_not_500(client):
     headers = {"content-type": "application/json"}
     wrong_type = client.post(
@@ -280,9 +271,6 @@ def test_largest_component_keeps_a_cloud_with_duplicate_points():
     assert largest_component(doubled).shape == (200, 3), largest_component(doubled).shape
 
 
-@bug(
-    "to_glb(max_faces=1) decimates to nothing and returns a GLB with no mesh, not MeshConvertError"
-)
 def test_mesh_convert_face_budget_of_one_raises_or_keeps_a_face(tmp_path):
     from app.mesh_convert import MeshConvertError, to_glb
 
@@ -481,7 +469,6 @@ def test_recon_scorer_empty_success_body_is_a_scorer_error(monkeypatch):
         recon_client.score_output(b"glb", "rose", base_url="http://scorer.invalid")
 
 
-@bug("_truncate re-measures the string once per dropped character: O(n) measurements, O(n^2) time")
 def test_og_truncate_of_a_very_long_name_measures_logarithmically():
     from app.og import _truncate
 
@@ -537,13 +524,7 @@ def _limiter_run(monkeypatch, window: float) -> tuple[int, bool]:
     return burst, lim.allow("s", limit=3)
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        pytest.param("-5", marks=bug("a negative window empties every bucket: no limit at all")),
-        pytest.param("nan", marks=bug("a NaN window never drains: the key stays blocked forever")),
-    ],
-)
+@pytest.mark.parametrize("raw", ["-5", "nan"])
 def test_vote_rate_window_must_be_a_positive_number(monkeypatch, raw):
     ok = _reload_config_with({"BIO3D_VOTE_RATE_WINDOW": "30"})
     control(isinstance(ok, dict) and ok["VOTE_RATE_WINDOW"] == 30.0, f"30 parses: {ok!r}")
@@ -555,7 +536,6 @@ def test_vote_rate_window_must_be_a_positive_number(monkeypatch, raw):
     assert _limiter_run(monkeypatch, got["VOTE_RATE_WINDOW"]) == (3, True), got["VOTE_RATE_WINDOW"]
 
 
-@bug("BIO3D_GOLD_RATE=nan passes the '<= 0' off switch and then never wins rng() < nan")
 def test_gold_rate_nan_is_refused_or_finite():
     ok = _reload_config_with({"BIO3D_GOLD_RATE": "0.25"})
     control(isinstance(ok, dict) and ok["GOLD_RATE"] == 0.25, f"0.25 parses: {ok!r}")

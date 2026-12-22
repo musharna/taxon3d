@@ -333,7 +333,13 @@ def api_upsert_category(body: CategoryIn, db: Session = Depends(get_db)):
 @router.post("/api/generators", dependencies=[Depends(require_admin_header)])
 def api_upsert_generator(body: GeneratorIn, db: Session = Depends(get_db)):
     gen = ingest.upsert_generator(
-        db, body.slug, body.name, body.kind, body.description, paradigm=body.paradigm
+        db,
+        body.slug,
+        body.name,
+        body.kind,
+        body.description,
+        paradigm=body.paradigm,
+        is_anonymous=body.is_anonymous,
     )
     db.commit()
     return {"id": gen.id, "slug": gen.slug, "name": gen.name, "kind": gen.kind}

@@ -327,42 +327,10 @@ def test_recon_rescore_all_stores_a_card_when_scoring_is_enabled(monkeypatch):
         sdb.close_db(db)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="recon_service.score_and_store swallows ScoringDisabled, so /admin/rescore on a "
-    "public instance overwrites every promoted ok Metric with status=error",
-)
-def test_recon_rescore_all_on_a_scoring_disabled_instance_refuses_and_keeps_scores(
-    monkeypatch,
-):
-    from app import config, recon_service
-    from app.models import Metric
-    from tests._recon_db import FakeStorage
-
-    db = _scored_recon_world()
-    monkeypatch.setattr(config, "SCORING_ENABLED", False)
-    monkeypatch.setattr(recon_service, "get_storage", lambda: FakeStorage({"o/1.glb": b"g"}))
-    try:
-        # The default scorer itself refuses loudly (this part works)...
-        with pytest.raises(recon_service.ScoringDisabled) as ei:
-            recon_service._default_scorer(b"g", "zea_mays")
-        assert str(ei.value) == "scoring disabled on this instance (empty RECON_SCORER_URL)"
-        # ...but the batch catches the refusal and writes it over the good row.
-        try:
-            recon_service.rescore_all(db)
-        except recon_service.ScoringDisabled:
-            pass
-        m = db.query(Metric).one()
-        assert (m.status, m.chamfer, m.detail) == ("ok", 0.012, None)
-    finally:
-        sdb.close_db(db)
-
-
 def test_recon_rescore_all_on_a_scoring_disabled_instance_keeps_scores(monkeypatch):
     """The scoring-disabled refusal is the instance's state, not the output's failure: the batch
-    stops, says why in the tally, and the promoted row keeps its scores. (The xfail above pins
-    the same fix but expects `detail is None`, which the row it builds never held: Metric.detail
-    defaults to "".) The positive control is the enabled-scorer test above."""
+    stops, says why in the tally, and the promoted row keeps its scores. The positive control is
+    the enabled-scorer test above."""
     from app import config, recon_service
     from app.models import Metric, ModelOutput
     from tests._recon_db import FakeStorage
@@ -566,11 +534,6 @@ def _dangling_vote_world():
     return db, (a.id, b.id)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dataset.build_preference_records (/api/export.json) dies with a bare AttributeError "
-    "on a vote whose output row is gone, where every board skips it",
-)
 def test_export_records_skip_a_dangling_comparison():
     from app import dataset, service
 
@@ -579,7 +542,8 @@ def test_export_records_skip_a_dangling_comparison():
         # Positive control: the leaderboard scan over the same rows skips the dangling vote.
         assert service._matches_for_scope(db, 1) == ([(a, b)], [0])
         recs = dataset.build_preference_records(db)
-        assert [(r["output_a_id"], r["output_b_id"]) for r in recs["records"]] == [(a, b)]
+        assert recs["n_votes"] == 1
+        assert [(r["generator_a"], r["generator_b"]) for r in recs["votes"]] == [("ga", "gb")]
     finally:
         sdb.close_db(db)
 
@@ -704,21 +668,6 @@ def test_commission_run_batch_stops_on_an_account_failure(capsys, caplog):
     with pytest.raises(commission.HarnessError) as ei:
         _commission_run(post, capsys, caplog)
     assert str(ei.value).startswith("account failure calling 'acme/typo': Client error '402")
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="the cause is now printed (see the test below), but this pins 3 calls for a 400, which "
-    "test_openrouter_complete_does_not_retry_a_client_error forbids: a 400 is called once",
-)
-def test_commission_run_batch_reports_the_cause_of_a_dispatch_failure(capsys, caplog):
-    msg = "acme/typo is not a valid model ID"
-    post = _Post(*[_or_resp(400, {"error": {"message": msg}})] * 3)
-    counts, hb, seen = _commission_run(post, capsys, caplog)
-    assert counts["dispatch_failed"] == 1
-    assert hb == [(1, 1, "acme/typo", 10, "dispatch_failed")]
-    assert post.n == 3
-    assert "400 Bad Request" in seen
 
 
 @pytest.mark.parametrize(
@@ -1013,25 +962,6 @@ def _tri_glb(idx) -> bytes:
     return _glb(js, pos + ib)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="topology.mesh_topology documents 'never raises on a bad asset' but an out-of-range "
-    "index raises IndexError from merge_vertices, aborting export_hf_dataset",
-)
-def test_mesh_topology_records_an_out_of_range_index_instead_of_raising(tmp_path):
-    from app.topology import mesh_topology
-
-    good, bad = tmp_path / "good.glb", tmp_path / "bad.glb"
-    good.write_bytes(_tri_glb([0, 1, 2, 0, 2, 3]))
-    bad.write_bytes(_tri_glb([0, 1, 2, 0, 2, 99]))
-    # Positive controls: a valid mesh is measured, and a non-GLB is recorded, not raised.
-    assert mesh_topology(str(good))["topology_note"] in (None, "")
-    (tmp_path / "junk.glb").write_bytes(b"junk")
-    assert mesh_topology(str(tmp_path / "junk.glb"))["topology_note"].startswith("unreadable: ")
-    note = mesh_topology(str(bad))["topology_note"]
-    assert note.startswith("unreadable: IndexError")
-
-
 def _fake_gltf_transform(monkeypatch, *, rc, out=b'{"asset":{"version":"2.0"}}'):
     """gltf-transform stand-in: exit `rc`; on 0 write `out` at the command's output path."""
 
@@ -1177,18 +1107,8 @@ def test_fal_poll_names_a_missing_status_url():
     assert str(ei.value) == "fal: no status_url in submit response"
 
 
-# A completed fal job with no response_url and a Tripo envelope without data are fixed (an
-# Image3DError). A null status no longer escapes as AttributeError either, but the poller now
-# reads it as "not finished" (test_audit_fuzz.py::test_a_null_status_reads_as_not_finished pins
-# exactly that for the same input), so the two null-status cases stay strict xfails: no poller
-# can both return and raise for one body.
-_MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
-    strict=True,
-    reason="a null status is read as not finished (test_a_null_status_reads_as_not_finished "
-    "pins that), not raised as Image3DError: the two expectations conflict",
-)
-
-
+# A null status is not malformed: the pollers read it as "not finished"
+# (test_audit_fuzz.py::test_a_null_status_reads_as_not_finished).
 @pytest.mark.parametrize(
     "call",
     [
@@ -1197,20 +1117,6 @@ _MALFORMED_JSON_ESCAPES = pytest.mark.xfail(
                 {"status_url": "https://f/s"}, "k"
             ),
             id="fal-no-response-url",
-        ),
-        pytest.param(
-            lambda m: m.FalTransport(_mock_client({"status": None})).poll(
-                {"status_url": "https://f/s", "response_url": "https://f/r"}, "k"
-            ),
-            id="fal-null-status",
-            marks=_MALFORMED_JSON_ESCAPES,
-        ),
-        pytest.param(
-            lambda m: m.ReplicateTransport(_mock_client({"status": None})).poll(
-                {"get_url": "https://r/p/1"}, "k"
-            ),
-            id="replicate-null-status",
-            marks=_MALFORMED_JSON_ESCAPES,
         ),
         pytest.param(
             lambda m: m.TripoTransport(_mock_client({"code": 0})).upload(b"x", "k"),

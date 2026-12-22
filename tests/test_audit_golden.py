@@ -573,7 +573,7 @@ def test_import_public_replaces_same_size_changed_blob(tmp_path):
     assert counts == {"uploaded": 2, "already_present": 0, "replaced": 2}
 
 
-def _backup(monkeypatch, tmp_path: Path, *, dry: bool, n_old: int) -> list[str]:
+def _backup(monkeypatch, tmp_path: Path, *, n_old: int) -> list[str]:
     from scripts import backup_to_r2 as b
 
     now = datetime.now(UTC)
@@ -607,7 +607,7 @@ def _backup(monkeypatch, tmp_path: Path, *, dry: bool, n_old: int) -> list[str]:
         monkeypatch.setenv(k, "x")
     db = tmp_path / "arena.new.db"
     db.write_bytes(b"x" * 10)
-    monkeypatch.setattr(sys, "argv", ["x", str(db)] + (["--dry-run"] if dry else []))
+    monkeypatch.setattr(sys, "argv", ["x", str(db)])
     rc, out = _stdout(b.main)
     assert rc == 0
     lines = out.splitlines()
@@ -616,25 +616,10 @@ def _backup(monkeypatch, tmp_path: Path, *, dry: bool, n_old: int) -> list[str]:
 
 
 def test_backup_to_r2_real_run_golden(monkeypatch, tmp_path):
-    assert _backup(monkeypatch, tmp_path, dry=False, n_old=8) == [
+    assert _backup(monkeypatch, tmp_path, n_old=8) == [
         "prune prod-db/arena.old6.db",
         "prune prod-db/arena.old7.db",
         "kept 7 copies",
-    ]
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="backup_to_r2 --dry-run lists the bucket without the new copy, so it under-reports the prune",
-)
-def test_backup_to_r2_dry_run_reports_what_a_real_run_prunes(monkeypatch, tmp_path):
-    # Positive control: under the 7-copy floor neither mode prunes anything.
-    assert _backup(monkeypatch, tmp_path, dry=False, n_old=5) == ["kept 6 copies"]
-    assert _backup(monkeypatch, tmp_path, dry=True, n_old=5) == ["kept 5 copies"]
-    real = _backup(monkeypatch, tmp_path, dry=False, n_old=8)
-    dry = _backup(monkeypatch, tmp_path, dry=True, n_old=8)
-    assert [ln for ln in dry if ln.startswith("prune")] == [
-        ln for ln in real if ln.startswith("prune")
     ]
 
 
@@ -645,59 +630,6 @@ def _box_glb() -> bytes:
     import trimesh
 
     return trimesh.creation.box().export(file_type="glb")
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="benchmarks.register_benchmark_entry keeps a third-party asset's licence/attribution only in "
-    "meta_json; the row reads source=bio3d-arena and the LICENSE claims it as ours",
-)
-def test_benchmark_entry_provenance_reaches_the_license_file(mem_db, tmp_path):
-    from app import benchmarks, dataset
-    from app.molec_gen import build_molecule_sdf
-    from app.public_export import is_own_output
-
-    (tmp_path / "assets").mkdir()
-    build_molecule_sdf(1, tmp_path / "assets" / "lig.sdf")
-    manifest = tmp_path / "m.json"
-    manifest.write_text(
-        json.dumps(
-            [
-                {
-                    "task_slug": "bench-lig",
-                    "category": "molecules",
-                    "title": "Benchmark ligand",
-                    "prompt": "p",
-                    "generator_slug": "bench-native",
-                    "file": "assets/lig.sdf",
-                    "format": "sdf",
-                    "source": "https://example.org/lig",
-                    "license": "CC-BY-4.0",
-                    "attribution": "Jane Doe",
-                }
-            ]
-        )
-    )
-    assert benchmarks.load_benchmarks(mem_db, manifest, tmp_path) == {
-        "tasks": 1,
-        "outputs": 1,
-        "skipped": 0,
-    }
-    o = mem_db.query(ModelOutput).one()
-    meta = json.loads(o.meta_json)
-    # Positive control: the provenance was read from the manifest.
-    assert (meta["license"], meta["attribution"], meta["source"]) == (
-        "CC-BY-4.0",
-        "Jane Doe",
-        "https://example.org/lig",
-    )
-    line = dataset.render_license(
-        dataset.license_rollup(
-            [{"license": o.license, "attribution": o.attribution, "source": o.source}]
-        )
-    ).splitlines()[-1]
-    assert not is_own_output(o.source)
-    assert line == "- CC-BY-4.0 | Jane Doe | https://example.org/lig"
 
 
 def test_validate_asset_molecular_golden():
@@ -865,11 +797,7 @@ def test_commission_arena_sandbox_prefix_honours_quoting(monkeypatch, mem_db):
     assert seen[0] == ["/opt/my tools/heavy-run", "--mem", "4G", "blender", "--version"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="render_spotlight.render_outputs keeps a stale 'render failed' critic_note on a later successful render",
-)
-def test_render_spotlight_success_clears_stale_error_note(mem_db, monkeypatch, tmp_path):
+def test_render_spotlight_success_clears_stale_error_note(mem_db, monkeypatch, tmp_path, capsys):
     from app import config
     from app.models import Critique
     from scripts.render_spotlight import render_outputs
@@ -884,7 +812,9 @@ def test_render_spotlight_success_clears_stale_error_note(mem_db, monkeypatch, t
 
     assert render_outputs(mem_db, [o.id], capture=bad) == {"rendered": 0, "errors": 1}
     c = mem_db.query(Critique).filter_by(output_id=o.id).one()
-    assert (c.status, c.critic_note) == ("error", "render failed: wedged")
+    # The failure goes to the status and stderr, never into the public critic_note.
+    assert c.status == "error"
+    assert capsys.readouterr().err == f"output {o.id}: render failed: wedged\n"
     assert render_outputs(mem_db, [o.id], capture=lambda p: b"PNG") == {"rendered": 1, "errors": 0}
     c = mem_db.query(Critique).filter_by(output_id=o.id).one()
     assert (c.status, c.render_path) == ("ok", "renders/%d.png" % o.id)  # positive control

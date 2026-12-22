@@ -279,7 +279,7 @@ there rather than at `flyctl deploy`.
 ## Tests
 
 ```bash
-pytest -q        # ranking, vote integrity, licensing gates, scale-out seams (~2,700 tests)
+pytest -q        # ranking, vote integrity, licensing gates, scale-out seams
 ```
 
 ## Other 3D formats

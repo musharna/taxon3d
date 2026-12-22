@@ -319,6 +319,7 @@ _EMPTY_IMPORT_COUNTS = {
     "generator": 0,
     "task": 0,
     "model_output": 0,
+    "kballot": 0,
     "comparison": 0,
     "vote": 0,
     "metric": 0,
@@ -351,16 +352,11 @@ def test_import_bundle_assets_only_opens_no_database(ledger, tmp_path):
     assert ledger.connections == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="import_public.import_bundle never disposes the engine it builds for the target "
-    "DB, so its pooled sqlite connection stays open (ResourceWarning when collected)",
-)
 def test_import_bundle_closes_the_target_database(ledger, tmp_path):
-    """import_bundle() builds `eng = create_engine(database_url, ...)` (scripts/import_public.py
-    :186), uses it for the merge, the board caches and the sequence sync, and returns without
-    `eng.dispose()`. The release import against the SQLite public DB leaves its connection to
-    the collector: an `unclosed database` ResourceWarning on Python 3.13."""
+    """import_bundle() builds its own engine for the merge, the board caches and the sequence
+    sync, and must dispose it. Without that, the release import against the SQLite public DB
+    leaves its connection to the collector: an `unclosed database` ResourceWarning on Python
+    3.13."""
     b = _empty_bundle(tmp_path)
 
     outcome = _strict(

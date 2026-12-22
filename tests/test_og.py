@@ -287,6 +287,21 @@ def test_truncate_keeps_text_that_fits_and_cuts_text_that_does_not():
     assert set(cut[:-1]) == {"W"}
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["W" * 60, "il.,'" * 20, "AVAToTyWA" * 9, "Rosa × damascena (whole plant) " * 3, "é̂" * 40],
+)
+def test_truncate_cuts_where_dropping_one_character_at_a_time_would(text):
+    """Bisection relies on a prefix never narrowing as it grows; checked on the real font, with
+    kerned pairs and zero-width marks, against the longest fitting prefix found by trying all."""
+    _, d = og.new_card()
+    f = og.font(True, 40)
+    full = d.textlength(text, font=f)
+    for width in range(0, int(full), 37):
+        fitting = [n for n in range(len(text)) if d.textlength(text[:n] + "…", font=f) <= width]
+        assert og._truncate(d, text, f, width) == text[: max(fitting, default=0)] + "…"
+
+
 # ------------------------------------------------------------------ the default card
 
 

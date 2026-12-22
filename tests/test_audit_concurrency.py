@@ -8,10 +8,10 @@ cursor event, or a forced switch between two bytecodes of the code under test), 
 sleeping and hoping.
 
 Each race has two tests. A plain one runs the one-at-a-time path, so a broken fixture or model
-change fails it outright. The racing one is `xfail(strict=True, raises=AssertionError)` and holds
-exactly one `assert`, the bug's; everything else that can go wrong in it (setup, a thread that
-never arrives, a deadlock) raises `HarnessError` or the error itself, which is not an
-AssertionError, so the run fails instead of reading as "race confirmed".
+change fails it outright. The racing one, a strict xfail until its bug was fixed, holds exactly one
+`assert`, the bug's; everything else that can go wrong in it (setup, a thread that never arrives, a
+deadlock) raises `HarnessError` or the error itself, which is not an AssertionError, so it does not
+read as the race coming back.
 
 Databases are private SQLite files in `tmp_path`, built with the app's own engine arguments,
 pragmas and session settings, so two sessions are two real connections (an in-memory database
@@ -27,6 +27,7 @@ from collections import defaultdict, deque
 import httpx
 import pytest
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
 from app import config, database, image3d, integrity, ingest, ranking, service, submissions
@@ -50,12 +51,7 @@ PAUSE_S = 3
 
 
 class HarnessError(Exception):
-    """The test's own machinery failed. Never a finding, and never absorbed by a race's xfail."""
-
-
-def race(reason: str):
-    """Strict xfail that only an AssertionError (the bug assertion) satisfies."""
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
+    """The test's own machinery failed. Never a finding."""
 
 
 @pytest.fixture(autouse=True)
@@ -394,10 +390,6 @@ def test_two_votes_one_request_after_the_other_both_count(file_db):
     assert _bookkeeping(factory, outs, gens) == _expected_after_two_wins()
 
 
-@race(
-    "service.apply_vote increments n_comparisons/n_games and moves Elo by read-modify-"
-    "write in Python: two concurrent votes sharing an output keep only one of the two updates"
-)
 def test_two_concurrent_votes_on_one_output_both_count(file_db):
     engine, factory = file_db
     with factory() as db:
@@ -416,6 +408,81 @@ def test_two_concurrent_votes_on_one_output_both_count(file_db):
     if second.error is not None:  # not the finding: both votes must be stored either way
         raise RuntimeError(f"second vote failed: {second.error}")
     assert _bookkeeping(factory, r_outs, r_gens) == _expected_after_two_wins()
+
+
+def _second_vote_shares_only_the_generator(db):
+    """Two stored votes that share generator W but no output: W's two outputs beat X's and Y's."""
+    outs, gens, votes = _vote_fixture(db, "gen")
+    first = db.get(ModelOutput, outs[0])
+    twin = ModelOutput(task_id=first.task_id, generator_id=gens[0], asset_path="twin.glb")
+    db.add(twin)
+    db.flush()
+    db.get(Comparison, db.get(Vote, votes[1]).comparison_id).output_a_id = twin.id
+    return outs + [twin.id], gens, votes
+
+
+def test_two_concurrent_votes_on_one_generator_keep_both_elo_steps(file_db):
+    """The rating is shared by every output of a generator, so no output's counter guards it."""
+    engine, factory = file_db
+    with factory() as db:
+        outs, gens, votes = _second_vote_shares_only_the_generator(db)
+        db.commit()
+    a = factory()
+    _apply(a, votes[0])
+    a_committed = threading.Event()
+    second = SecondRequest(
+        engine, factory, "model_output", lambda b: _apply(b, votes[1]), after=a_committed
+    )
+    with second:
+        a.commit()
+        a.close()
+        a_committed.set()
+    if second.error is not None:
+        raise HarnessError(f"second vote failed: {second.error}")
+    _counts, ratings = _expected_after_two_wins()
+    assert _bookkeeping(factory, outs, gens) == ([1, 1, 1, 1], ratings)
+
+
+def test_a_vote_does_not_trust_rows_its_session_read_before_another_vote(file_db):
+    """`expire_on_commit=False` keeps a session's rows as first read, across its own commits."""
+    _engine, factory = file_db
+    with factory() as db:
+        outs, gens, votes = _vote_fixture(db, "stale")
+    with factory() as b:
+        held = [b.get(ModelOutput, outs[0]), *b.scalars(select(Rating))]
+        b.commit()
+        with factory() as a:
+            _apply(a, votes[0])
+            a.commit()
+        if (held[0].n_comparisons, held[1].n_games) != (0, 0):
+            raise HarnessError("the session re-read its rows; it is not stale")
+        _apply(b, votes[1])
+        b.commit()
+    assert _bookkeeping(factory, outs, gens) == _expected_after_two_wins()
+
+
+def test_a_vote_locks_its_generators_and_ratings_in_id_order(file_db):
+    """SQLite drops FOR UPDATE, so its races above cannot show that Postgres gets row locks: this
+    compiles the statements a vote runs for Postgres. The pair is voted on with the higher
+    generator id first, and still locks the lower one first."""
+    engine, factory = file_db
+    with factory() as db:
+        _outs, _gens, votes = _vote_fixture(db, "locks")
+        comp = db.get(Comparison, db.get(Vote, votes[0]).comparison_id)
+        comp.output_a_id, comp.output_b_id = comp.output_b_id, comp.output_a_id
+        db.commit()
+    ran = []
+
+    @event.listens_for(engine, "before_execute")
+    def _record(conn, clauseelement, multiparams, params, execution_options):  # noqa: ANN001
+        if getattr(clauseelement, "is_select", False):
+            ran.append(" ".join(str(clauseelement.compile(dialect=postgresql.dialect())).split()))
+
+    with factory() as db:
+        _apply(db, votes[0])
+        db.commit()
+    locking = [s[s.index("ORDER BY") :] for s in ran if "FOR " in s]
+    assert locking == ["ORDER BY generator.id FOR NO KEY UPDATE", "ORDER BY rating.id FOR UPDATE"]
 
 
 # --------------------------------------------------------------------- in-process rate limiter

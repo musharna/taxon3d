@@ -10,6 +10,34 @@ design spec (internal).
 
 ### Fixed
 
+- **The deploy runbook's import commands import.** `deploy/README.md` ran
+  `python -m scripts.import_public` three times without `--apply`, and the
+  importer is a dry run without it, so each one printed a plan and exited 2
+  having loaded no rows and uploaded no blobs. The commands now pass `--apply`,
+  and the runbook says what leaving it out does. The README's "Tests" section
+  no longer states a test count: it said ~2,700 for a suite of over 10,000.
+- **`POST /api/generators` stores `is_anonymous`, and the JSON upserts refuse an empty
+  slug.** The field was accepted but dropped, so every generator was created with
+  `is_anonymous=true` whatever the request said. It is now written when the generator is
+  created; a later upsert leaves it alone, as it does `kind` and `description`.
+  `POST /api/categories` and `POST /api/generators` created a row for `slug: ""`, which
+  `?category=` can never select because it reads an empty value as "all". They now answer
+  422, as the admin forms already did.
+- **Concurrent votes no longer overwrite each other, and bad values are refused
+  where they enter.** Two votes at once that shared an output or a generator
+  each added to counts and Elo they had read before the other committed, so
+  one vote's update was lost, and on Postgres a generator's first votes could
+  create its rating twice; the database now does the counting and Elo moves
+  under a row lock. A request body holding `NaN`, `Infinity` or a lone
+  surrogate got a 500, because the 422 echoed the value back; 422 bodies no
+  longer carry `input`, and still name the field and the reason.
+  `BIO3D_VOTE_RATE_WINDOW` at or below 0, `BIO3D_GOLD_RATE` outside 0 to 1,
+  and `nan` or `inf` for any numeric setting now stop startup with the
+  variable's name: a negative window had turned vote limiting off and a `nan`
+  one blocked a voter for good. `mesh_convert.to_glb` raises
+  `MeshConvertError` when `max_faces` is too small to keep a face, instead of
+  returning a GLB with no mesh. Cutting a very long name to fit a share card
+  measures it about a dozen times rather than once per character dropped.
 - **Approved community submissions reach the arena and are moderated cleanly.**
   Approval created a submission's generator without classifying its paradigm,
   so the approved output sat off the vote roster and was never served; the
