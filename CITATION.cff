@@ -26,8 +26,8 @@ identifiers:
 abstract: >-
   Taxon3D evaluates generative 3D models on biological subjects rather than
   generic objects. Voters compare two anonymised 3D outputs of the same organism
-  side by side against CC-licensed reference photographs of the real organism, so
-  the judgement is biological fidelity rather than visual appeal. An optional
+  side by side against CC-licensed reference photographs of the real organism and
+  pick the one closer to it, as a single overall choice. An optional
   four-up ballot is also available; a pick-best-of-four is recorded as three
   pairwise comparisons, so the statistics are pairwise either way.
   Rankings use

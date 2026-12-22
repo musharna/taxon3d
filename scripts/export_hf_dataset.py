@@ -562,12 +562,12 @@ Live arena: https://taxon3d.org
 | file | rows | what it is |
 | --- | --- | --- |
 | `meshes/<output_id>.glb` | {n_meshes} | Original, uncompressed meshes |
-| `admissibility.jsonl` | {n_admissibility} | **The headline.** One row per (output, predicate) |
+| `admissibility.jsonl` | {n_admissibility} | **The headline.** One row per (output, predicate), for shipped outputs only, so every row is a pass |
 | `completeness.jsonl` | {n_completeness} | Per-organ checklist behind the completeness predicate |
 | `outputs.jsonl` | {n_outputs} | Taxon, kingdom, paradigm, generator, licence, attribution, **surface topology** |
-| `votes.jsonl` | {n_votes} | Resolved human pairwise comparisons where BOTH meshes ship |
+| `votes.jsonl` | {n_votes} | Resolved human comparisons where BOTH meshes ship. Includes internal votes the leaderboard does not count; for those it does, use `preferences.jsonl` |
 | `preferences.jsonl` | {n_preferences} | **Every vote the leaderboard counts**, by metadata; withheld sides flagged via `a_mesh_available` / `b_mesh_available` |
-| `judge_ratings.jsonl` | {n_judge_ratings} | VLM-judge Bradley-Terry ratings per generator |
+| `judge_ratings.jsonl` | {n_judge_ratings} | Bradley-Terry ratings from a VLM judge (see `judge_model`). A row with `n_games` 0 is the 1000 default, not a rating. The judge agreed only weakly with human votes (κ 0.23 on 39 pairs) |
 
 ## Surface topology: open sheets vs closed solids
 
