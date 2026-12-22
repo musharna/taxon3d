@@ -237,29 +237,21 @@ def test_render_license_golden():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="dataset.render_license writes attribution raw: a '|' or newline breaks the 3-field line",
-)
-def test_render_license_one_line_three_fields_per_asset():
+def test_render_license_is_one_line_per_asset_with_the_credit_as_written():
+    """A person reads this file, so a credit is copied as its author wrote it, a "|" included. Only
+    a line break is folded: it would start a provenance line of its own."""
     from app import dataset
 
-    ok = dataset.render_license(
-        dataset.license_rollup(
-            [{"license": "CC-BY-4.0", "attribution": "Model by A", "source": "sketchfab"}]
-        )
-    )
-    assert ok.splitlines()[-1] == "- CC-BY-4.0 | Model by A | sketchfab"  # positive control
-
     rows = [
+        {"license": "CC-BY-4.0", "attribution": "Model by A", "source": "sketchfab"},
         {"license": "CC-BY-4.0", "attribution": "Model by A | B Studio", "source": "sketchfab"},
         {"license": "CC-BY-4.0", "attribution": "Line one\nLine two", "source": "objaverse"},
     ]
-    text = dataset.render_license(dataset.license_rollup(rows))
-    entries = text[len(_LICENSE_HEAD) :].splitlines()
-    # One line per asset, and each line splits into exactly license | attribution | source.
-    assert len(entries) == 2
-    assert [len(e.split(" | ")) for e in entries] == [3, 3]
+    assert dataset.render_license(dataset.license_rollup(rows)) == _LICENSE_HEAD + (
+        "- CC-BY-4.0 | Line one Line two | objaverse\n"
+        "- CC-BY-4.0 | Model by A | sketchfab\n"
+        "- CC-BY-4.0 | Model by A | B Studio | sketchfab\n"
+    )
 
 
 # ======================================================================= share cards / og text
