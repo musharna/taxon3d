@@ -10,6 +10,10 @@ design spec (internal).
 
 ### Fixed
 
+- **A board for a category that does not exist is a 404.** `/api/leaderboard?category=typo`
+  answered with the all-categories ranking labelled `typo`. The leaderboard, AI-judge and
+  significance pages and their JSON now refuse an unknown category, as they already did an unknown
+  modality. Voting links are unchanged: a stale category there still serves a ballot.
 - **The Python client no longer renames what it updates.** `upsert_category(slug)` and
   `upsert_generator(slug)` without a `name` sent the slug as the name, so an update replaced the
   stored display name with the slug. The stored name is now kept. A row created without a name is
