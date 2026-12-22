@@ -26,6 +26,7 @@ from app.web_common import (
     _effective_category_ids,
     _hero_stats,
     _kingdom_is_live,
+    _board_category_id,
     _resolve_category_id,
     _roadmap_or_none,
     require_internal_pages,
@@ -162,12 +163,21 @@ def test_resolve_category_unset_or_all_is_no_restriction_without_a_query(slug):
 def test_resolve_category_known_and_unknown(db_session):
     cat = _category(db_session, f"cat-{_uid()}")
     assert _resolve_category_id(db_session, cat.slug) == cat.id
-    # Documented rule (see tests/test_verified_leaderboard_rows.py): a slug no category has
-    # does not narrow the board.
+    # A slug no category has does not narrow the ballot pool. The results pages refuse it instead:
+    # see test_board_category_refuses_only_a_slug_no_category_has.
     assert _resolve_category_id(db_session, f"nope-{_uid()}") is None
     # Slugs are matched exactly: case and surrounding space are not folded.
     assert _resolve_category_id(db_session, cat.slug.upper()) is None
     assert _resolve_category_id(db_session, f" {cat.slug} ") is None
+
+
+def test_board_category_refuses_only_a_slug_no_category_has(db_session):
+    cat = _category(db_session, f"cat-{_uid()}")
+    assert _board_category_id(db_session, cat.slug) == cat.id
+    assert [_board_category_id(db_session, every) for every in ("all", "", None)] == [None] * 3
+    with pytest.raises(HTTPException) as refused:
+        _board_category_id(db_session, f"nope-{_uid()}")
+    assert (refused.value.status_code, refused.value.detail) == (404, "Unknown category")
 
 
 @settings(

@@ -89,6 +89,18 @@ def _resolve_category_id(db: Session, category_slug: str | None) -> int | None:
     return cat.id if cat else None
 
 
+def _board_category_id(db: Session, category_slug: str | None) -> int | None:
+    """The category a RESULTS surface is scoped to; None means every category.
+
+    A slug no category has is a 404, as an unknown modality is. _resolve_category_id reads it as
+    "no narrowing", which is right for picking a ballot (any vote counts where it was cast) and
+    wrong for a board: the all-categories ranking came back labelled with the slug asked for."""
+    category_id = _resolve_category_id(db, category_slug)
+    if category_id is None and category_slug and category_slug != "all":
+        raise HTTPException(status_code=404, detail="Unknown category")
+    return category_id
+
+
 def _effective_category_ids(k_ids: set[int] | None, category_id: int | None) -> set[int] | None:
     """Intersect an explicit `?category=` selector with the active kingdom's category set (a
     chosen category is always within a kingdom in normal use — /api/meta only ever offers

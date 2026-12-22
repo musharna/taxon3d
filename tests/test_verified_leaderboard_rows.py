@@ -235,8 +235,9 @@ def test_a_category_board_holds_only_that_categorys_votes_and_generators(db):
 
 
 def test_an_unknown_category_is_the_all_categories_board(db):
-    """The same rule as `web_common._resolve_category_id`, which the default board uses: a slug
-    no category has does not narrow the board, and it does not empty it either."""
+    """The same rule as `web_common._resolve_category_id`: a slug no category has does not narrow
+    the rows, and it does not empty them either. No page serves this: each results route refuses
+    such a slug first (`web_common._board_category_id`)."""
     c = _corpus(db)
     assert _board(db, "overall", "no-such-category") == _both_pairs(c)
     # A slug that exists does narrow it.

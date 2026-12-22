@@ -336,7 +336,8 @@ gene/parameter vector or prompt.
 - `GET /api/meta` — categories + criteria (drives the selectors).
 - `GET /api/next?criterion=<slug>&category=<slug>` — anonymized pair, scoped.
 - `POST /api/vote?criterion=&category=` — record + next (keeps the filter).
-- `GET /api/leaderboard?criterion=<slug>&category=<slug>` — sliced rankings.
+- `GET /api/leaderboard?criterion=<slug>&category=<slug>` — sliced rankings; 404 for a
+  category that does not exist.
 - `GET /api/export.json` — full reproducible dataset (votes + provenance,
   generators revealed for offline analysis).
 - `GET /api/significance?criterion=&category=` — pairwise P(A ranks above B)

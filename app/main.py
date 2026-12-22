@@ -72,6 +72,7 @@ from .routes import vote as vote_routes
 from .web_common import (
     APP_DIR,
     _abs_url,
+    _board_category_id,
     _effective_category_ids,
     _kingdom_is_live,
     _resolve_category_id,
@@ -1020,7 +1021,7 @@ def leaderboard(
         return roadmap
     kingdom = request.state.kingdom
     k_ids = kingdoms.category_ids_for_kingdom(db, kingdom)
-    category_id_sel = _resolve_category_id(db, category)
+    category_id_sel = _board_category_id(db, category)
     cat_ids = _effective_category_ids(k_ids, category_id_sel) if k_ids is not None else None
     # `all_rows` is the UNIVERSE for this scope (every paradigm). It is NEVER displayed as one
     # merged board — the cross-paradigm ranking is gone (paradigms are disconnected match pools,
@@ -1251,7 +1252,7 @@ def leaderboard_judge(
         raise HTTPException(status_code=404, detail="Unknown modality")
     kingdom = request.state.kingdom
     k_ids = kingdoms.category_ids_for_kingdom(db, kingdom)
-    category_id_sel = _resolve_category_id(db, category)
+    category_id_sel = _board_category_id(db, category)
     cat_ids = _effective_category_ids(k_ids, category_id_sel) if k_ids is not None else None
     judge_rows = (
         _kingdom_judge_leaderboard_rows(db, criterion, "multi4", kingdom, cat_ids, category_id_sel)
@@ -1368,13 +1369,14 @@ def api_leaderboard(
       rank-1 rows as there are modalities. There is no merged rank anywhere in the response.
 
     `verified` is a SCOPE modifier (which votes count), never a board of its own: it swaps the row
-    source and is then grouped/ranked identically.
+    source and is then grouped/ranked identically. An unknown `?category=` 404s, as on the page.
     """
     paradigm = paradigm or None  # "" (unset filter) and None both mean "no filter"
     if paradigm is not None and (
         paradigm in config.APP_HIDDEN_PARADIGMS or not paradigms.is_valid_paradigm(paradigm)
     ):
         raise HTTPException(status_code=404, detail="Unknown modality")
+    _board_category_id(db, category)  # 404s on an unknown slug; both row sources take the slug
 
     if verified:
         all_rows = service.verified_leaderboard_rows(db, criterion, category)
@@ -2075,7 +2077,7 @@ def significance_page(
     roadmap = _roadmap_or_none(request, db)
     if roadmap is not None:
         return roadmap
-    category_id = _resolve_category_id(db, category)
+    category_id = _board_category_id(db, category)
     k_ids = kingdoms.category_ids_for_kingdom(db, request.state.kingdom)
     # Rated-only by default: a never-voted generator has no significance signal and floods the
     # forest plot + P(A>B) matrix. `?show_all=true` includes them.

@@ -25,7 +25,7 @@ import anthropic
 import httpx
 import pytest
 import trimesh
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
 import app.database as database
@@ -128,11 +128,6 @@ def test_rebuilding_the_attempt_table_twice_keeps_every_row_once(legacy_engine):
     assert _commission_tables(legacy_engine) == ["commission_attempt"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="database.py:196 rebuild is not atomic on SQLite: a crash after the RENAME leaves every "
-    "legacy row in commission_attempt_stale, and the next boot creates an empty table and stops",
-)
 def test_a_rebuild_killed_after_the_rename_loses_no_rows_on_the_next_boot(
     legacy_engine, monkeypatch
 ):
@@ -149,8 +144,11 @@ def test_a_rebuild_killed_after_the_rename_loses_no_rows_on_the_next_boot(
         with pytest.raises(RuntimeError, match="process killed mid-rebuild"):
             ensure_schema(legacy_engine)
 
-    # Positive control: the crash really happened inside the rebuild, after the rename.
-    assert "commission_attempt_stale" in _commission_tables(legacy_engine)
+    # Positive control: the crash hit a real rebuild (the table is still the legacy one, which has
+    # no `protocol`), and the RENAME before it was rolled back rather than left on disk.
+    assert _commission_tables(legacy_engine) == ["commission_attempt"]
+    columns = {c["name"] for c in inspect(legacy_engine).get_columns("commission_attempt")}
+    assert "model_id" in columns and "protocol" not in columns
 
     ensure_schema(legacy_engine)  # the restart
 

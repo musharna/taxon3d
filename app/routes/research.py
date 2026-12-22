@@ -15,7 +15,7 @@ from ..database import get_db
 from ..models import Task
 from ..schemas import CategoryIn, GeneratorIn, TaskIn
 from ..web_common import (
-    _resolve_category_id,
+    _board_category_id,
     _roadmap_or_none,
     require_internal_pages,
     storage,
@@ -117,7 +117,7 @@ def api_fidelity(db: Session = Depends(get_db)):
 def api_significance(
     db: Session = Depends(get_db), criterion: str = "overall", category: str = "all"
 ):
-    return service.compute_significance(db, criterion, _resolve_category_id(db, category))
+    return service.compute_significance(db, criterion, _board_category_id(db, category))
 
 
 @router.get("/api/bias", dependencies=[Depends(require_internal_pages)])

@@ -10,10 +10,8 @@ Nothing here leaves the process: every HTTP call goes to the in-process ASGI app
 `fastapi.testclient.TestClient` (the client under test gets a TestClient as its transport), and
 no route exercised here reaches a subprocess, Blender, a GPU or a paid API.
 
-Each `xfail(strict=True)` test reproduces a real bug and names it in its reason. Their positive
-controls raise `ControlFailed`, which is NOT an AssertionError, and the xfail marks pass
-`raises=AssertionError`, so a broken control turns the test red instead of hiding inside the
-expected failure.
+A test that once reproduced a bug keeps its positive control, which raises `ControlFailed`: a
+broken setup then reads as that, not as the bug coming back.
 """
 
 from __future__ import annotations
@@ -44,10 +42,6 @@ class ControlFailed(Exception):
 def control(cond: bool, msg: str) -> None:
     if not cond:
         raise ControlFailed(msg)
-
-
-def bug(reason: str):
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -345,10 +339,6 @@ def test_client_round_trip_matches_routes(api_client, http, glb_bytes, tmp_path)
     assert set(meta) == {"categories", "criteria"}
 
 
-@bug(
-    "Taxon3DClient.upsert_category(slug) documents name as optional but sends name=slug, "
-    "which renames an existing category's display name to its slug"
-)
 def test_client_upsert_category_without_name_keeps_existing_name(api_client):
     slug = f"{PREFIX}-keep-cat"
     control(api_client.upsert_category(slug, "Pretty Name")["name"] == "Pretty Name", "create")
@@ -360,10 +350,6 @@ def test_client_upsert_category_without_name_keeps_existing_name(api_client):
     assert again["name"] == "Pretty Name"
 
 
-@bug(
-    "Taxon3DClient.upsert_generator(slug) documents name as optional but sends name=slug, "
-    "which renames an existing generator's display name to its slug"
-)
 def test_client_upsert_generator_without_name_keeps_existing_name(api_client):
     slug = f"{PREFIX}-keep-gen"
     control(api_client.upsert_generator(slug, "Pretty Gen")["name"] == "Pretty Gen", "create")
@@ -408,10 +394,6 @@ def test_leaderboard_response_shape(http):
     assert bogus["boards"] == [] and bogus["rows"] == []
 
 
-@bug(
-    "GET /api/leaderboard?category=<unknown slug> silently serves the GLOBAL board labelled as "
-    "that category (web_common._resolve_category_id maps unknown -> None == all)"
-)
 def test_leaderboard_unknown_category_is_not_global(http):
     everything = http.get("/api/leaderboard?category=all").json()
     control(len(everything["rows"]) > 0, "seeded global board is empty")
@@ -422,7 +404,44 @@ def test_leaderboard_unknown_category_is_not_global(http):
     control(empty["rows"] == [] and empty["category"] == empty_slug, f"{empty}")
 
     r = http.get("/api/leaderboard?category=no-such-category")
-    assert r.status_code == 404 or r.json()["rows"] == []
+    assert (r.status_code, r.json()) == (404, {"detail": "Unknown category"})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/leaderboard?",
+        "/api/leaderboard?verified=true&",
+        "/leaderboard?",
+        "/leaderboard?verified=true&",
+        "/leaderboard/text_native?",
+        "/leaderboard/judge?",
+        "/leaderboard/judge?fragment=1&",
+        "/significance?",
+        "/api/significance?",
+    ],
+)
+def test_every_results_surface_404s_on_an_unknown_category(http, monkeypatch, url):
+    monkeypatch.setattr(config, "INTERNAL_PAGES_ENABLED", True)
+    slug = f"{PREFIX}-results-cat"
+    http.post("/api/categories", json={"slug": slug, "name": "Results"}, headers=ADMIN)
+
+    # Positive control: a real category, every category, and an unset filter all answer.
+    assert [http.get(f"{url}category={c}").status_code for c in (slug, "all", "")] == [200] * 3
+
+    # Slugs are matched exactly, so a miscased one is unknown too.
+    for unknown in ("no-such-category", slug.upper()):
+        r = http.get(f"{url}category={unknown}")
+        assert (r.status_code, r.json()) == (404, {"detail": "Unknown category"})
+
+
+def test_voting_still_serves_a_ballot_for_an_unknown_category(http):
+    """A vote counts for the outputs it compared, whatever slug the link carried, so a stale link
+    to the arena still gets a ballot."""
+    known = http.get("/api/next?set=pair&category=all")
+    stale = http.get("/api/next?set=pair&category=no-such-category")
+    assert (known.status_code, stale.status_code) == (200, 200)
+    assert set(stale.json()) == set(known.json())
 
 
 # ======================================================== /api/meta, /api/vote schema, misc
