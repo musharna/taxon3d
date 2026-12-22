@@ -274,6 +274,20 @@ def test_hub_firm_pill_does_not_contradict_the_board_it_links_to():
     assert ">all firm<" not in card  # ...and NOT the old any()-driven blanket claim
 
 
+def test_hub_names_no_leaders_on_a_board_without_a_firm_rank(monkeypatch):
+    """Two production boards listed a top three of models that all had the same score and fewer
+    than 30 votes each. A card with no firm model says so instead of naming leaders."""
+    cards = _cards()
+    monkeypatch.setattr(service, "modality_hub_cards", lambda *_a, **_kw: cards)
+    html = client.get("/leaderboard").text
+    text_card = html.split('href="/leaderboard/text_native')[1].split("View board")[0]
+    assert "Too few votes to rank yet" in text_card
+    assert "lb-hub-rank" not in text_card
+    assert "1 model with votes" in " ".join(text_card.split())
+    image_card = html.split('href="/leaderboard/image_recon')[1].split("View board")[0]
+    assert "lb-hub-rank" in image_card and "Too few votes" not in image_card
+
+
 def test_hub_has_no_cross_paradigm_overall_ranking():
     html = client.get("/leaderboard").text
     assert "overall=true" not in html  # the Overall tab/board is gone
@@ -312,7 +326,7 @@ def _fake_verified_rows(*_a, **_kw) -> list[dict]:
             "bt_score": bt,
             "bt_lower": bt - 5.0,
             "bt_upper": bt + 5.0,
-            "n_games": 12,
+            "n_games": 40,  # firm: a card names leaders only once a rank is firm
         }
 
     return service.finalize_rows(

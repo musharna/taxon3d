@@ -37,7 +37,11 @@
         >
       </h3>
       <p class="lb-hub-what subtle">{{ c.what }}</p>
-      {% if c.rated_count %}
+      {# No model has enough votes for a firm rank, so naming a top three would present a tie or
+         noise as a ranking. The board itself still lists every model and its vote count. #}
+      {% if c.rated_count and not c.firm_count %}
+      <p class="lb-hub-empty subtle">Too few votes to rank yet</p>
+      {% elif c.rated_count %}
       <ol class="lb-hub-top">
         {# r.rank is the CI-grouped rank over this modality's RATED set (service.modality_hub_cards
            re-ranks it): it starts at 1 even when an unrated entrant carries a higher prior BT, and
@@ -50,11 +54,13 @@
         </li>
         {% endfor %}
       </ol>
+      {% endif %}
+      {% if c.rated_count %}
       {# Population line must AGREE with the board this card links to: it reports how many of the
          ranked models are firm ("1 of 13 firm"), never a bare "firm" pill sitting on top of a
          board whose rows are still counting down to it. #}
       <p class="lb-hub-pop subtle">
-        {{ c.rated_count }} model{{ 's' if c.rated_count != 1 else '' }} ranked ·
+        {{ c.rated_count }} model{{ 's' if c.rated_count != 1 else '' }} {{ 'ranked' if c.firm_count else 'with votes' }} ·
         {% if c.firm %}<span class="lb-hub-firm">all firm</span>{% else %}<span class="cov-badge cov-prov" title="A rank is firm once it is backed by {{ firm_vote_threshold }}+ votes; the rest are still being evaluated">{{ c.firm_count }} of {{ c.rated_count }} firm</span>{% endif %}
       </p>
       {# The line above says where the board STANDS; this one says what moves it. Without it

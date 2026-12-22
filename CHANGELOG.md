@@ -10,6 +10,13 @@ design spec (internal).
 
 ### Fixed
 
+- **Public descriptions match what the arena does.** The README, methodology, home and organism
+  pages said every model got the same single input under identical conditions; inputs differ by
+  method, and the pages now say how. They also say what a vote measures (one overall choice),
+  that most votes are paid, and that only outputs that pass the admissibility gate are voted on.
+  The leaderboard hub no longer names a top three on a board where no model has a firm rank, and
+  the README's leaderboard screenshot, which did, is gone. The dataset card says which votes
+  `votes.jsonl` holds and that `admissibility.jsonl` contains passes only.
 - **A board for a category that does not exist is a 404.** `/api/leaderboard?category=typo`
   answered with the all-categories ranking labelled `typo`. The leaderboard, AI-judge and
   significance pages and their JSON now refuse an unknown category, as they already did an unknown

@@ -36,8 +36,13 @@ where "looks plausible" is close enough. A maize plant, a lion's mane mushroom a
 a monarch butterfly are harder targets: self-similar branching structure, thin
 surfaces, heavy self-occlusion, and a correctness criterion that is anatomical
 rather than aesthetic. Every comparison is shown alongside CC-licensed reference
-photographs of the real organism, so the question put to the voter is biological
-fidelity, not taste.
+photographs of the real organism, and voters are asked which output is closer to it.
+
+**What the votes measure.** Each vote is one overall choice, so it can reflect visual
+appeal as well as anatomy. Most votes are paid: 95% of the 1,172 in the published dataset
+come from two Prolific cohorts in August 2026. Outputs must pass an admissibility gate
+before anyone votes on them, so a rank compares a model's passing outputs and says nothing
+about how often it fails.
 
 |               |                                                                                                           |
 | ------------- | --------------------------------------------------------------------------------------------------------- |
@@ -67,13 +72,13 @@ which is not the same as the set the arena currently serves for voting.
    fidelity is judged against the subject rather than against the other model.
 3. **Vote** — A, B, tie, or both-bad (`←` `→` `t` `x`).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/leaderboard-dark.png">
-  <img alt="The leaderboard hub: one card per generation method (image-to-3D, LLM procedural, text-to-3D, agentic), each listing its top three models with Bradley–Terry scores and how many of its models are firm" src="docs/images/leaderboard-light.png">
-</picture>
+Models are compared only within one method, because the inputs differ: image→3D models get
+one or more photos, text→3D models get a written description, and LLMs get a coding prompt
+that names the species and its required parts.
 
-<sub>Screenshot taken 2026-08-03 (old "Bio 3D" branding, 337 votes at the time). This is the hub
-page; the confidence-interval whiskers are on each method's own board.</sub>
+The [leaderboard](https://taxon3d.org/leaderboard) has one board per generation method. The
+image→3D and text→3D boards hold most of the votes. As of 2026-12-07 no model on the LLM
+procedural or agentic boards had the 30 votes that make a rank firm, so read those two as unranked.
 
 ### What keeps the numbers honest
 
