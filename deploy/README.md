@@ -105,11 +105,14 @@ explicitly, to a throwaway build file:
 
 ```bash
 export BIO3D_DATABASE_URL="sqlite:///$PWD/build.db"   # NOT study, NOT preview, NOT the example's value
-python -m scripts.import_public --bundle public_bundle/v1
+python -m scripts.import_public --bundle public_bundle/v1 --apply
 ```
 
 That build file is what gets uploaded to production — see "Rebuilding the production database
 from a bundle" below for the rest of the sequence.
+
+Without `--apply` the importer is a dry run: it prints the database it would write to and what it
+would do table by table, then exits 2 having imported nothing.
 
 Import verifies bundle checksums and fails loud on mismatch — do not proceed on a
 partial or corrupted transfer. It also refuses to run against local storage unless you pass
@@ -121,7 +124,7 @@ transport faults — so a broken transfer is re-run, never restarted. Re-run the
 with:
 
 ```bash
-python -m scripts.import_public --bundle public_bundle/v1 --assets-only
+python -m scripts.import_public --bundle public_bundle/v1 --assets-only --apply
 ```
 
 This matters more than it sounds. A release bundle is multiple GB over whatever link the
@@ -359,7 +362,7 @@ upload it rather than importing across the network:
 
 ```bash
 export BIO3D_DATABASE_URL="sqlite:///$PWD/build.db"   # NOT study, NOT preview
-python -m scripts.import_public --bundle public_bundle/vN   # rows in; blobs already in R2 are skipped
+python -m scripts.import_public --bundle public_bundle/vN --apply   # rows in; blobs already in R2 are skipped
 python -c "import sqlite3; c=sqlite3.connect('build.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.execute('VACUUM INTO ?', ('arena.db',))"
 ```
 

@@ -32,7 +32,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
-from app import config, image3d, ingest, integrity, service, submissions
+from app import config, image3d, ingest, integrity, submissions
 from app.database import SessionLocal, init_db
 from app.main import SESSION_COOKIE, app
 from app.models import (
@@ -445,15 +445,7 @@ def test_kvote_with_an_output_not_on_the_ballot_leaves_it_unresolved():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the double count is fixed (api_kvote claims the ballot with a conditional UPDATE, "
-    "and n == hits == 3 here); what still fails is the harness: request 2 runs INSIDE request "
-    "1's open write transaction, so it waits out the SQLite busy timeout and answers 503, not "
-    "409. Two real requests cannot interleave that way; passing it would mean committing the "
-    "claim apart from the expansion, which can burn a ballot with no relations recorded",
-)
-def test_concurrent_kvotes_on_one_ballot_record_it_once(monkeypatch):
+def test_concurrent_kvotes_on_one_ballot_record_it_once():
     sid = uuid.uuid4().hex
     with SessionLocal() as db:
         ballot, outs = _kballot(db, sid)
@@ -467,22 +459,23 @@ def test_concurrent_kvotes_on_one_ballot_record_it_once(monkeypatch):
     with SessionLocal() as db:
         assert db.query(Comparison).filter_by(ballot_id=cid).count() == 3
 
-    real = service.resolve_kballot
     inner: dict = {}
 
-    def interleaved(db, ballot, best_output_id, session_id):
-        if ballot.id == bid and not inner:
-            # Request 1 passed `if ballot.resolved` and has not written yet; request 2 (a
-            # double-tap, a retried fetch) runs to completion now. Claim the hook first so
-            # request 2's own call goes straight through.
+    def interleaved(loaded, _context):
+        if loaded.id == bid and not inner:
+            # Request 1 has read the ballot unresolved and has not written yet, so it holds no
+            # write lock; request 2 (a double-tap, a retried fetch) runs to completion now.
+            # Claim the hook first so request 2's own load goes straight through.
             inner["started"] = True
             inner["resp"] = _client(sid).post(
                 "/api/kvote", json={"ballot_id": bid, "best_output_id": best}
             )
-        return real(db, ballot, best_output_id, session_id)
 
-    monkeypatch.setattr(service, "resolve_kballot", interleaved)
-    outer = _client(sid).post("/api/kvote", json={"ballot_id": bid, "best_output_id": best})
+    event.listen(KBallot, "load", interleaved)
+    try:
+        outer = _client(sid).post("/api/kvote", json={"ballot_id": bid, "best_output_id": best})
+    finally:
+        event.remove(KBallot, "load", interleaved)
     codes = sorted([outer.status_code, inner["resp"].status_code])
     with SessionLocal() as db:
         n = db.query(Comparison).filter_by(ballot_id=bid).count()

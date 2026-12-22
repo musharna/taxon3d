@@ -10,6 +10,12 @@ design spec (internal).
 
 ### Fixed
 
+- **The deploy runbook's import commands import.** `deploy/README.md` ran
+  `python -m scripts.import_public` three times without `--apply`, and the
+  importer is a dry run without it, so each one printed a plan and exited 2
+  having loaded no rows and uploaded no blobs. The commands now pass `--apply`,
+  and the runbook says what leaving it out does. The README's "Tests" section
+  no longer states a test count: it said ~2,700 for a suite of over 10,000.
 - **`POST /api/generators` stores `is_anonymous`, and the JSON upserts refuse an empty
   slug.** The field was accepted but dropped, so every generator was created with
   `is_anonymous=true` whatever the request said. It is now written when the generator is
