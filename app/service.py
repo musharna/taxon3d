@@ -74,17 +74,34 @@ def apply_vote(db: Session, vote: Vote) -> None:
 
     Elo is updated on the global (category-agnostic) scope for the comparison's
     criterion. 'bad' votes are recorded but do not move Elo.
+
+    Safe against a concurrent vote sharing an output or a generator. Everything here depends on
+    the row's current value, so nothing is computed from a value read before this transaction
+    holds the write: the counters are incremented by the database itself, and Elo, which needs
+    both ratings at once, is read back under a lock and only then moved. SQLite has no row locks
+    and ignores FOR UPDATE; there the counter UPDATE, flushed first, takes the database's one
+    write lock, and every read after it sees what the other vote committed.
     """
     comparison = db.get(Comparison, vote.comparison_id)
     out_a = db.get(ModelOutput, comparison.output_a_id)
     out_b = db.get(ModelOutput, comparison.output_b_id)
-    out_a.n_comparisons += 1
-    out_b.n_comparisons += 1
+    out_a.n_comparisons = ModelOutput.n_comparisons + 1
+    out_b.n_comparisons = ModelOutput.n_comparisons + 1
+    db.flush()
 
     if vote.winner == "bad":
         return
 
     score_a = {"a": 1.0, "b": 0.0, "tie": 0.5}[vote.winner]
+    # The generators' rows, not only the ratings': a generator's first vote creates its rating, and
+    # two votes creating it at once would leave two rows (uq_rating_scope does not cover a NULL
+    # category). Always in id order, so two votes on one pair cannot deadlock.
+    db.execute(
+        select(Generator.id)
+        .where(Generator.id.in_((out_a.generator_id, out_b.generator_id)))
+        .order_by(Generator.id)
+        .with_for_update(key_share=True)
+    ).all()
     ra = get_or_create_rating(db, out_a.generator_id, comparison.criterion_id)
     if out_a.generator_id == out_b.generator_id:
         # Both outputs came from ONE generator (calibration pairs span every output pair on a
@@ -93,6 +110,14 @@ def apply_vote(db: Session, vote: Vote) -> None:
         # assignment below would win and move that generator by -K/2 on an 'a' win.
         return
     rb = get_or_create_rating(db, out_b.generator_id, comparison.criterion_id)
+    # populate_existing: this session may have loaded either rating before it held the lock.
+    db.execute(
+        select(Rating)
+        .where(Rating.id.in_((ra.id, rb.id)))
+        .order_by(Rating.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
     new_a, new_b = ranking.elo_update(ra.elo, rb.elo, score_a, k=config.ELO_K)
     ra.elo, rb.elo = new_a, new_b
     ra.n_games += 1

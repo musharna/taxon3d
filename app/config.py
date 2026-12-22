@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from pathlib import Path
@@ -39,13 +40,33 @@ def _flag(raw: str | None, default: bool) -> bool:
     return default
 
 
-def _number(kind: type[int] | type[float], name: str, raw: str) -> int | float:
-    """`kind(raw)`, or a ValueError naming the variable: a bare int()/float() names neither."""
+def _number(
+    kind: type[int] | type[float],
+    name: str,
+    raw: str,
+    *,
+    above: float = -math.inf,
+    at_least: float = -math.inf,
+    at_most: float = math.inf,
+) -> int | float:
+    """`kind(raw)` within the setting's range, or a ValueError naming the variable: a bare
+    int()/float() names neither.
+
+    float() also reads "nan" and "inf", which no setting here means: every comparison with a NaN
+    is false, so one silently switches off whatever check the setting feeds. Both are refused.
+    """
     try:
-        return kind(raw)
+        value = kind(raw)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("not finite")
     except ValueError as exc:
         noun = "an integer" if kind is int else "a number"
         raise ValueError(f"{name} must be {noun}, got {raw!r}") from exc
+    if value <= above:
+        raise ValueError(f"{name} must be above {above}, got {raw!r}")
+    if not at_least <= value <= at_most:
+        raise ValueError(f"{name} must be from {at_least} to {at_most}, got {raw!r}")
+    return value
 
 
 def _one_of(name: str, value: str, choices: tuple[str, ...]) -> str:
@@ -171,7 +192,7 @@ VOTE_RATE_LIMIT = _number(
     int, "BIO3D_VOTE_RATE_LIMIT", os.environ.get("BIO3D_VOTE_RATE_LIMIT", "60")
 )
 VOTE_RATE_WINDOW = _number(
-    float, "BIO3D_VOTE_RATE_WINDOW", os.environ.get("BIO3D_VOTE_RATE_WINDOW", "60")
+    float, "BIO3D_VOTE_RATE_WINDOW", os.environ.get("BIO3D_VOTE_RATE_WINDOW", "60"), above=0
 )
 # Second rate-limit layer keyed by client IP (same window). Caps throughput even when a farmer
 # clears their session cookie to reset the per-session limit. Deliberately more generous than the
@@ -209,8 +230,10 @@ BEHIND_CLOUDFLARE = _flag(os.environ.get("BIO3D_BEHIND_CLOUDFLARE"), False)
 # Fly documents Fly-Client-IP as "always set by the Fly Proxy".
 TRUST_FLY_CLIENT_IP = _flag(os.environ.get("BIO3D_TRUST_FLY_CLIENT_IP"), False)
 # Probability of serving a gold-standard attention-check pair instead of a real one, applied
-# once a session has been measured at least once.
-GOLD_RATE = _number(float, "BIO3D_GOLD_RATE", os.environ.get("BIO3D_GOLD_RATE", "0.1"))
+# once a session has been measured at least once. 0 turns the checks off.
+GOLD_RATE = _number(
+    float, "BIO3D_GOLD_RATE", os.environ.get("BIO3D_GOLD_RATE", "0.1"), at_least=0, at_most=1
+)
 # How many ballots a never-yet-measured voter may see before a check is certain.
 #
 # At GOLD_RATE alone, coverage is only a by-product of sampling: a session voting n ballots

@@ -47,3 +47,42 @@ def test_an_unknown_choice_is_refused_even_when_its_feature_is_off(monkeypatch, 
         _load(monkeypatch, {var: "other"})
     assert str(exc.value).startswith(f"{var} must be one of ")
     assert str(exc.value).endswith(", got 'other'")
+
+
+FLOATS = [
+    "BIO3D_ELO_K",
+    "BIO3D_JUDGE_PRIOR_FRAC",
+    "BIO3D_JUDGE_PRIOR_FLOOR",
+    "BIO3D_VOTE_RATE_WINDOW",
+    "BIO3D_GOLD_RATE",
+    "BIO3D_TRUST_THRESHOLD",
+]
+
+
+@pytest.mark.parametrize("var", FLOATS)
+def test_a_non_finite_number_is_refused_and_named(monkeypatch, var):
+    # positive control: an ordinary value is read as given
+    assert getattr(_load(monkeypatch, {var: "0.75"}), var.removeprefix("BIO3D_")) == 0.75
+    for raw in ("nan", "inf", "-Infinity", "1e999"):
+        with pytest.raises(ValueError) as exc:
+            _load(monkeypatch, {var: raw})
+        assert str(exc.value) == f"{var} must be a number, got {raw!r}"
+
+
+def test_a_vote_window_must_be_above_zero(monkeypatch):
+    # positive control: a sub-second window is valid (both limiters take one)
+    assert _load(monkeypatch, {"BIO3D_VOTE_RATE_WINDOW": "0.001"}).VOTE_RATE_WINDOW == 0.001
+    for raw in ("0", "-5"):
+        with pytest.raises(ValueError) as exc:
+            _load(monkeypatch, {"BIO3D_VOTE_RATE_WINDOW": raw})
+        assert str(exc.value) == f"BIO3D_VOTE_RATE_WINDOW must be above 0, got {raw!r}"
+
+
+def test_a_gold_rate_must_be_a_probability(monkeypatch):
+    # positive control: both ends are valid, 0 being the documented off switch
+    for raw, want in (("0", 0.0), ("1", 1.0)):
+        assert _load(monkeypatch, {"BIO3D_GOLD_RATE": raw}).GOLD_RATE == want
+    for raw in ("-0.1", "1.01"):
+        with pytest.raises(ValueError) as exc:
+            _load(monkeypatch, {"BIO3D_GOLD_RATE": raw})
+        assert str(exc.value) == f"BIO3D_GOLD_RATE must be from 0 to 1, got {raw!r}"
