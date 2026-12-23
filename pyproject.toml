@@ -23,6 +23,8 @@ select = ["E4", "E7", "E9", "F"]
 
 [tool.mutmut]
 source_paths = ["app"]
+# each pass in a fresh process: the suite is not written to run twice on one temp DB
+process_isolation = "forkserver"
 also_copy = [".dockerignore", ".github", ".gitignore", ".pre-commit-config.yaml", ".prettierignore", "CHANGELOG.md", "CITATION.cff", "Dockerfile", "LICENSE", "README.md", "blender", "conftest.py", "deploy", "docs", "fly.toml", "helios", "lpy", "requirements-dev.txt", "requirements-research.txt", "requirements-scale.txt", "requirements.txt", "scripts"]
 # test_runtime_deps inspects app imports against the requirements files, and mutation adds imports of its own
 # the *_crops_wired tests treat an existing data/assets dir as the runtime volume, but the app creates that dir under cwd at import, which under mutmut is mutants/
