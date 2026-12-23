@@ -67,6 +67,17 @@ for _slug in ("arabidopsis", "pinus", "tomato", "rose", "soybean"):
 import pytest  # noqa: E402  (after the temp-dir/env bootstrap above, by design)
 
 
+def pytest_configure(config):
+    """Keep mutmut's stats marker out of the processes the tests start.
+
+    A child that inherits MUTANT_UNDER_TEST=stats looks for a [tool.mutmut] config in its own
+    working directory and dies there. mutmut (3.8+) holds the marker in the process as well, so
+    this run's stats are unaffected. A named mutant stays in the environment, for children to run.
+    """
+    if os.environ.get("MUTANT_UNDER_TEST") == "stats":
+        del os.environ["MUTANT_UNDER_TEST"]
+
+
 @pytest.fixture(autouse=True)
 def _reset_asset_caches():
     """Drop the process-wide storage singleton and gallery-manifest cache around every test.
