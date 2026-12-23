@@ -40,3 +40,14 @@ def test_outside_a_mutmut_run_the_hook_does_nothing(monkeypatch, calls):
     conftest.pytest_configure(None)
     assert os.environ["MUTANT_UNDER_TEST"] == "stats"
     assert calls == []
+
+
+def test_no_generated_test_id_changes_when_mutmut_collects_again(request):
+    """pytest escapes the backslashes of an `ids=` name once more per session in one process."""
+    changing = [
+        item.nodeid
+        for item in request.session.items
+        if "\\" in item.nodeid
+        and any(mark.kwargs.get("ids") for mark in item.iter_markers("parametrize"))
+    ]
+    assert changing == []
