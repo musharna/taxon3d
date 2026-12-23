@@ -3,10 +3,14 @@
 The token and userinfo bodies come from the network, so `exchange_code` and `fetch_userinfo` are
 the only place their shape is checked before `/auth/callback` stores them in `user.hf_id` and
 `user.username`. Each refusal below is beside the valid response that must still pass. No test
-reaches the network: both functions take an injected `_post` / `_get`.
+reaches the network: both functions take an injected `_post` / `_get`, and the callback tests
+stub `urlopen`.
 """
 
 from __future__ import annotations
+
+import io
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -125,17 +129,22 @@ def test_a_username_exactly_as_wide_as_its_column_is_kept_whole():
 
 
 def _callback(monkeypatch, token_response, userinfo):
-    """Run login + callback through TestClient with only the two HTTP helpers stubbed."""
+    """Run login + callback through TestClient with only `urlopen` stubbed.
+
+    The stub sits below `_post` / `_get` because mutmut wraps the two exchange functions, and a
+    default swapped on the wrapper never reaches the function that runs."""
     sent_tokens = []
 
-    def fake_get(url, token):
-        sent_tokens.append(token)
-        return userinfo
+    def fake_urlopen(req, timeout):
+        if req.full_url == auth.TOKEN_URL:
+            body = token_response
+        else:
+            assert req.full_url == auth.USERINFO_URL
+            sent_tokens.append(req.get_header("Authorization").removeprefix("Bearer "))
+            body = userinfo
+        return io.BytesIO(json.dumps(body).encode())
 
-    monkeypatch.setattr(
-        auth.exchange_code, "__kwdefaults__", {"_post": lambda u, d: token_response}
-    )
-    monkeypatch.setattr(auth.fetch_userinfo, "__kwdefaults__", {"_get": fake_get})
+    monkeypatch.setattr(auth._req, "urlopen", fake_urlopen)
     c = TestClient(main.app, raise_server_exceptions=False)
     c.get("/auth/login", follow_redirects=False)
     state = c.cookies.get(main.OAUTH_STATE_COOKIE)

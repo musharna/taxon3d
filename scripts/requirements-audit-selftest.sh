@@ -84,6 +84,20 @@ cp "$t/planted/requirements.txt" "$t/broken/"
 want "a pyproject.toml that does not parse: exit 2" 2 "$(audit_in "$t/broken")"
 want "  ... saying so, and auditing nothing" "1 0" "$(grep -c 'pyproject.toml did not parse' "$t/broken/stderr") $(grep -c '^Found ' "$t/broken/stderr")"
 
+# 3c. the project's [tool.uv.audit] exceptions reach its requirements files, and
+#     only them: the ignored ID goes, the pin's other advisories stay. This ID has
+#     a fix (pillow 13.0.0), so ignoring it until it is fixed ignores nothing.
+id=GHSA-22hg-r758-rrw9
+want "with no exception the ID is reported" 1 "$(grep -c "^- $id:" "$t/planted/stdout")"
+for key in ignore ignore-until-fixed; do
+	project "$t/$key"
+	printf '\n[tool.uv.audit]\n%s = ["%s"]\n' "$key" "$id" >>"$t/$key/pyproject.toml"
+	cp "$t/planted/requirements.txt" "$t/$key/"
+	want "$key names one ID of many: exit 1" 1 "$(audit_in "$t/$key")"
+done
+want "  ... ignore: that ID is not reported" 0 "$(grep -c "^- $id:" "$t/ignore/stdout")"
+want "  ... ignore-until-fixed, with a fix out: it still is" 1 "$(grep -c "^- $id:" "$t/ignore-until-fixed/stdout")"
+
 # 4. nothing to audit is clean, and says which kind of nothing
 project "$t/none"
 want "no requirements file: exit 0" 0 "$(audit_in "$t/none")"
@@ -124,7 +138,7 @@ want "not audited beside vulnerable: exit 2" 2 "$(audit_in "$t/unresolvable")"
 want "  ... the finding is still on stdout" 1 "$(grep -cE '^pillow 12\.3\.0 has [0-9]+ known vulnerabilit' "$t/unresolvable/stdout")"
 
 if [ "$f" -ne 0 ]; then
-	for d in planted clean bare quoted broken unseen unresolvable; do
+	for d in planted clean bare quoted broken ignore ignore-until-fixed unseen unresolvable; do
 		echo "--- $d stderr:"
 		cat "$t/$d/stderr"
 	done

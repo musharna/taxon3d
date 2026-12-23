@@ -62,6 +62,12 @@ def _first_request(cls, base, key):
     return t.submit(b"img", "fal-ai/x", key)
 
 
+def _key_id(value):
+    """A test id with no backslash: pytest escapes an `ids=` name again in each later session of
+    one process, and mutmut then cannot find the test by the name it recorded."""
+    return ascii(value).replace("\\", "/")
+
+
 TRANSPORTS = [TripoTransport, FalTransport, ReplicateTransport, NvsReplicateTransport]
 # What h11 refuses in a header value: a trailing newline (a key file read whole), CRLF (a
 # Windows .env line), trailing whitespace, a control character, and an empty key ("Key " ends
@@ -80,7 +86,7 @@ BAD_KEYS = [
 RFC_ONLY_BAD_KEYS = [SECRET[:5] + c + SECRET[5:] for c in ("\x01", "\x08", "\x1f", "\x7f")]
 
 
-@pytest.mark.parametrize("key", RFC_ONLY_BAD_KEYS, ids=repr)
+@pytest.mark.parametrize("key", RFC_ONLY_BAD_KEYS, ids=_key_id)
 @pytest.mark.parametrize("scheme", ["Bearer", "Key"])
 def test_every_control_character_but_htab_is_refused_unseen(scheme, key):
     # Before: only NUL, LF, CR, VT and FF were screened, while the message promised "a control
@@ -95,7 +101,7 @@ def test_every_control_character_but_htab_is_refused_unseen(scheme, key):
 
 
 @pytest.mark.parametrize("cls", TRANSPORTS)
-@pytest.mark.parametrize("key", BAD_KEYS, ids=repr)
+@pytest.mark.parametrize("key", BAD_KEYS, ids=_key_id)
 def test_a_key_a_header_cannot_carry_fails_at_once_without_echoing_it(cls, key, silent_peer, slept):
     # Before: h11 raised LocalProtocolError("Illegal header value b'Key sk-live-...\n'"), a
     # TransportError, so _send_with_retry slept 2+4+8+16 s and re-raised it with the whole key
@@ -135,7 +141,7 @@ def test_generate_fal_with_a_newline_key_names_no_key(silent_peer, slept):
     ],
 )
 # A leading space or an inner tab is a legal header value, sent today: still sent, unjudged.
-@pytest.mark.parametrize("key", [SECRET, " " + SECRET, SECRET + "\tx"], ids=repr)
+@pytest.mark.parametrize("key", [SECRET, " " + SECRET, SECRET + "\tx"], ids=_key_id)
 def test_a_key_a_header_can_carry_is_still_sent_exactly(cls, scheme, key, slept):
     # positive control: the header goes out byte for byte and the provider's answer decides
     sent = []

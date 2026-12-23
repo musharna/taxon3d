@@ -20,6 +20,8 @@
 # fork, with `-r` includes followed. One lock per file because the files need
 # not resolve together (an optional backend's pins). Nothing is installed.
 #
+# The project's own exceptions, [tool.uv.audit] in pyproject.toml, apply here too.
+#
 # A file that names a requirement and has no package audited exits 2: that is
 # the audit not seeing, which must not read as clean.
 set -uo pipefail
@@ -39,6 +41,7 @@ for f in "${found[@]}"; do
 done
 
 floor=""
+exceptions=""
 if [ -f pyproject.toml ]; then
 	# Parsed as TOML, and a file that does not parse stops the audit: a line
 	# pattern reads one way of writing the key (a single-quoted value is as valid),
@@ -50,6 +53,13 @@ if [ -f pyproject.toml ]; then
 	}
 	floor=$("$reader" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb")).get("project", {}).get("requires-python", ""))') || {
 		echo "requirements_audit: pyproject.toml did not parse, so its requires-python is unknown and nothing was audited" >&2
+		exit 2
+	}
+	# json.dumps: a JSON list of strings is a TOML one
+	exceptions=$("$reader" -c 'import json, tomllib
+table = tomllib.load(open("pyproject.toml", "rb")).get("tool", {}).get("uv", {}).get("audit", {})
+print("\n".join(["[tool.uv.audit]"] + [f"{k} = {json.dumps(v)}" for k, v in table.items()]) if table else "")') || {
+		echo "requirements_audit: [tool.uv.audit] could not be read, so nothing was audited" >&2
 		exit 2
 	}
 fi
@@ -69,7 +79,7 @@ shown=()
 for f in "${files[@]}"; do
 	d="$t/$f"
 	mkdir -p "$d"
-	printf '[project]\nname = "requirements-audit"\nversion = "0"\nrequires-python = "%s"\ndependencies = []\n' "$floor" >"$d/pyproject.toml"
+	printf '[project]\nname = "requirements-audit"\nversion = "0"\nrequires-python = "%s"\ndependencies = []\n%s\n' "$floor" "$exceptions" >"$d/pyproject.toml"
 	echo "requirements_audit: $f (requires-python $floor)" >&2
 	if ! uv add --project "$d" --no-sync -r "$f" >"$d/add.log" 2>&1; then
 		cat "$d/add.log" >&2
