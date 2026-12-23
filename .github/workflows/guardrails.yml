@@ -200,7 +200,11 @@ jobs:
             uv sync "${extras[@]}" --dev
             uv pip install -r requirements-dev.txt
             uv pip freeze | grep -v '^-e ' > /tmp/req-env.txt
-            uvx pip-audit -r /tmp/req-env.txt --desc on
+            # The project's [tool.uv.audit] exceptions. pip-audit has no "until fixed":
+            # requirements_audit.sh above goes red once an ignored one has a fix.
+            ignores_s=$(python3 -c 'import tomllib; a = tomllib.load(open("pyproject.toml", "rb")).get("tool", {}).get("uv", {}).get("audit", {}); print(*(f"--ignore-vuln {i}" for k in ("ignore", "ignore-until-fixed") for i in a.get(k, [])))')
+            read -ra ignores <<<"$ignores_s"
+            uvx pip-audit -r /tmp/req-env.txt --desc on "${ignores[@]}"
           fi
       - name: bandit (insecure code patterns, medium+ severity)
         run: uvx bandit -q -r . -ll -x ./tests,./.venv,./mutants

@@ -21,6 +21,11 @@ target-version = "py312"
 # the pre-0.16 default explicitly: adopting more rules is a decision, not a bump.
 select = ["E4", "E7", "E9", "F"]
 
+[tool.uv.audit]
+# Pillow's ImageMath crashes on a crafted image; nothing here uses ImageMath. The audit
+# goes red again by itself once Pillow releases a fix: bump it then and delete this.
+ignore-until-fixed = ["GHSA-rr9w-vmjp-9cg9"]
+
 [tool.mutmut]
 source_paths = ["app"]
 # each pass in a fresh process: the suite is not written to run twice on one temp DB
