@@ -7,9 +7,9 @@ that file and nothing else, so anyone can check the published board without our 
 
 Same rules as the site (`app/service.py::_matches_for_scope`): a `tie` is one win each way, a
 `bad` vote is dropped, a vote between two outputs of the SAME generator is dropped, and the bootstrap resamples whole voters (`--cluster voter`, the site's
-default) or single ballots. Boards are per paradigm on the site; this fit is over every
-generator at once, which is the same fit — paradigms never meet, so their components are only
-coupled through the geometric-mean normalisation, and the within-paradigm order is identical.
+default) or single ballots. Boards are per paradigm on the site; passing every generator at once
+is the same fit, because paradigms never meet and `ranking.bradley_terry` fits generators no chain
+of votes connects apart.
 
 Usage:
   .venv/bin/python scripts/reproduce_board.py preferences.jsonl                 # local file

@@ -126,14 +126,7 @@ def _fit_strengths(
          pairwise board is unchanged; only the judge path opts in).
     Returns multiplicative strengths (un-normalized).
     """
-    # Every id a match names must be a player: the MM update below looks up each opponent's
-    # strength, so an unlisted id is not a game it can score. Name the ids instead of letting
-    # a bare KeyError take down the whole leaderboard (a stale generator id in the vote log).
-    # Checked before the empty-board return: with no players, every id is unlisted.
-    listed = set(players)
-    unknown = sorted({pid for m in matches for pid in m if pid not in listed}, key=repr)
-    if unknown:
-        raise ValueError(f"matches reference ids not in players: {unknown}")
+    _require_listed(players, matches)  # before the empty-board return: then every id is unlisted
     if not players:
         return {}
     matches, _ = _decisive_matches(matches)
@@ -244,6 +237,41 @@ def _bootstrap_scores(
     return samples
 
 
+def _require_listed(players: list[int], matches: list[tuple[int, int]]) -> None:
+    """Every id a match names must be a player: the MM update looks up each opponent's strength,
+    so an unlisted id is not a game it can score. Name the ids instead of letting a bare KeyError
+    take down the whole leaderboard (a stale generator id in the vote log)."""
+    listed = set(players)
+    unknown = sorted({pid for m in matches for pid in m if pid not in listed}, key=repr)
+    if unknown:
+        raise ValueError(f"matches reference ids not in players: {unknown}")
+
+
+def _connected_boards(matches: list[tuple[int, int]]) -> list[list[int]]:
+    """The players linked by any chain of games: one sorted list per group, lowest id first.
+
+    Two groups that never met cannot be compared, but fitting them together still ties their
+    scales through the shared geometric mean, so each bootstrap resample moved every group by the
+    noise of the sparsest. On the site, 135 votes on two new boards widened the text board's
+    intervals until models that ranked apart shared a rank."""
+    root: dict[int, int] = {}
+
+    def find(p: int) -> int:
+        root.setdefault(p, p)
+        while root[p] != p:
+            root[p] = root[root[p]]
+            p = root[p]
+        return p
+
+    for w, loser in matches:
+        a, b = find(w), find(loser)
+        root[max(a, b)] = min(a, b)
+    boards: dict[int, list[int]] = defaultdict(list)
+    for p in sorted(root):
+        boards[find(p)].append(p)
+    return list(boards.values())
+
+
 def bradley_terry(
     players: list[int],
     matches: list[tuple[int, int]],
@@ -256,6 +284,9 @@ def bradley_terry(
     ties: list[bool] | None = None,
 ) -> BTResult:
     """Fit Bradley-Terry and bootstrap a 95% CI on the Elo-scaled scores.
+
+    Players no chain of games connects are fitted apart, each group centered on BT_BASE (see
+    `_connected_boards`), so votes on one board never move another.
 
     players: all generator ids that should appear (even with 0 games).
     matches: (winner, loser) pairs; a tie arrives split into one win each way (see `ties`),
@@ -283,30 +314,42 @@ def bradley_terry(
             n_games[loser] += share
 
     matches, groups = _decisive_matches(matches, groups)
-    point = _strength_to_elo(
-        _fit_strengths(players, matches, reg=reg, prior_frac=prior_frac, prior_floor=prior_floor)
-    )
-
-    lower: dict[int, float] = dict(point)
-    upper: dict[int, float] = dict(point)
-    samples = _bootstrap_scores(
-        players,
-        matches,
-        bootstrap,
-        reg=reg,
-        seed=seed,
-        groups=groups,
-        prior_frac=prior_frac,
-        prior_floor=prior_floor,
-    )
-    for pid in players:
-        vals = sorted(samples.get(pid, []))
-        if vals:
-            lower[pid] = vals[max(0, int(0.025 * len(vals)) - 1)]
-            upper[pid] = vals[min(len(vals) - 1, int(0.975 * len(vals)))]
+    _require_listed(players, matches)
+    # The prior plays everyone against one fixed center, so with it on the board is all connected.
+    prior_on = prior_frac > 0.0 or prior_floor > 0.0
+    boards = [players] if prior_on else _connected_boards(matches)
+    point: dict[int, float] = {}
+    lower: dict[int, float] = {}
+    upper: dict[int, float] = {}
+    for board in boards:
+        members = set(board)
+        keep = [i for i, (w, _loser) in enumerate(matches) if w in members]
+        board_matches = matches if len(keep) == len(matches) else [matches[i] for i in keep]
+        scores = _strength_to_elo(
+            _fit_strengths(
+                board, board_matches, reg=reg, prior_frac=prior_frac, prior_floor=prior_floor
+            )
+        )
+        samples = _bootstrap_scores(
+            board,
+            board_matches,
+            bootstrap,
+            reg=reg,
+            seed=seed,
+            groups=None if groups is None else [groups[i] for i in keep],
+            prior_frac=prior_frac,
+            prior_floor=prior_floor,
+        )
+        for pid in board:
+            point[pid] = lower[pid] = upper[pid] = scores[pid]
+            vals = sorted(samples.get(pid, []))
+            if vals:
+                lower[pid] = vals[max(0, int(0.025 * len(vals)) - 1)]
+                upper[pid] = vals[min(len(vals) - 1, int(0.975 * len(vals)))]
 
     return BTResult(
-        scores=point,
+        # A player with no games has nothing to fit and stays at BT_BASE.
+        scores={p: point.get(p, BT_BASE) for p in players},
         lower={p: lower.get(p, BT_BASE) for p in players},
         upper={p: upper.get(p, BT_BASE) for p in players},
         n_games={p: n_games.get(p, 0.0) for p in players},

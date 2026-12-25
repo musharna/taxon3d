@@ -283,8 +283,8 @@ def test_a_criterion_board_counts_only_that_criterions_votes(db):
 
 def test_a_generator_with_no_verified_game_is_left_off_without_ending_the_board(db):
     """Z's only vote is anonymous, so on this board it has no game and no row. It is first in id
-    order, so the rows after it must still be built. Z is in scope, so it still enters the fit,
-    which moves both scores down by the same 34.3: A - B is still 416.6."""
+    order, so the rows after it must still be built. Z is in scope but has nothing to fit, so
+    the two scores stay centered on 1000."""
     overall, task = _one_category(db)
     z = _generator(db, "zeta", "Zeta")
     out_z = _output(db, z, task)
@@ -292,8 +292,8 @@ def test_a_generator_with_no_verified_game_is_left_off_without_ending_the_board(
     _vote(db, overall, out_z, out_a, "a", _voter(db, verified=False))
     _vote(db, overall, out_a, out_b, "a", _voter(db))
     assert _board(db, "overall", "all") == [
-        _row(a, "Alpha", "model", 1174.0, 1, 1, 100.0, 757.4, 1174.0),
-        _row(b, "Beta", "baseline", 757.4, 1, 2, 0.0, 757.4, 1174.0),
+        _row(a, "Alpha", "model", 1208.3, 1, 1, 100.0, 791.7, 1208.3),
+        _row(b, "Beta", "baseline", 791.7, 1, 2, 0.0, 791.7, 1208.3),
     ]
 
 
