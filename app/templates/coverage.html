@@ -26,7 +26,7 @@
   {% endif %}
 
   <div class="cov-panel">
-    <h3>Generator coverage <span class="subtle">— {{ generators|length }} generator{{ 's' if generators|length != 1 else '' }} with arena outputs, by total Mode-A votes</span></h3>
+    <h3>Generator coverage <span class="subtle">— {{ generators|length }} generator{{ 's' if generators|length != 1 else '' }} with arena outputs, by counted Mode-A votes</span></h3>
     <div class="ranktable-wrap">
       <table class="ranktable">
         <thead>
@@ -72,9 +72,9 @@
       <span class="cov-badge cov-prov">provisional</span>; at or above it,
       <span class="cov-badge cov-firm">firm</span>. Bradley–Terry confidence intervals on the
       <a href="/leaderboard">leaderboard</a> make the same uncertainty visible per generator.</p>
-    <p class="subtle"><b>Current limits, stated plainly:</b> the arena is in an internal
-      evaluation phase, so vote volume is low and most ranks read <i>provisional</i> — ranks will
-      firm up as voting scales. Mode-A votes here are internal and not yet from a public pool.</p>
+    <p class="subtle"><b>What is counted:</b> the votes the rankings use. Attention checks,
+      “both bad” answers, internal test votes and votes from sessions that failed attention
+      checks are left out.</p>
   </div>
 
   <div class="cov-panel">

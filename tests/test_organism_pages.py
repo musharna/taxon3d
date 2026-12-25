@@ -360,4 +360,5 @@ def test_the_organism_helpers_do_not_cost_a_query_per_row(db, corpus):
     with Counter() as build:
         org = organisms.build_organism(db, corpus["slug"])
     assert org["n_outputs"] > 0, "fixture organism has no outputs - bad fixture"
-    assert build.n <= 12, f"build_organism cost {build.n} queries for {org['n_outputs']} outputs"
+    # Four of these find which votes count (service.vote_counts); none grows with the rows.
+    assert build.n <= 14, f"build_organism cost {build.n} queries for {org['n_outputs']} outputs"

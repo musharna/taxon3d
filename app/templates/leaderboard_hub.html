@@ -13,7 +13,7 @@
       Each generation method is ranked on its own board — scores aren't comparable
       across methods (they come from separate match pools). Pick a method to compare
       the models within it.
-      <span class="mono lb-votecount">{{ total_votes }} votes cast.</span>
+      <span class="mono lb-votecount">{{ "{:,}".format(counted_votes) }} votes counted.</span>
     </p>
   {% include "_leaderboard_share.html" %}
   </header>

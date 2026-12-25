@@ -25,8 +25,18 @@ from sqlalchemy import select
 from app import config, main, og, paradigms, service
 from app.database import SessionLocal
 from app.main import app
-from app.models import Category, Criterion, Generator, ModelOutput, Rating, Task
+from app.models import (
+    Category,
+    Comparison,
+    Criterion,
+    Generator,
+    ModelOutput,
+    Rating,
+    Task,
+    Vote,
+)
 from app.seed import seed_all
+from tests.factories import cascade_delete
 
 client = TestClient(app)
 
@@ -62,19 +72,19 @@ def setup_module(_module):
             ("prov", "ShrProvModel", 1050.0, PROV_VOTES),
             ("unrated", "ShrUnratedModel", None, 0),
         ]
-        for slug, name, bt, votes in spec:
+        outputs = {}
+        # The foil is the opponent in the votes the other two did not share; it has no rating.
+        for slug, name, bt, votes in [*spec, ("foil", "ShrFoilModel", None, 0)]:
             g = Generator(slug=f"{PFX}-{slug}", name=name, kind="model", paradigm=PARADIGM)
             db.add(g)
             db.flush()
-            db.add(
-                ModelOutput(
-                    task_id=task.id,
-                    generator_id=g.id,
-                    asset_path=f"{PFX}-{slug}.glb",
-                    asset_format="glb",
-                    n_comparisons=votes,
-                )
+            outputs[slug] = ModelOutput(
+                task_id=task.id,
+                generator_id=g.id,
+                asset_path=f"{PFX}-{slug}.glb",
+                asset_format="glb",
             )
+            db.add(outputs[slug])
             if bt is not None:
                 db.add(
                     Rating(
@@ -88,6 +98,17 @@ def setup_module(_module):
                         n_games=votes,
                     )
                 )
+        for other in ["prov"] * PROV_VOTES + ["foil"] * (FIRM_VOTES - PROV_VOTES):
+            comp = Comparison(
+                task_id=task.id,
+                output_a_id=outputs["firm"].id,
+                output_b_id=outputs[other].id,
+                criterion_id=crit.id,
+                session_id=f"{PFX}-sess",
+            )
+            db.add(comp)
+            db.flush()
+            db.add(Vote(comparison_id=comp.id, winner="a", session_id=f"{PFX}-sess"))
         # An app-hidden generator (AgriGen's internal testers) must 404 on the OG route too.
         if (
             db.execute(select(Generator).where(Generator.slug == "agrigen")).scalars().first()
@@ -101,7 +122,9 @@ def teardown_module(_module):
     """Drop the fixture rows: a rated generator left behind would show up on later modules'
     boards (the suite shares one DB file)."""
     with SessionLocal() as db:
-        for slug in (f"{PFX}-firm", f"{PFX}-prov", f"{PFX}-unrated"):
+        db.query(Vote).filter(Vote.session_id == f"{PFX}-sess").delete(synchronize_session=False)
+        cascade_delete(db, Comparison, Comparison.session_id == f"{PFX}-sess")
+        for slug in (f"{PFX}-firm", f"{PFX}-prov", f"{PFX}-unrated", f"{PFX}-foil"):
             g = db.execute(select(Generator).where(Generator.slug == slug)).scalars().first()
             if g is None:
                 continue

@@ -315,7 +315,7 @@ def test_organism_index_of_an_empty_corpus_is_empty(db):
     assert [r["slug"] for r in organisms.organism_index(db)] == ["morchella-esculenta"]
 
 
-def _vote(db, task, out_a, out_b, crit, *, gold=False):
+def _vote(db, task, out_a, out_b, crit, *, gold=False, winner="a"):
     c = _add(
         db,
         Comparison(
@@ -327,7 +327,7 @@ def _vote(db, task, out_a, out_b, crit, *, gold=False):
             is_gold=gold,
         ),
     )
-    return _add(db, Vote(comparison_id=c.id, winner="a", session_id="s"))
+    return _add(db, Vote(comparison_id=c.id, winner=winner, session_id="s"))
 
 
 @pytest.fixture
@@ -336,6 +336,7 @@ def zea(db, monkeypatch):
 
     The two tasks spell the binomial differently ("Zea mays", "zea mays": one slug) and sit in
     different categories, so which task supplies the binomial and the kingdom is visible.
+    `n_comparisons` is matchmaking's counter; its values here are ones no vote count may show.
     """
     plants = _category(db, "plants", "Plants Fixture")
     fungi = _category(db, "fungi", "Fungi Fixture")
@@ -368,16 +369,21 @@ def zea(db, monkeypatch):
     _out(db, t2, gamma, gold=True, n_comparisons=100)
     _out(db, t2, hidden, n_comparisons=50)
     a2 = _out(db, t2, alpha, n_comparisons=4)
-    _out(db, t2, gamma, n_comparisons=2)
+    g2 = _out(db, t2, gamma, n_comparisons=2)
     c2 = _out(db, t2, ccc, n_comparisons=1)
+    c2_hidden = _out(db, t2, ccc, hidden=True)
     _out(db, retired, alpha, n_comparisons=100)
     r1 = _out(db, rosa, alpha, n_comparisons=100)
 
-    crit = _add(db, Criterion(slug="fidelity", name="Fidelity"))
+    crit = _add(db, Criterion(slug="overall", name="Overall"))
     _vote(db, t1, a1, b1, crit)
     _vote(db, t1, b1, a1, crit)
     _vote(db, t1, a1, b1, crit, gold=True)  # a gold check is not a human vote
-    _vote(db, t2, a2, c2, crit)
+    _vote(db, t1, a1, b1, crit, winner="bad")  # "both bad" ranks nobody
+    _vote(db, t1, a1, b1, _add(db, Criterion(slug="fidelity", name="Fidelity")))  # not ranked on
+    _vote(db, t2, a2, c2, crit)  # never ranked across methods
+    _vote(db, t2, g2, c2, crit)
+    _vote(db, t2, c2_hidden, g2, crit, winner="tie")  # its vote stands; the output is not shown
     _vote(db, rosa, r1, r1, crit)  # another organism's
     _add(  # a comparison never voted on
         db,
@@ -436,7 +442,7 @@ def test_build_organism_returns_the_whole_page(db, zea):
                 "title": "zea mays — plausibility",
                 "prompt": "p2",
                 "tier": "hard",
-                "votes": 1,
+                "votes": 2,
                 "n_outputs": 4,
             },
         ],
@@ -447,7 +453,7 @@ def test_build_organism_returns_the_whole_page(db, zea):
                 "paradigm": "image_recon",
                 "paradigm_display": "Image→3D reconstruction",
                 "outputs": 2,
-                "votes": 7,
+                "votes": 2,
             },
             {
                 "slug": "beta",
@@ -455,7 +461,7 @@ def test_build_organism_returns_the_whole_page(db, zea):
                 "paradigm": "image_recon",
                 "paradigm_display": "Image→3D reconstruction",
                 "outputs": 1,
-                "votes": 7,
+                "votes": 2,
             },
             {
                 "slug": "gamma",
@@ -463,7 +469,7 @@ def test_build_organism_returns_the_whole_page(db, zea):
                 "paradigm": "text_native",
                 "paradigm_display": "Text→3D (native)",
                 "outputs": 2,
-                "votes": 3,
+                "votes": 2,
             },
             {
                 "slug": "ccc",
@@ -479,7 +485,7 @@ def test_build_organism_returns_the_whole_page(db, zea):
                 "paradigm": "",
                 "paradigm_display": "",
                 "outputs": 1,
-                "votes": 2,
+                "votes": 0,
             },
             {
                 "slug": "eps",
@@ -496,7 +502,7 @@ def test_build_organism_returns_the_whole_page(db, zea):
             {"url": "u3", "credit": "c3"},
         ],
         "n_outputs": 11,
-        "votes": 3,
+        "votes": 4,
     }
 
 

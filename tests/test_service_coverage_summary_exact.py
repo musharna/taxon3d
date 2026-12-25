@@ -2,20 +2,23 @@
 
 No test compared its rows whole, so every per-generator count (gold left out, a generator with no
 non-gold output dropped, the firm/provisional cut at 30 votes, the Mode-A exclusion flag, the
-name fallback), every per-task column (active and kingdom filters, the tier, the grouped Mode-A
-and judge vote counts with gold comparisons left out, Mode-B and rubric presence, the Mode-C mean
+name fallback), every per-task column (active and kingdom filters, the tier, the Mode-A and judge
+vote counts, Mode-B and rubric presence, the Mode-C mean
 over non-gold scores), both sorts and the per-paradigm output count could change unseen. Each
-test compares the whole returned dict on a private in-memory database, with the name and
-exclusion lookups as recorders.
+test compares the whole returned dict on a private in-memory database, with the name, exclusion
+and vote-count lookups as recorders (the counts: tests/test_service_vote_counts_exact.py).
+`n_comparisons` is matchmaking's counter; its values here are ones no column may show.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import pytest
 
 from app import service
 from app.models import Metric, TaskDifficulty, TraitRubric, TraitScore
-from tests._service_db import cat, close_db, crit, fk_off, gen, judge_vote, new_db, out, task, vote
+from tests._service_db import cat, close_db, crit, fk_off, gen, judge_vote, new_db, out, task
 
 
 @pytest.fixture
@@ -38,12 +41,12 @@ def _seed(db):
     g2 = gen(db, "g2", paradigm="text_native", kind="baseline")
     g5 = gen(db, "g5", paradigm="")
     gold3 = out(db, ta, g3, is_gold=True, n_comparisons=100)
-    o1 = out(db, ta, g1, n_comparisons=20)
-    o2 = out(db, ta, g1, n_comparisons=10)
+    o1 = out(db, ta, g1, n_comparisons=200)
+    o2 = out(db, ta, g1, n_comparisons=300)
     o3 = out(db, tb, g1, n_comparisons=0)
     gold1 = out(db, tc, g1, is_gold=True, n_comparisons=50)
-    o4 = out(db, tb, g2, n_comparisons=29)
-    o7 = out(db, tc, g5, n_comparisons=29)
+    o4 = out(db, tb, g2, n_comparisons=400)
+    o7 = out(db, tc, g5, n_comparisons=500)
     out(db, td, g5, n_comparisons=0)  # inactive task: the output still counts for g5
     db.add_all(
         [
@@ -60,15 +63,20 @@ def _seed(db):
             TraitScore(output_id=o7.id, botanical_accuracy=2 / 3),
         ]
     )
-    vote(db, o1, o2, c, "a")
-    vote(db, o2, o1, c, "b", session="s2")
-    vote(db, o1, gold3, c, "a", is_gold=True)
-    vote(db, o3, o4, c, "tie")
     judge_vote(db, o1, o2, c, "a")
     judge_vote(db, o3, o4, c, "a")
     judge_vote(db, o4, o3, c, "b")
     db.commit()
-    return {"g1": g1.id, "g2": g2.id, "g3": g3.id, "g4": g4.id, "g5": g5.id, "plants": plants.id}
+    return {
+        "ta": ta.id,
+        "tb": tb.id,
+        "g1": g1.id,
+        "g2": g2.id,
+        "g3": g3.id,
+        "g4": g4.id,
+        "g5": g5.id,
+        "plants": plants.id,
+    }
 
 
 def _stubs(monkeypatch, ids):
@@ -80,6 +88,12 @@ def _stubs(monkeypatch, ids):
     monkeypatch.setattr(
         service, "mode_a_excluded_generator_ids", lambda d: calls.append("excl") or {ids["g2"]}
     )
+    counts = service.VoteCounts(
+        by_generator=Counter({ids["g1"]: 30, ids["g5"]: 29, ids["g2"]: 29, ids["g3"]: 100}),
+        by_output=Counter(),
+        by_task=Counter({ids["ta"]: 2, ids["tb"]: 1}),
+    )
+    monkeypatch.setattr(service, "vote_counts", lambda d: calls.append("votes") or counts)
     return calls
 
 
@@ -144,7 +158,7 @@ def test_the_whole_summary(db, monkeypatch):
         "tasks": [ROW_A, ROW_B, ROW_C, ROW_E],
         "by_paradigm": BY_PARADIGM,
     }
-    assert calls == ["names", "excl"]
+    assert calls == ["names", "excl", "votes"]
 
 
 def test_a_kingdom_scopes_the_tasks_only(db, monkeypatch):

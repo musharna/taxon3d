@@ -54,7 +54,6 @@ from . import (
 from .database import SessionLocal, get_db, init_db
 from .models import (
     Category,
-    Comparison,
     Criterion,
     Generator,
     JudgeRating,
@@ -63,7 +62,6 @@ from .models import (
     Rating,
     Task,
     User,
-    Vote,
     VoterSession,
 )
 from .routes import admin as admin_routes
@@ -1044,7 +1042,6 @@ def leaderboard(
     for r in all_rows:
         groups.setdefault(r.get("paradigm"), []).append(dict(r))
 
-    total = matchmaking.total_votes(db)
     cats = db.execute(select(Category)).scalars().all()
     crits = db.execute(select(Criterion)).scalars().all()
     # Real Vote.created-derived trend sparkline, scoped exactly like the rows above (kingdom
@@ -1142,7 +1139,7 @@ def leaderboard(
             "leaderboard_hub.html",
             {
                 "cards": cards,
-                "total_votes": total,
+                "counted_votes": _counted_votes(all_rows),
                 "lb_share": lb_share,
                 "firm_vote_threshold": service.FIRM_VOTE_THRESHOLD,
                 **controls_ctx,
@@ -1187,7 +1184,8 @@ def leaderboard(
             "off_roster": bool(config.ARENA_VOTE_PARADIGMS)
             and paradigm not in config.ARENA_VOTE_PARADIGMS,
             "sel_paradigm": paradigm,
-            "total_votes": total,
+            # Before _finish folds re-hosts of one model under their canonical row.
+            "counted_votes": _counted_votes(groups.get(paradigm, [])),
             "lb_share": lb_share,
             "paradigm_options": paradigm_options,
             "paradigm_display_names": paradigms.DISPLAY_NAMES,
@@ -1671,11 +1669,18 @@ def model_og_card(slug: str, db: Session = Depends(get_db)):
     )
 
 
+def _counted_votes(rows: list[dict]) -> int:
+    """The votes behind a set of board rows. Each vote is one game for two models of one board.
+    Not `matchmaking.total_votes`, which also counts attention checks, "both bad" and votes the
+    boards leave out."""
+    return sum(int(r.get("n_games") or 0) for r in rows) // 2
+
+
 def _leaderboard_card_facts(db: Session, kingdom: str) -> tuple[str, int, int, int]:
     """(scope_label, n_models, n_methods, votes) for a kingdom's board card. Scope label is the
     site name for the all-kingdoms view (a card headline of "All kingdoms leaderboard" reads worse
-    than "Taxon3D leaderboard"); a specific kingdom keeps its own label. Vote count is the
-    site-wide total, matching the leaderboard page header's own framing."""
+    than "Taxon3D leaderboard"); a specific kingdom keeps its own label. Votes are
+    the ones behind those rows, as on the leaderboard page."""
     rows = _leaderboard_rows(db, "overall", "all", None, kingdom)
     n_methods = len({r.get("paradigm") for r in rows if r.get("paradigm")})
     scope_label = (
@@ -1686,7 +1691,7 @@ def _leaderboard_card_facts(db: Session, kingdom: str) -> tuple[str, int, int, i
     # "Models ranked" counts the rated set only: an entrant with no game carries just the default
     # prior and is not a rung on the ladder (same rule as `rank_of` in _model_share_context).
     n_models = sum(1 for r in rows if (r.get("n_games") or 0) > 0)
-    return scope_label, n_models, n_methods, matchmaking.total_votes(db)
+    return scope_label, n_models, n_methods, _counted_votes(rows)
 
 
 def _leaderboard_share_context(scope_label: str, kingdom: str) -> dict:
@@ -1768,6 +1773,7 @@ def model_detail(slug: str, request: Request, db: Session = Depends(get_db)):
     share = _model_share_context(db, gen, cards=cards if k_ids is None else None)
 
     outs = [o for o in gen.outputs if not o.is_gold and o.hidden_at is None]
+    votes_by_output = service.vote_counts(db).by_output
     by_task: dict[int, dict] = {}
     for o in outs:
         t = o.task
@@ -1783,7 +1789,7 @@ def model_detail(slug: str, request: Request, db: Session = Depends(get_db)):
             },
         )
         row["outputs"] += 1
-        row["votes"] += o.n_comparisons
+        row["votes"] += votes_by_output[o.id]
     task_rows = sorted(by_task.values(), key=lambda r: (-r["outputs"], r["task"]))
 
     samples = []
@@ -2162,22 +2168,11 @@ def tasks_page(request: Request, db: Session = Depends(get_db)):
     tasks = db.execute(stmt).unique().scalars().all()
     task_ids = [t.id for t in tasks]
 
-    # Real vote totals per task (non-gold decisive votes) — reused for both the per-row
-    # VOTES column and the "votes across tasks" stat card, so the two numbers can never
+    # Votes per task that count toward a ranking (service.vote_counts) — reused for both the
+    # per-row VOTES column and the "votes across tasks" stat card, so the two numbers can never
     # silently disagree.
-    vote_counts: dict[int, int] = (
-        dict(
-            db.execute(
-                select(Comparison.task_id, func.count(Vote.id))
-                .select_from(Vote)
-                .join(Comparison, Vote.comparison_id == Comparison.id)
-                .where(Comparison.is_gold.is_(False), Comparison.task_id.in_(task_ids))
-                .group_by(Comparison.task_id)
-            ).all()
-        )
-        if task_ids
-        else {}
-    )
+    by_task = service.vote_counts(db).by_task
+    vote_counts = {tid: by_task[tid] for tid in task_ids if by_task[tid]}
 
     # Difficulty tier, keyed by task — same table/join the /difficulty page reads from.
     # Tasks without a curated row simply have no tier (shown as "—"), never a guess.

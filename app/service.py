@@ -13,9 +13,12 @@ import json
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import NamedTuple
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from . import config, kingdoms, matchmaking, paradigms, ranking
 from .calibration import cohens_kappa
@@ -487,16 +490,27 @@ def _bt_matches_for_scope(
     return matches, groups, ties
 
 
-def _scope_rows(
+class _CountedVote(NamedTuple):
+    """One vote that counts toward a ranking."""
+
+    gen_a: int
+    gen_b: int
+    winner: str
+    group: int  # bootstrap cluster key
+    output_a: int
+    output_b: int
+    task_id: int
+
+
+def _counted_votes(
     db: Session,
-    criterion_id: int,
+    criterion_id: int | ScalarSelect[int],
     category_id: int | None = None,
     *,
     verified_only: bool = False,
     category_ids: set[int] | None = None,
-) -> list[tuple[int, int, str, int]]:
-    """(generator_a, generator_b, winner, bootstrap_group_key) for every ADMISSIBLE vote in a
-    scope — one row per comparison, before any tie is split.
+) -> list[_CountedVote]:
+    """Every ADMISSIBLE vote in a scope — one row per comparison, before any tie is split.
 
     This is the shared scan behind `_matches_for_scope` and `head_to_head_record`, and it is
     ONE query. It used to be one query plus four per vote: the loop resolved each comparison's
@@ -528,6 +542,9 @@ def _scope_rows(
             Comparison.id,
             Comparison.ballot_id,
             Vote.session_id,
+            Comparison.task_id,
+            out_a.id,
+            out_b.id,
             gen_a.id,
             gen_a.paradigm,
             gen_b.id,
@@ -568,8 +585,20 @@ def _scope_rows(
     voter_keys: dict[str, int] = {}
 
     ref_gens = mode_a_excluded_generator_ids(db)
-    rows: list[tuple[int, int, str, int]] = []
-    for winner, comp_id, ballot_id, session_id, a_id, a_par, b_id, b_par in db.execute(stmt).all():
+    rows: list[_CountedVote] = []
+    for (
+        winner,
+        comp_id,
+        ballot_id,
+        session_id,
+        task_id,
+        oa_id,
+        ob_id,
+        a_id,
+        a_par,
+        b_id,
+        b_par,
+    ) in db.execute(stmt).all():
         if winner == "bad":
             continue
         if a_id is None or b_id is None:
@@ -602,8 +631,48 @@ def _scope_rows(
             gkey = voter_keys.setdefault(session_id, len(voter_keys))
         else:
             gkey = ballot_id if ballot_id is not None else -comp_id
-        rows.append((a_id, b_id, winner, gkey))
+        rows.append(_CountedVote(a_id, b_id, winner, gkey, oa_id, ob_id, task_id))
     return rows
+
+
+def _scope_rows(
+    db: Session,
+    criterion_id: int,
+    category_id: int | None = None,
+    *,
+    verified_only: bool = False,
+    category_ids: set[int] | None = None,
+) -> list[tuple[int, int, str, int]]:
+    """(generator_a, generator_b, winner, bootstrap_group_key) per vote of `_counted_votes`."""
+    votes = _counted_votes(
+        db, criterion_id, category_id, verified_only=verified_only, category_ids=category_ids
+    )
+    return [(v.gen_a, v.gen_b, v.winner, v.group) for v in votes]
+
+
+@dataclass(frozen=True)
+class VoteCounts:
+    """How many counted votes each generator, output and task has."""
+
+    by_generator: Counter[int]
+    by_output: Counter[int]
+    by_task: Counter[int]
+
+
+def vote_counts(db: Session, criterion_slug: str = "overall") -> VoteCounts:
+    """The votes behind the rankings, tallied — the one source for every vote count a page shows.
+
+    `ModelOutput.n_comparisons` is matchmaking's exposure counter, not this: it also counts votes
+    the boards leave out (excluded cohorts, low trust, "both bad"). Pages summed it, so a model
+    could read as firm on its own page and provisional on its board."""
+    counts = VoteCounts(Counter(), Counter(), Counter())
+    # A subquery, not a lookup of its own: every page that shows a count pays for this.
+    crit_id = select(Criterion.id).where(Criterion.slug == criterion_slug).scalar_subquery()
+    for v in _counted_votes(db, crit_id):
+        counts.by_generator.update((v.gen_a, v.gen_b))
+        counts.by_output.update((v.output_a, v.output_b))
+        counts.by_task[v.task_id] += 1
+    return counts
 
 
 def head_to_head_record(
@@ -1838,6 +1907,7 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
     count is a cross-kingdom fact about the generator, not a kingdom-scoped one)."""
     names = generator_display_names(db)
     excluded = mode_a_excluded_generator_ids(db)
+    counted = vote_counts(db)
 
     # Bulk-load the non-gold outputs ONCE, grouped by generator and by task. `g.outputs` /
     # `t.outputs` are lazy relationships: touching them per row cost one round trip each (57
@@ -1853,7 +1923,7 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         outs = _outs_by_gen.get(g.id, [])
         if not outs:
             continue  # gold-only / empty generators don't appear on the public board
-        votes = sum(o.n_comparisons for o in outs)
+        votes = counted.by_generator[g.id]
         gen_rows.append(
             {
                 "generator": names.get(g.id, g.name),
@@ -1876,19 +1946,10 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
     }  # was db.get(Category, ...) per task
     tasks = db.execute(_tasks_stmt).scalars().all()
 
-    # Everything the per-task loop used to fetch one task at a time, as six grouped queries.
+    # Everything the per-task loop used to fetch one task at a time, as five grouped queries.
     # The loop cost 5-6 round trips PER TASK; on the live corpus that was ~100 statements for
     # 20 tasks, and it grows with the corpus. These are the same aggregates, grouped.
     _diff = {d.task_id: d for d in db.execute(select(TaskDifficulty)).scalars()}
-    _mode_a_votes = dict(
-        db.execute(
-            select(Comparison.task_id, func.count(Vote.id))
-            .select_from(Vote)
-            .join(Comparison, Vote.comparison_id == Comparison.id)
-            .where(Comparison.is_gold.is_(False))
-            .group_by(Comparison.task_id)
-        ).all()
-    )
     _judge_votes = dict(
         db.execute(
             select(JudgeVote.task_id, func.count(JudgeVote.id)).group_by(JudgeVote.task_id)
@@ -1923,7 +1984,7 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         outs = _outs_by_task.get(t.id, [])
         cat = _cats.get(t.category_id)
         diff = _diff.get(t.id)
-        mode_a_votes = _mode_a_votes.get(t.id, 0)
+        mode_a_votes = counted.by_task[t.id]
         judge_votes = _judge_votes.get(t.id, 0)
         has_mode_b = t.id in _metric_tasks
         # Mode-C: this task has a literature-sourced trait rubric, and the mean
