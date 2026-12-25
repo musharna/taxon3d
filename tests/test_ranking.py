@@ -184,3 +184,16 @@ def test_the_judge_prior_keeps_one_board():
     fit = _fit_with_voters(_BIG + _SPARSE, players, prior_frac=0.2, prior_floor=2.0)
     assert sum(fit.scores.values()) / len(players) == pytest.approx(ranking.BT_BASE)
     assert sum(fit.scores[p] for p in (1, 2, 3)) / 3 != pytest.approx(ranking.BT_BASE, abs=0.01)
+
+
+def test_votes_on_one_board_never_move_another_boards_significance():
+    players = [1, 2, 3]
+    matches = [(1, 2)] * 9 + [(2, 1)] * 6 + [(2, 3)] * 9 + [(3, 2)] * 5
+    alone = ranking.significance_matrix(players, matches, bootstrap=200)
+    both = ranking.significance_matrix([*players, 8, 9], matches + [(8, 9)] * 2, bootstrap=200)
+    assert {p: both.scores[p] for p in players} == alone.scores
+    assert {k: v for k, v in both.p_better.items() if set(k) <= set(players)} == alone.p_better
+    # Positive control: the other board is fitted, and resampled, on its own two votes.
+    assert both.p_better[(8, 9)] == 1.0
+    # Models that never met, even through others, cannot be compared.
+    assert {both.p_better[(p, q)] for p in players for q in (8, 9)} == {0.5}

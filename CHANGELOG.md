@@ -16,6 +16,7 @@ design spec (internal).
   text and image intervals until models that ranked apart shared a rank. Models no chain of
   votes connects are now fitted apart, each group centered on 1000, and a model with no votes
   stays at 1000 and no longer shifts the others. `scripts/reproduce_board.py` uses the same fit.
+  The significance page is fitted the same way, and shows 0.5 for two models on different boards.
   The AI-judge boards, whose prior plays every model against one fixed center, are unchanged.
 - **Public descriptions match what the arena does.** The README, methodology, home and organism
   pages said every model got the same single input under identical conditions; inputs differ by

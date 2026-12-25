@@ -272,6 +272,46 @@ def _connected_boards(matches: list[tuple[int, int]]) -> list[list[int]]:
     return list(boards.values())
 
 
+def _fit_boards(
+    boards: list[list[int]],
+    matches: list[tuple[int, int]],
+    bootstrap: int,
+    *,
+    reg: float,
+    seed: int,
+    groups: list[int] | None,
+    prior_frac: float = 0.0,
+    prior_floor: float = 0.0,
+) -> tuple[dict[int, float], dict[int, list[float]]]:
+    """(score, bootstrap samples) per player, each board fitted and resampled on its own."""
+    point: dict[int, float] = {}
+    samples: dict[int, list[float]] = {}
+    for board in boards:
+        members = set(board)
+        keep = [i for i, (w, _loser) in enumerate(matches) if w in members]
+        board_matches = matches if len(keep) == len(matches) else [matches[i] for i in keep]
+        point.update(
+            _strength_to_elo(
+                _fit_strengths(
+                    board, board_matches, reg=reg, prior_frac=prior_frac, prior_floor=prior_floor
+                )
+            )
+        )
+        samples.update(
+            _bootstrap_scores(
+                board,
+                board_matches,
+                bootstrap,
+                reg=reg,
+                seed=seed,
+                groups=None if groups is None else [groups[i] for i in keep],
+                prior_frac=prior_frac,
+                prior_floor=prior_floor,
+            )
+        )
+    return point, samples
+
+
 def bradley_terry(
     players: list[int],
     matches: list[tuple[int, int]],
@@ -318,34 +358,22 @@ def bradley_terry(
     # The prior plays everyone against one fixed center, so with it on the board is all connected.
     prior_on = prior_frac > 0.0 or prior_floor > 0.0
     boards = [players] if prior_on else _connected_boards(matches)
-    point: dict[int, float] = {}
-    lower: dict[int, float] = {}
-    upper: dict[int, float] = {}
-    for board in boards:
-        members = set(board)
-        keep = [i for i, (w, _loser) in enumerate(matches) if w in members]
-        board_matches = matches if len(keep) == len(matches) else [matches[i] for i in keep]
-        scores = _strength_to_elo(
-            _fit_strengths(
-                board, board_matches, reg=reg, prior_frac=prior_frac, prior_floor=prior_floor
-            )
-        )
-        samples = _bootstrap_scores(
-            board,
-            board_matches,
-            bootstrap,
-            reg=reg,
-            seed=seed,
-            groups=None if groups is None else [groups[i] for i in keep],
-            prior_frac=prior_frac,
-            prior_floor=prior_floor,
-        )
-        for pid in board:
-            point[pid] = lower[pid] = upper[pid] = scores[pid]
-            vals = sorted(samples.get(pid, []))
-            if vals:
-                lower[pid] = vals[max(0, int(0.025 * len(vals)) - 1)]
-                upper[pid] = vals[min(len(vals) - 1, int(0.975 * len(vals)))]
+    point, samples = _fit_boards(
+        boards,
+        matches,
+        bootstrap,
+        reg=reg,
+        seed=seed,
+        groups=groups,
+        prior_frac=prior_frac,
+        prior_floor=prior_floor,
+    )
+    lower, upper = dict(point), dict(point)
+    for pid in point:
+        vals = sorted(samples.get(pid, []))
+        if vals:
+            lower[pid] = vals[max(0, int(0.025 * len(vals)) - 1)]
+            upper[pid] = vals[min(len(vals) - 1, int(0.975 * len(vals)))]
 
     return BTResult(
         # A player with no games has nothing to fit and stays at BT_BASE.
@@ -389,12 +417,16 @@ def significance_matrix(
 
     `groups` mirrors `bradley_terry`: when given, whole ballot groups are resampled
     together so correlated K-wise-derived pairs don't fake-tighten the probabilities.
-    Self-matches are dropped, as in `bradley_terry`.
+    Self-matches are dropped and each connected board is fitted alone, as in `bradley_terry`.
+    Players on different boards never met, so their pair stays at the uninformative 0.5.
     """
     matches, groups = _decisive_matches(matches, groups)
-    point = _strength_to_elo(_fit_strengths(players, matches, reg=reg))
-    order = sorted(players, key=lambda p: point.get(p, BT_BASE), reverse=True)
-    samples = _bootstrap_scores(players, matches, bootstrap, reg=reg, seed=seed, groups=groups)
+    _require_listed(players, matches)
+    boards = _connected_boards(matches)
+    board_of = {pid: n for n, board in enumerate(boards) for pid in board}
+    fitted, samples = _fit_boards(boards, matches, bootstrap, reg=reg, seed=seed, groups=groups)
+    point = {p: fitted.get(p, BT_BASE) for p in players}
+    order = sorted(players, key=lambda p: point[p], reverse=True)
 
     p_better: dict[tuple[int, int], float] = {}
     for i in players:
@@ -402,8 +434,8 @@ def significance_matrix(
             if i == j:
                 continue
             si, sj = samples.get(i, []), samples.get(j, [])
-            if not si or not sj or len(si) != len(sj):
-                p_better[(i, j)] = 0.5  # no bootstrap data → uninformative
+            if not si or not sj or board_of[i] != board_of[j]:
+                p_better[(i, j)] = 0.5  # no bootstrap data, or never comparable → uninformative
                 continue
             wins = sum(1.0 for a, b in zip(si, sj) if a > b)
             wins += 0.5 * sum(1.0 for a, b in zip(si, sj) if a == b)
