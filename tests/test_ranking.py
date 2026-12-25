@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from app import ranking
 
 
@@ -136,3 +138,62 @@ def test_rank_by_ci_empty():
     from app.ranking import rank_by_ci
 
     assert rank_by_ci([]) == []
+
+
+# Two boards that never play each other, votes grouped by voter. The second is sparse and lopsided,
+# as the site's agentic and LLM boards were when they first got votes.
+_BIG = [(1, 2)] * 12 + [(2, 1)] * 8 + [(2, 3)] * 11 + [(3, 2)] * 9 + [(1, 3)] * 13 + [(3, 1)] * 7
+_SPARSE = [(11, 12), (12, 13), (13, 14), (11, 14), (15, 11)]
+
+
+def _fit_with_voters(matches, players, **kw):
+    return ranking.bradley_terry(
+        players, matches, bootstrap=40, groups=[i % 7 for i in range(len(matches))], **kw
+    )
+
+
+def test_votes_on_one_board_never_move_another():
+    """Fitted jointly, the sparse board's resampling noise reached the big board through the shared
+    geometric mean: its intervals widened, and models that ranked apart shared a rank."""
+    alone = _fit_with_voters(_BIG, [1, 2, 3])
+    both = _fit_with_voters(_BIG + _SPARSE, [1, 2, 3, 11, 12, 13, 14, 15])
+    for p in (1, 2, 3):
+        assert (both.scores[p], both.lower[p], both.upper[p], both.n_games[p]) == (
+            alone.scores[p],
+            alone.lower[p],
+            alone.upper[p],
+            alone.n_games[p],
+        )
+    # Positive control: one vote that joins the boards does move the big one.
+    joined = _fit_with_voters(_BIG + _SPARSE + [(11, 1)], [1, 2, 3, 11, 12, 13, 14, 15])
+    assert joined.scores[1] != alone.scores[1]
+
+
+def test_each_board_and_an_unplayed_model_are_centered_on_the_base():
+    fit = _fit_with_voters(_BIG + _SPARSE, [1, 2, 3, 11, 12, 13, 14, 15, 99])
+    assert sum(fit.scores[p] for p in (1, 2, 3)) / 3 == pytest.approx(ranking.BT_BASE)
+    assert sum(fit.scores[p] for p in (11, 12, 13, 14, 15)) / 5 == pytest.approx(ranking.BT_BASE)
+    assert (fit.scores[99], fit.lower[99], fit.upper[99], fit.n_games[99]) == (
+        ranking.BT_BASE,
+    ) * 3 + (0.0,)
+
+
+def test_the_judge_prior_keeps_one_board():
+    """The prior plays every model against one fixed center, so nothing is disconnected."""
+    players = [1, 2, 3, 11, 12, 13, 14, 15]
+    fit = _fit_with_voters(_BIG + _SPARSE, players, prior_frac=0.2, prior_floor=2.0)
+    assert sum(fit.scores.values()) / len(players) == pytest.approx(ranking.BT_BASE)
+    assert sum(fit.scores[p] for p in (1, 2, 3)) / 3 != pytest.approx(ranking.BT_BASE, abs=0.01)
+
+
+def test_votes_on_one_board_never_move_another_boards_significance():
+    players = [1, 2, 3]
+    matches = [(1, 2)] * 9 + [(2, 1)] * 6 + [(2, 3)] * 9 + [(3, 2)] * 5
+    alone = ranking.significance_matrix(players, matches, bootstrap=200)
+    both = ranking.significance_matrix([*players, 8, 9], matches + [(8, 9)] * 2, bootstrap=200)
+    assert {p: both.scores[p] for p in players} == alone.scores
+    assert {k: v for k, v in both.p_better.items() if set(k) <= set(players)} == alone.p_better
+    # Positive control: the other board is fitted, and resampled, on its own two votes.
+    assert both.p_better[(8, 9)] == 1.0
+    # Models that never met, even through others, cannot be compared.
+    assert {both.p_better[(p, q)] for p in players for q in (8, 9)} == {0.5}
