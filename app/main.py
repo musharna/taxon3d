@@ -1139,7 +1139,7 @@ def leaderboard(
             "leaderboard_hub.html",
             {
                 "cards": cards,
-                "counted_votes": _counted_votes(all_rows),
+                "counted_votes": _board_votes(all_rows),
                 "lb_share": lb_share,
                 "firm_vote_threshold": service.FIRM_VOTE_THRESHOLD,
                 **controls_ctx,
@@ -1185,7 +1185,7 @@ def leaderboard(
             and paradigm not in config.ARENA_VOTE_PARADIGMS,
             "sel_paradigm": paradigm,
             # Before _finish folds re-hosts of one model under their canonical row.
-            "counted_votes": _counted_votes(groups.get(paradigm, [])),
+            "counted_votes": _board_votes(groups.get(paradigm, [])),
             "lb_share": lb_share,
             "paradigm_options": paradigm_options,
             "paradigm_display_names": paradigms.DISPLAY_NAMES,
@@ -1669,7 +1669,7 @@ def model_og_card(slug: str, db: Session = Depends(get_db)):
     )
 
 
-def _counted_votes(rows: list[dict]) -> int:
+def _board_votes(rows: list[dict]) -> int:
     """The votes behind a set of board rows. Each vote is one game for two models of one board.
     Not `matchmaking.total_votes`, which also counts attention checks, "both bad" and votes the
     boards leave out."""
@@ -1691,7 +1691,7 @@ def _leaderboard_card_facts(db: Session, kingdom: str) -> tuple[str, int, int, i
     # "Models ranked" counts the rated set only: an entrant with no game carries just the default
     # prior and is not a rung on the ladder (same rule as `rank_of` in _model_share_context).
     n_models = sum(1 for r in rows if (r.get("n_games") or 0) > 0)
-    return scope_label, n_models, n_methods, _counted_votes(rows)
+    return scope_label, n_models, n_methods, _board_votes(rows)
 
 
 def _leaderboard_share_context(scope_label: str, kingdom: str) -> dict:

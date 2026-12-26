@@ -143,7 +143,7 @@ def model_standing(
     """
     if votes <= 0 or rank is None or bt_score is None:
         # No rank exists. Say so; never dress the default prior up as a standing. Votes can exist
-        # without a rank (a vote is counted at once, the rank waits for the next recompute), so the
+        # without a rank (the count is read from the votes, the rank from the stored ratings), so the
         # count is stated rather than denied.
         if votes > 0:
             sub = f"{_votes(votes)} in {modality}, no rank yet"

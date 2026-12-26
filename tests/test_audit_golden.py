@@ -299,8 +299,8 @@ def test_og_standing_and_description_golden():
 
 
 def test_og_unranked_model_with_votes_is_not_called_voteless():
-    """A vote is counted as soon as it is cast, but the rank waits for the next recompute, so a
-    model can have votes and no rank. The card and meta text must not then claim zero."""
+    """The count is read from the votes and the rank from the stored ratings, so a model can have
+    votes and no rank. The card and meta text must not then claim zero."""
     from app import og
 
     zero = og.model_standing(
