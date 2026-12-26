@@ -299,8 +299,8 @@ def test_og_standing_and_description_golden():
 
 
 def test_og_unranked_model_with_votes_is_not_called_voteless():
-    """`service.apply_vote` counts a `bad` vote in `n_comparisons` (the page's vote count) but not
-    in `n_games`, so a model can have votes and no rank. The card and meta text then claim zero."""
+    """The count is read from the votes and the rank from the stored ratings, so a model can have
+    votes and no rank. The card and meta text must not then claim zero."""
     from app import og
 
     zero = og.model_standing(
@@ -352,25 +352,25 @@ def test_leaderboard_card_facts_golden(monkeypatch):
     rows = [
         {"paradigm": "image_recon", "n_games": 9},
         {"paradigm": "image_recon", "n_games": 3},
-        {"paradigm": "text_native", "n_games": 5},
+        {"paradigm": "text_native", "n_games": 6},
     ]
     monkeypatch.setattr(main, "_leaderboard_rows", lambda *a, **k: rows)
-    monkeypatch.setattr(main.matchmaking, "total_votes", lambda db: 17)
-    assert main._leaderboard_card_facts(None, "all") == (main.config.SITE_NAME, 3, 2, 17)
+    monkeypatch.setattr(main.matchmaking, "total_votes", lambda db: 17)  # not the card's number
+    assert main._leaderboard_card_facts(None, "all") == (main.config.SITE_NAME, 3, 2, 9)
 
 
 def test_leaderboard_card_counts_only_ranked_models(monkeypatch):
     from app import main
 
     rows = [
-        {"paradigm": "image_recon", "n_games": 9},
+        {"paradigm": "image_recon", "n_games": 8},
         {"paradigm": "image_recon", "n_games": 0},
         {"paradigm": "text_native", "n_games": 0},
     ]
     monkeypatch.setattr(main, "_leaderboard_rows", lambda *a, **k: rows)
     monkeypatch.setattr(main.matchmaking, "total_votes", lambda db: 9)
     label, n_models, n_methods, votes = main._leaderboard_card_facts(None, "all")
-    assert (label, n_methods, votes) == (main.config.SITE_NAME, 2, 9)  # positive control
+    assert (label, n_methods, votes) == (main.config.SITE_NAME, 2, 4)  # positive control
     assert n_models == 1  # drawn as "1 models ranked"; only one row has a rank
 
 

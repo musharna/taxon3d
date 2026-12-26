@@ -1,8 +1,8 @@
 """`app.main._leaderboard_card_facts`: the exact numbers on a leaderboard's share card (#195).
 
 No test read this function's result: the card is a PNG and its route caches the bytes. The
-board rows and the vote total are replaced with recorders, so each fact is seen to come from
-the right source with the right scope.
+board rows and the site's vote total are replaced with recorders, so each fact is seen to come
+from the right source with the right scope: the votes are the ones behind the rows.
 """
 
 from __future__ import annotations
@@ -39,9 +39,9 @@ def calls(monkeypatch):
     return log
 
 
-def test_a_kingdom_card_counts_its_rows_and_methods_and_the_site_wide_votes(calls):
-    assert main._leaderboard_card_facts("DB", "fungi") == ("Fungi", 6, 2, 1234)
-    assert calls == [("rows", "DB", ("overall", "all", None, "fungi")), ("votes", "DB")]
+def test_a_kingdom_card_counts_its_rows_and_methods_and_the_votes_behind_them(calls):
+    assert main._leaderboard_card_facts("DB", "fungi") == ("Fungi", 6, 2, 3)
+    assert calls == [("rows", "DB", ("overall", "all", None, "fungi"))]
 
 
 @pytest.mark.parametrize(

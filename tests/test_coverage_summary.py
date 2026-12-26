@@ -77,33 +77,39 @@ def test_coverage_summary_generators_and_tasks():
         db.flush()
         db.add(TaskDifficulty(task_id=task.id, tier="hard"))
 
-        # firm generator: 2 outputs, 40 total votes (>= threshold)
+        # n_comparisons is matchmaking's counter: set to values no count below may show.
+        # firm generator: 2 outputs, 40 counted votes (>= threshold)
         gfirm = _gen(db, "cov-gfirm", "Firm")
         ofirm = _out(db, task, gfirm, 0, n_cmp=25)
-        _out(db, task, gfirm, 1, n_cmp=15)
+        ofirm2 = _out(db, task, gfirm, 1, n_cmp=16)
         # provisional generator: 1 output, 3 votes
         gprov = _gen(db, "cov-gprov", "Prov")
-        oprov = _out(db, task, gprov, 0, n_cmp=3)
+        oprov = _out(db, task, gprov, 0, n_cmp=33)
         # reference-scan generator: excluded from Mode-A
         gscan = _gen(db, "cov-gscan", "Scan")
         _out(db, task, gscan, 0, source="rose-x", n_cmp=99)
+        # the opponent in most of the firm generator's votes
+        ofoil = _out(db, task, _gen(db, "cov-gfoil", "Foil"), 0)
         # gold-only generator: must NOT appear at all
         ggold = _gen(db, "cov-ggold", "Gold")
         _out(db, task, ggold, 0, is_gold=True, n_cmp=5)
         # Mode-B signal: a Metric on one output
         db.add(Metric(output_id=ofirm.id, chamfer=0.1))
-        # one decisive Mode-A vote on a non-gold comparison for this task
-        cmp = Comparison(
-            task_id=task.id,
-            output_a_id=ofirm.id,
-            output_b_id=oprov.id,
-            criterion_id=crit.id,
-            session_id="cov-sess",
-            is_gold=False,
-        )
-        db.add(cmp)
-        db.flush()
-        db.add(Vote(comparison_id=cmp.id, winner="a", session_id="cov-sess"))
+        # 40 votes that count, then one "both bad" and one attention check that do not
+        cast = [(ofirm, oprov, "a", False)] * 3 + [(ofoil, ofirm2, "tie", False)] * 37
+        cast += [(ofirm, oprov, "bad", False), (ofirm, oprov, "a", True)]
+        for a, b, winner, gold in cast:
+            cmp = Comparison(
+                task_id=task.id,
+                output_a_id=a.id,
+                output_b_id=b.id,
+                criterion_id=crit.id,
+                session_id="cov-sess",
+                is_gold=gold,
+            )
+            db.add(cmp)
+            db.flush()
+            db.add(Vote(comparison_id=cmp.id, winner=winner, session_id="cov-sess"))
         db.commit()
 
         summ = service.coverage_summary(db)
@@ -123,7 +129,7 @@ def test_coverage_summary_generators_and_tasks():
 
         trow = next(t for t in summ["tasks"] if t["task"] == "cov-task")
         assert trow["category"] == "CovCat" and trow["tier"] == "hard"
-        # non-gold outputs only: firm(2) + prov(1) + scan(1) = 4; generators = 3 (gold excluded)
-        assert trow["outputs"] == 4 and trow["generators"] == 3
-        assert trow["mode_a_votes"] == 1
+        # non-gold outputs only: firm(2) + prov(1) + scan(1) + foil(1); gold excluded
+        assert trow["outputs"] == 5 and trow["generators"] == 4
+        assert trow["mode_a_votes"] == 40
         assert trow["has_mode_b"] is True

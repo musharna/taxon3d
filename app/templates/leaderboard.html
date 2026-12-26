@@ -139,7 +139,7 @@
       {% endif %}
       <p class="subtle lb-source-note">
         Ranked by human votes ·
-        <span class="mono lb-votecount">{{ total_votes }} cast</span> ·
+        <span class="mono lb-votecount">{{ "{:,}".format(counted_votes) }} counted</span> ·
         <a
           class="lb-judge-link"
           href="/leaderboard/judge?criterion={{ sel_criterion }}&category={{ sel_category }}{% if sel_paradigm %}&modality={{ sel_paradigm }}{% endif %}"

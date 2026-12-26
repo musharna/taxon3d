@@ -21,11 +21,11 @@ cannot drift into a second identifier — the failure mode this repo keeps redis
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from . import kingdoms, paradigms, service
-from .models import Category, Comparison, ModelOutput, Task, TaskDifficulty, Vote
+from .models import Category, ModelOutput, Task, TaskDifficulty
 from .service import _gallery_slug
 
 
@@ -126,17 +126,9 @@ def build_organism(db: Session, slug: str) -> dict | None:
     cat: Category | None = tasks[0].category
     kingdom = kingdoms.KINGDOM_OF.get(cat.slug, "all") if cat else "all"
 
-    # Human votes per task, counted the way /tasks counts them (non-gold decisive votes) so the
-    # two pages can never report different totals for the same task.
-    vote_counts: dict[int, int] = dict(
-        db.execute(
-            select(Comparison.task_id, func.count(Vote.id))
-            .select_from(Vote)
-            .join(Comparison, Vote.comparison_id == Comparison.id)
-            .where(Comparison.is_gold.is_(False), Comparison.task_id.in_(task_ids))
-            .group_by(Comparison.task_id)
-        ).all()
-    )
+    # Human votes per task and output, counted the way /tasks counts them (service.vote_counts)
+    # so the two pages can never report different totals for the same task.
+    counted = service.vote_counts(db)
     tier_by_task: dict[int, str] = dict(
         db.execute(
             select(TaskDifficulty.task_id, TaskDifficulty.tier).where(
@@ -151,7 +143,7 @@ def build_organism(db: Session, slug: str) -> dict | None:
             "title": t.title,
             "prompt": t.prompt,
             "tier": tier_by_task.get(t.id),
-            "votes": vote_counts.get(t.id, 0),
+            "votes": counted.by_task[t.id],
             "n_outputs": sum(1 for o in t.outputs if not o.is_gold and o.hidden_at is None),
         }
         for t in tasks
@@ -183,7 +175,7 @@ def build_organism(db: Session, slug: str) -> dict | None:
                 },
             )
             row["outputs"] += 1
-            row["votes"] += o.n_comparisons
+            row["votes"] += counted.by_output[o.id]
     order = {p: i for i, p in enumerate(paradigms.PARADIGMS)}
     model_rows = sorted(
         models.values(),

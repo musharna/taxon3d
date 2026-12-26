@@ -18,6 +18,12 @@ design spec (internal).
   stays at 1000 and no longer shifts the others. `scripts/reproduce_board.py` uses the same fit.
   The significance page is fitted the same way, and shows 0.5 for two models on different boards.
   The AI-judge boards, whose prior plays every model against one fixed center, are unchanged.
+- **Every vote count on the site is the votes the rankings use.** Model, coverage and organism
+  pages added up matchmaking's exposure counter, and the leaderboard header and task pages counted
+  every stored vote, so attention checks, "both bad" answers and internal test votes were included
+  on some pages and not on others. Ten models read as firm on their own page and provisional on
+  their board. All pages now share one tally (`service.vote_counts`); a board's header counts that
+  board's votes, not the site's.
 - **Public descriptions match what the arena does.** The README, methodology, home and organism
   pages said every model got the same single input under identical conditions; inputs differ by
   method, and the pages now say how. They also say what a vote measures (one overall choice),

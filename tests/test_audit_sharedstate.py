@@ -300,9 +300,11 @@ def lb_card(monkeypatch):
     return NS(main=main, drawn=drawn)
 
 
-def _rated(db, c, g) -> None:
-    db.add(Rating(generator_id=g.id, category_id=None, criterion_id=c.id, n_games=3))
+def _rated(db, c, g) -> Rating:
+    row = Rating(generator_id=g.id, category_id=None, criterion_id=c.id, n_games=3)
+    db.add(row)
     db.commit()
+    return row
 
 
 def test_leaderboard_card_redraws_when_a_vote_lands(db, lb_card):
@@ -313,17 +315,18 @@ def test_leaderboard_card_redraws_when_a_vote_lands(db, lb_card):
     g1, g2 = gen(db, "g1", "One"), gen(db, "g2", "Two")
     o1, o2 = out(db, t, g1), out(db, t, g2)
     c = crit(db, "overall")
-    _rated(db, c, g1)
-    _rated(db, c, g2)
+    ratings = [_rated(db, c, g1), _rated(db, c, g2)]  # 3 games each: 3 votes between them
     assert route(scope="all", db=db).body == b"card-1"
     assert route(scope="all", db=db).body == b"card-1"  # memo hit: not redrawn
     voter(db, "s1")
     vote(db, o1, o2, c, "a", session="s1")
+    for r in ratings:
+        r.n_games += 1  # as service.apply_vote does
     db.commit()
     assert route(scope="all", db=db).body == b"card-2"
     assert lb_card.drawn == [
-        {"scope_label": "Taxon3D", "n_models": 2, "n_methods": 1, "votes": 0},
-        {"scope_label": "Taxon3D", "n_models": 2, "n_methods": 1, "votes": 1},
+        {"scope_label": "Taxon3D", "n_models": 2, "n_methods": 1, "votes": 3},
+        {"scope_label": "Taxon3D", "n_models": 2, "n_methods": 1, "votes": 4},
     ]
 
 
@@ -333,18 +336,18 @@ def test_leaderboard_card_redraws_after_a_recompute(db, lb_card):
     g1, g2 = gen(db, "g1", "One"), gen(db, "g2", "Two")
     _rated(db, c, g1)
     assert route(scope="all", db=db).body == b"card-1"
-    assert lb_card.drawn == [{"scope_label": "Taxon3D", "n_models": 1, "n_methods": 1, "votes": 0}]
+    assert lb_card.drawn == [{"scope_label": "Taxon3D", "n_models": 1, "n_methods": 1, "votes": 1}]
 
     _rated(db, c, g2)  # a recompute rates a second model; no vote lands
 
     # Positive control: the facts the card is drawn from have moved.
-    assert lb_card.main._leaderboard_card_facts(db, "all") == ("Taxon3D", 2, 1, 0)
+    assert lb_card.main._leaderboard_card_facts(db, "all") == ("Taxon3D", 2, 1, 3)
     assert route(scope="all", db=db).body == b"card-2"
     assert lb_card.drawn[-1] == {
         "scope_label": "Taxon3D",
         "n_models": 2,
         "n_methods": 1,
-        "votes": 0,
+        "votes": 3,
     }
 
 
