@@ -11,6 +11,20 @@ FROM python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1
 # trimesh needs nothing heavy for GLB export; keep the image lean.
 WORKDIR /app
 
+# The share cards (app/og.py) draw with DejaVu, resolved from matplotlib's bundled copy or from
+# /usr/share/fonts. Neither existed here — matplotlib is research-only and the slim base carries
+# no font at all — so every card silently fell back to PIL's own face, which has no en dash and
+# no arrow: `Bradley–Terry` and `Image→3D` unfurled with a .notdef box. fonts-dejavu-core is
+# ~1 MB and is the face app/og.py already looks for. The assertion is the point of this layer: a
+# base image or a package rename that takes the font away again fails the BUILD, rather than
+# shipping a degraded card nobody looks at until it is on social media.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -c "import glob, sys; \
+hits = glob.glob('/usr/share/fonts/**/DejaVuSans.ttf', recursive=True); \
+sys.exit(0) if hits else sys.exit('no DejaVuSans.ttf in the image: share cards would fall back')"
+
 # Runtime deps PLUS the scale backends. The public deploy uses S3-compatible object storage
 # (deploy/README.md) — BIO3D_STORAGE_BACKEND=s3 — and boto3 does not ship in requirements.txt.
 # An image built from requirements.txt alone booted and could not reach its assets. psycopg is

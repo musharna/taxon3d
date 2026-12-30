@@ -133,7 +133,7 @@ def test_leaderboard_card_draws_exactly_its_scope_size_and_votes(monkeypatch):
     img, calls = _render(monkeypatch, scope_label="Taxon3D", n_models=12, n_methods=3, votes=12345)
     assert calls == [
         ("ellipse", ((72, 62, 94, 84),), {"fill": og.ACCENT}),
-        ("text", ((108, 56), "BIO 3D ARENA"), {"font": (True, 30), "fill": og.TEXT}),
+        ("text", ((108, 56), og.WORDMARK), {"font": (True, 30), "fill": og.TEXT}),
         # The longest label the route passes (865 px in DejaVu Sans Bold 72) fits at full size.
         ("text", ((72, 122), "Taxon3D leaderboard"), {"font": (True, 72), "fill": og.TEXT}),
         (

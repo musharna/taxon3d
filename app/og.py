@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 W, H = 1200, 630
 MARGIN = 72
 
+#: The eyebrow on every card. The site's own name, not the pre-launch one.
+WORDMARK = "TAXON3D"
+
 # v2 design tokens, sampled to sRGB (the CSS is OKLCH; PIL is not).
 BG = (18, 22, 31)  # ~ --bg  oklch(0.165 0.018 258)
 PANEL = (27, 32, 43)  # ~ --panel
@@ -48,8 +51,15 @@ _FONTS: dict[tuple[bool, int], ImageFont.FreeTypeFont] = {}
 
 
 def font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
-    """DejaVu at `size` (cached). Resolved from matplotlib's bundled copy or the system —
-    the runtime never ships a font of its own."""
+    """DejaVu at `size` (cached). Resolved from matplotlib's bundled copy or the system.
+
+    The runtime ships no font of its own, so the image it runs in has to carry one: the
+    Dockerfile installs fonts-dejavu-core and fails the build if the face is not there
+    afterwards. Without it every card fell back to PIL's bundled face, which has no en dash and
+    no arrow — `Bradley–Terry` and `Image→3D` each unfurled with a .notdef box in the middle,
+    on the one image the product shows to people who have not visited it yet. The fallback below
+    still exists so a local run without fonts draws a card instead of raising; what it must not
+    do is reach production unnoticed, and that is the build check's job, not this function's."""
     key = (bold, size)
     hit = _FONTS.get(key)
     if hit is not None:
@@ -82,9 +92,13 @@ def new_card() -> tuple[Image.Image, ImageDraw.ImageDraw]:
 
 
 def draw_wordmark(d: ImageDraw.ImageDraw, x: int, y: int) -> None:
-    """The eyebrow: accent dot + BIO 3D ARENA. Same mark on every card."""
+    """The eyebrow: accent dot + the site wordmark. Same mark on every card.
+
+    It reads TAXON3D because that is what the site is called everywhere else — the nav, the
+    page titles, the domain. The card kept the pre-launch name BIO 3D ARENA, so the one image
+    posted to social media was the one place the product introduced itself under a dead name."""
     d.ellipse([x, y + 6, x + 22, y + 28], fill=ACCENT)
-    d.text((x + 36, y), "BIO 3D ARENA", font=font(True, 30), fill=TEXT)
+    d.text((x + 36, y), WORDMARK, font=font(True, 30), fill=TEXT)
 
 
 def fit_font(
