@@ -1,0 +1,29 @@
+{
+  "as_of": "2026-08-16",
+  "methods": {
+    "agentic": {
+      "entered": 144,
+      "failed": 37,
+      "group_photo_entered": 0,
+      "group_photo_failed": 0
+    },
+    "image_recon": {
+      "entered": 161,
+      "failed": 64,
+      "group_photo_entered": 32,
+      "group_photo_failed": 29
+    },
+    "procedural_llm": {
+      "entered": 257,
+      "failed": 72,
+      "group_photo_entered": 0,
+      "group_photo_failed": 0
+    },
+    "text_native": {
+      "entered": 101,
+      "failed": 2,
+      "group_photo_entered": 0,
+      "group_photo_failed": 0
+    }
+  }
+}

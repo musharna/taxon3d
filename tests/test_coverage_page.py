@@ -15,7 +15,7 @@ def test_coverage_page_renders():
     body = r.text
     assert "Coverage &amp; governance" in body or "Coverage & governance" in body
     # governance policy claims are present
-    assert "A vote already cast is never taken back" in body
+    assert "Hiding an output does not remove its votes" in body
     assert "least-compared" in body  # fairness claim
 
 

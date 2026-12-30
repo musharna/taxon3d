@@ -14,6 +14,7 @@ import logging
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 from sqlalchemy import delete, func, or_, select
@@ -1894,6 +1895,12 @@ def modality_hub_cards(
     return cards
 
 
+#: What the entry check removed before this database was exported, per method. The export drops
+#: those outputs, so nothing here can count them; scripts/entry_check_counts.py writes the file.
+ENTRY_CHECK = json.loads(
+    (Path(__file__).resolve().parent / "data" / "entry_check.json").read_text(encoding="utf-8")
+)
+
 #: Every reason an output is not servable to a human voter, with the wording /coverage uses to
 #: name it. The page renders this mapping rather than a hand-written list: the bug that made it
 #: necessary was a page claiming two exclusions while the pool applied a third, and a prose list
@@ -1962,6 +1969,13 @@ def vote_pool_predicate(db: Session):
         return reason(o) is not None
 
     return excluded
+
+
+def _input_photo(o: ModelOutput) -> str | None:
+    """The photo an output was made from, or None. Call it on votable and hidden outputs only:
+    `vote_pool_exclusion` has already set aside any row whose meta does not parse."""
+    photo = json.loads(o.meta_json or "{}").get("input_image")
+    return photo if isinstance(photo, str) else None
 
 
 def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
@@ -2112,15 +2126,27 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
     # output and the only one with no recorded reason (`hidden_at` is a bare timestamp — see
     # scripts/export_hf_dataset.py).
     counts: Counter[str] = Counter()
-    hidden_gids: set[int] = set()
+    hidden_outs: list[ModelOutput] = []
+    photos_in_use: dict[int, set[str]] = defaultdict(set)  # task id -> its votable input photos
     for outs in _outs_by_gen.values():
         for o in outs:
             why = why_not(o)
             if why is None:
+                if photo := _input_photo(o):
+                    photos_in_use[o.task_id].add(photo)
                 continue
             counts[why] += 1
             if why == "hidden":
-                hidden_gids.add(o.generator_id)
+                hidden_outs.append(o)
+    # The one cause of a hide the data does show: the subject's photo was changed, and the
+    # outputs made from the old one were hidden.
+    replaced = sum(
+        1
+        for o in hidden_outs
+        if (photo := _input_photo(o))
+        and photos_in_use[o.task_id]
+        and photo not in photos_in_use[o.task_id]
+    )
     unlabelled = set(counts) - set(VOTE_POOL_EXCLUSIONS)
     if unlabelled:  # a new branch with no public wording: fail here, not silently on the page
         raise RuntimeError(f"vote-pool exclusions with no description: {sorted(unlabelled)}")
@@ -2128,13 +2154,15 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         "counts": {k: counts[k] for k in VOTE_POOL_EXCLUSIONS if counts[k]},
         "descriptions": dict(VOTE_POOL_EXCLUSIONS),
         "hidden": counts["hidden"],
-        "hidden_generators": len(hidden_gids),
+        "hidden_generators": len({o.generator_id for o in hidden_outs}),
+        "hidden_replaced_photo": replaced,
     }
     return {
         "generators": gen_rows,
         "tasks": task_rows,
         "by_paradigm": by_paradigm,
         "withheld": withheld,
+        "entry_check": ENTRY_CHECK,
     }
 
 

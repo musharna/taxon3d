@@ -171,6 +171,7 @@ WITHHELD = {
     "descriptions": dict(service.VOTE_POOL_EXCLUSIONS),
     "hidden": 1,
     "hidden_generators": 1,
+    "hidden_replaced_photo": 0,
 }
 
 
@@ -182,6 +183,7 @@ def test_the_whole_summary(db, monkeypatch):
         "tasks": [ROW_A, ROW_B, ROW_C, ROW_E],
         "by_paradigm": BY_PARADIGM,
         "withheld": WITHHELD,
+        "entry_check": service.ENTRY_CHECK,
     }
     assert calls == ["names", "excl", "votes"]
 
@@ -194,6 +196,7 @@ def test_a_kingdom_scopes_the_tasks_only(db, monkeypatch):
         "tasks": [ROW_A, ROW_C],
         "by_paradigm": BY_PARADIGM,
         "withheld": WITHHELD,
+        "entry_check": service.ENTRY_CHECK,
     }
     assert service.coverage_summary(db, category_ids=set())["tasks"] == []
 
@@ -213,11 +216,13 @@ def test_an_empty_database(db):
         "generators": [],
         "tasks": [],
         "by_paradigm": {},
+        "entry_check": service.ENTRY_CHECK,
         "withheld": {
             "counts": {},
             "descriptions": dict(service.VOTE_POOL_EXCLUSIONS),
             "hidden": 0,
             "hidden_generators": 0,
+            "hidden_replaced_photo": 0,
         },
     }
 

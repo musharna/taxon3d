@@ -8,6 +8,7 @@ corpus out of the pool. These tests hold the published number to the pool's own 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import uuid
 
@@ -117,15 +118,44 @@ def test_the_page_lists_each_exclusion_the_pool_applied_with_its_count():
     # The claim the data contradicts is gone...
     assert "no deprecation mechanism" not in body
     assert "not removed to flatter the board" not in body
-    # ...replaced by the count itself, and by what the site cannot tell the reader.
+    # ...replaced by the count itself, and by what is known about the hides.
     assert str(hidden) in body
-    assert "an administrator has hidden" in body and "stores no reason" in body
+    assert "an administrator has hidden" in body and "No reason is stored with a hide" in body
     # every reason the pool actually fired is named, not just the hide
     for key, count in counts.items():
         assert service.VOTE_POOL_EXCLUSIONS[key] in body, key
         assert str(count) in body
-    # The surviving true claim stays: a cast vote still counts.
-    assert "never taken back" in body
+    # A hide keeps its votes; an output that failed the entry check took its votes with it, so
+    # the page may not claim that no vote is ever dropped.
+    assert "Hiding an output does not remove its votes" in body
+    assert "never taken back" not in body
+
+
+def test_hides_that_follow_a_photo_change_are_counted_from_the_outputs():
+    """The page says how many hidden outputs came from a photo the subject no longer uses. That
+    number once sat in the template as "26 of the 33", beside a live count of the same hides."""
+
+    def replaced(db):
+        return service.coverage_summary(db)["withheld"]["hidden_replaced_photo"]
+
+    with SessionLocal() as db:
+        before = replaced(db)
+        _, outs = _generator_with_outputs(db, n=5, hide=3)
+        old, same, none, *votable = outs
+        old.meta_json = json.dumps({"input_image": "reference/old.jpg"})
+        same.meta_json = json.dumps({"input_image": "reference/new.jpg"})
+        for o in votable:
+            o.meta_json = json.dumps({"input_image": "reference/new.jpg"})
+        db.commit()
+        assert replaced(db) == before + 1  # `same` kept its photo; `none` never had one
+        body = " ".join(client.get("/coverage").text.split())
+        assert f"but {before + 1} of them were made from an input photo" in body
+
+        # With no votable output left, nothing shows that the photo was replaced.
+        for o in votable:
+            o.hidden_at = dt.datetime(2026, 8, 1)
+        db.commit()
+        assert replaced(db) == before
 
 
 def test_every_branch_the_pool_can_fire_has_public_wording():

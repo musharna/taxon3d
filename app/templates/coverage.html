@@ -49,6 +49,42 @@
   </div>
 
   <div class="cov-panel prose">
+    <h3>Outputs that failed the entry check</h3>
+    <p>Every output is checked before it is published. Those that fail are not on this site, so
+      they are missing from every other number here.</p>
+    <div class="ranktable-wrap">
+      <table class="ranktable">
+        <thead>
+          <tr><th>METHOD</th><th>FAILED</th></tr>
+        </thead>
+        <tbody>
+          {% for paradigm, n in entry_check.methods|dictsort %}
+          <tr>
+            <td class="gen">{{ paradigm_display_names.get(paradigm, paradigm) }}</td>
+            <td class="num">{{ n.failed }} of {{ n.entered }} ({{ (100 * n.failed / n.entered)|round|int }}%)</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li><b>What fails</b>: a broken mesh, or a model that is not one whole specimen of the
+        right organism.</li>
+      {% for paradigm, n in entry_check.methods|dictsort if n.group_photo_failed %}
+      <li><b>Some failures come from the photo</b>: {{ n.group_photo_failed }} of the
+        {{ n.failed }} {{ paradigm_display_names.get(paradigm, paradigm) }} failures are three
+        mushrooms whose input photo shows several specimens. A model that copied the photo
+        faithfully failed for showing more than one.</li>
+      {% endfor %}
+      <li><b>Who judges</b>: a script checks the mesh and an AI model (Claude) judges the rest.
+        The judge was developed against human labels made within the project. No independent
+        human audit has been done yet.</li>
+    </ul>
+    <p class="subtle">Last checked {{ entry_check.as_of }}. Outputs hidden by an administrator
+      are not counted here.</p>
+  </div>
+
+  <div class="cov-panel prose">
     <h3>How models enter &amp; compete</h3>
     <ul>
       <li><b>Entry</b> — every output is added by an administrator or via the public
@@ -58,16 +94,18 @@
       <li><b>Fair matchmaking</b> — pairs are drawn by a sampler that <b>biases toward the
         least-compared outputs</b>, so coverage spreads evenly rather than concentrating votes
         on a favoured few. Every model is drawn from the same pool by the same sampler.</li>
-      <li><b>A vote already cast is never taken back</b> — scores are fitted from every counted
-        vote, including votes on outputs later withheld, so what competed stays on the record.</li>
-      <li><b>What is held out of the Mode-A perceptual pool</b>, counted from the pool itself —
-        the VOTABLE OUTPUTS column above is what is left:
+      <li><b>Hiding an output does not remove its votes</b> — they still count toward the
+        ranking. Votes on an output that failed the entry check do not.</li>
+      <li><b>Published outputs held out of the Mode-A perceptual pool</b>, counted from the pool
+        itself — the VOTABLE OUTPUTS column above is what is left:
         {% if withheld and withheld.counts %}
         <ul>
           {% for key, n in withheld.counts.items() %}
           <li>{{ n }} — {{ withheld.descriptions[key] }}{% if key == 'hidden' %}, across
             {{ withheld.hidden_generators }} generator{{ 's' if withheld.hidden_generators != 1 }}.
-            A hide stores no reason, so this page cannot tell you why a given output went{% endif %}</li>
+            No reason is stored with a hide, but {{ withheld.hidden_replaced_photo }} of them
+            were made from an input photo that is no longer used for that
+            subject.{% endif %}</li>
           {% endfor %}
         </ul>
         {% else %}nothing is currently held out.{% endif %}
