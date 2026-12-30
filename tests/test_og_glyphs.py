@@ -126,6 +126,24 @@ def test_the_detector_catches_the_fallback_font_this_bug_shipped_with(monkeypatc
     assert not clean, clean
 
 
+def test_both_faces_resolve_to_a_real_font_not_the_fallback(monkeypatch):
+    """Regular and bold are two files, found by two searches, each with its own fallback.
+
+    Having one says nothing about the other, and the arrow this PR exists to fix is drawn bold
+    (`render_model_card` sets the modality in bold), so a check that only knows about the
+    regular face would miss the exact character class that shipped broken. A resolved face
+    carries a `str` path; PIL's fallback carries a BytesIO.
+    """
+    monkeypatch.setattr(og, "_FONTS", {})
+    assert [b for b in (False, True) if not isinstance(og.font(b, 30).path, str)] == []
+
+    # Control: with the lookup emptied — the state the deployed image was in — both faces fail
+    # this check, so it is capable of failing.
+    monkeypatch.setattr(og, "_FONTS", {})
+    monkeypatch.setattr(og.glob, "glob", lambda *a, **k: [])
+    assert [b for b in (False, True) if not isinstance(og.font(b, 30).path, str)] == [False, True]
+
+
 def test_the_wordmark_is_the_name_the_site_uses(monkeypatch):
     """The card used to introduce the product as BIO 3D ARENA, a name retired before launch."""
     assert og.WORDMARK == "TAXON3D"

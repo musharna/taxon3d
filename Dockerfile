@@ -15,15 +15,11 @@ WORKDIR /app
 # /usr/share/fonts. Neither existed here — matplotlib is research-only and the slim base carries
 # no font at all — so every card silently fell back to PIL's own face, which has no en dash and
 # no arrow: `Bradley–Terry` and `Image→3D` unfurled with a .notdef box. fonts-dejavu-core is
-# ~1 MB and is the face app/og.py already looks for. The assertion is the point of this layer: a
-# base image or a package rename that takes the font away again fails the BUILD, rather than
-# shipping a degraded card nobody looks at until it is on social media.
+# ~1 MB and carries the faces app/og.py already looks for. The check that this worked is after
+# `COPY app`, where the app's own resolver can be asked.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core \
-    && rm -rf /var/lib/apt/lists/* \
-    && python -c "import glob, sys; \
-hits = glob.glob('/usr/share/fonts/**/DejaVuSans.ttf', recursive=True); \
-sys.exit(0) if hits else sys.exit('no DejaVuSans.ttf in the image: share cards would fall back')"
+    && rm -rf /var/lib/apt/lists/*
 
 # Runtime deps PLUS the scale backends. The public deploy uses S3-compatible object storage
 # (deploy/README.md) — BIO3D_STORAGE_BACKEND=s3 — and boto3 does not ship in requirements.txt.
@@ -38,6 +34,18 @@ COPY requirements.txt requirements-scale.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-scale.txt
 
 COPY app ./app
+
+# Every face the cards draw with resolves to a real font file in THIS image.
+#
+# Not a glob for a file name: `og.font` looks up the regular and the bold face in two separate
+# searches, each with its own silent fallback, and the arrow in `Image→3D` is drawn bold — so a
+# check that finds DejaVuSans.ttf says nothing about the face that carried the bug. Asking the
+# app's own resolver instead means the check follows whatever rule the code uses, including one
+# changed after this line was written. A resolved face has a str `path`; PIL's fallback carries
+# a BytesIO, which is exactly the state this image shipped in.
+RUN python -c "from app import og; \
+bad = [('bold' if b else 'regular') for b in (False, True) if not isinstance(og.font(b, 30).path, str)]; \
+import sys; sys.exit('share cards fall back to PIL for: ' + ', '.join(bad)) if bad else None"
 
 # Runtime data (SQLite DB + assets) lives on a mounted volume.
 ENV BIO3D_DATA_DIR=/data
