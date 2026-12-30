@@ -25,7 +25,10 @@ design spec (internal).
   pool's own branches, moved out of the vote router: it returns which rule withheld an output
   rather than a bare bool, `vote_pool_predicate` is that answer compared with None, and the
   page renders `VOTE_POOL_EXCLUSIONS` with live counts. A branch added without public wording
-  raises rather than publishing a pool shorter than the one applied.
+  raises rather than publishing a pool shorter than the one applied. The IN ARENA badge reads
+  the row's own votable count too: it used to come from the Mode-A exclusion set alone, which
+  a hidden-out or off-roster generator is not in, so InstantMesh showed a tick beside `0 of 1`
+  and now says "none votable". That set is shared with the board builders and is left alone.
 
 - **The share card says Taxon3D, and its dashes are dashes.** The deployed image carried no
   font file — matplotlib is research-only and the slim base ships none — so every Open Graph

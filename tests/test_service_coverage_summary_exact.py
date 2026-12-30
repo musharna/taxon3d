@@ -114,6 +114,7 @@ GEN_ROWS = [
         "votable": 1,
         "votes": 30,
         "excluded_from_mode_a": False,
+        "in_arena": True,
         "confidence": "firm",
     },
     {
@@ -124,6 +125,7 @@ GEN_ROWS = [
         "votable": 0,
         "votes": 29,
         "excluded_from_mode_a": False,
+        "in_arena": False,
         "confidence": "provisional",
     },
     {
@@ -134,6 +136,7 @@ GEN_ROWS = [
         "votable": 1,
         "votes": 29,
         "excluded_from_mode_a": True,
+        "in_arena": False,
         "confidence": "provisional",
     },
 ]

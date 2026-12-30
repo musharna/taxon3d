@@ -40,7 +40,7 @@
             <td class="num">{{ g.votable }}{% if g.votable != g.outputs %} <span class="subtle">of {{ g.outputs }}</span>{% endif %}</td>
             <td class="num strong">{{ g.votes }}</td>
             <td><span class="cov-badge cov-{{ 'firm' if g.confidence == 'firm' else 'prov' }}">{{ g.confidence }}</span></td>
-            <td>{% if g.excluded_from_mode_a %}<span class="subtle">excluded</span>{% else %}<span class="cov-check">✓</span>{% endif %}</td>
+            <td>{% if g.excluded_from_mode_a %}<span class="subtle">excluded</span>{% elif not g.in_arena %}<span class="subtle">none votable</span>{% else %}<span class="cov-check">✓</span>{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>

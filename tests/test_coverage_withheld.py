@@ -18,26 +18,45 @@ from app import service
 from app.database import SessionLocal
 from app.main import app
 from app.models import Category, Generator, ModelOutput, Task
-from tests.factories import mark_evaluated
+from tests.factories import cascade_delete, mark_evaluated
 
 client = TestClient(app)
 
+#: Every row this module writes carries it, so cleanup needs no bookkeeping.
+PREFIX = "covwithheld"
 
-def setup_module(_module):
-    from app.seed import seed_all
 
-    seed_all(force=True)
+@pytest.fixture(autouse=True)
+def _only_my_rows():
+    """Remove this module's rows after each test.
+
+    Nothing here re-seeds: `seed_all(force=True)` rebuilds the shared corpus and renumbers its
+    outputs, which leaves tests/test_cprime_export.py looking for a turntable render under an
+    id that now belongs to something else. These fixtures bring their own rows instead.
+
+    These fixtures commit to the suite's shared database, and /coverage is not the only reader
+    of it: tests/test_cprime_export.py samples the same outputs and needs a rendered turntable
+    for each one it draws, so an output left behind here fails a test three modules away with
+    a missing asset. Prefixes, not ids, so a test that raised mid-build still cleans up."""
+    yield
+    with SessionLocal() as db:
+        cascade_delete(db, ModelOutput, ModelOutput.asset_path.like(f"{PREFIX}/%"))
+        cascade_delete(db, Task, Task.title.like(f"{PREFIX}-%"))
+        cascade_delete(db, Generator, Generator.slug.like(f"{PREFIX}-%"))
+        cascade_delete(db, Category, Category.slug.like(f"{PREFIX}-%"))
 
 
 def _generator_with_outputs(db, n: int, hide: int):
     """One generator with `n` outputs, `hide` of them hidden by an administrator."""
-    cat = Category(slug=f"cw-{uuid.uuid4().hex[:8]}", name="C")
+    cat = Category(slug=f"{PREFIX}-{uuid.uuid4().hex[:8]}", name="C")
     db.add(cat)
     db.flush()
-    t = Task(category_id=cat.id, title=f"cw-{uuid.uuid4().hex[:8]}", prompt="p")
+    t = Task(category_id=cat.id, title=f"{PREFIX}-{uuid.uuid4().hex[:8]}", prompt="p")
     db.add(t)
     db.flush()
-    g = Generator(slug=f"cw-{uuid.uuid4().hex}", name="g", kind="model", paradigm="image_recon")
+    g = Generator(
+        slug=f"{PREFIX}-{uuid.uuid4().hex}", name="g", kind="model", paradigm="image_recon"
+    )
     db.add(g)
     db.flush()
     outs = []
@@ -45,7 +64,7 @@ def _generator_with_outputs(db, n: int, hide: int):
         o = ModelOutput(
             task_id=t.id,
             generator_id=g.id,
-            asset_path=f"cw-{uuid.uuid4().hex}.glb",
+            asset_path=f"{PREFIX}/{uuid.uuid4().hex}.glb",
             asset_format="glb",
             hidden_at=dt.datetime(2026, 8, 1) if i < hide else None,
         )
@@ -139,6 +158,28 @@ def test_a_reason_with_no_wording_is_refused_rather_than_published():
             service.VOTE_POOL_EXCLUSIONS = real
         # ...and with the wording back, the same database renders.
         assert service.coverage_summary(db)["withheld"]["hidden"] >= 1
+
+
+def test_a_generator_with_nothing_votable_is_not_badged_as_in_the_arena():
+    """The IN ARENA tick used to come only from the Mode-A exclusion set (reference scans,
+    untextured, app-hidden), which a hidden-out or never-admitted generator is not in — so a
+    row could show a tick beside `0 of 1`. That set is shared with the board builders and must
+    not be widened here, so the badge reads the row's own count instead."""
+    with SessionLocal() as db:
+        g, _ = _generator_with_outputs(db, n=2, hide=2)
+        rows = service.coverage_summary(db)["generators"]
+        row = _row_for(rows, service.generator_display_names(db).get(g.id, g.name))
+        assert row["votable"] == 0
+        assert row["excluded_from_mode_a"] is False  # the old source of the badge
+        assert row["in_arena"] is False  # ...the new one tells the truth
+
+        body = client.get("/coverage").text
+        assert "none votable" in body
+
+    with SessionLocal() as db:
+        g2, _ = _generator_with_outputs(db, n=2, hide=0)  # positive control
+        rows = service.coverage_summary(db)["generators"]
+        assert _row_for(rows, service.generator_display_names(db).get(g2.id, g2.name))["in_arena"]
 
 
 def test_the_json_carries_the_same_two_numbers():

@@ -1903,7 +1903,7 @@ VOTE_POOL_EXCLUSIONS = {
     "reference_scan": "raw reference ground-truth scans",
     "untextured": "untextured geometry-only outputs",
     "hidden": "outputs an administrator has hidden",
-    "not_admitted": "outputs the admissibility rubric rejected, or has never evaluated",
+    "not_admitted": "outputs the admissibility rubric rejected, or has never been evaluated",
     "app_hidden_generator": "generators used for internal testing",
     "off_roster_generator": "generators whose paradigm is not on the vote roster, "
     "including any generator left untagged",
@@ -1997,15 +1997,23 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         if not outs:
             continue  # gold-only / empty generators don't appear on the public board
         votes = counted.by_generator[g.id]
+        votable = sum(1 for o in outs if why_not(o) is None)
         gen_rows.append(
             {
                 "generator": names.get(g.id, g.name),
                 "kind": g.kind,
                 "tasks": len({o.task_id for o in outs}),
                 "outputs": len(outs),
-                "votable": sum(1 for o in outs if why_not(o) is None),
+                "votable": votable,
                 "votes": votes,
                 "excluded_from_mode_a": g.id in excluded,
+                # The badge answers the question the column asks — can a voter be shown this
+                # generator's work — so it reads the row's own votable count as well as the
+                # Mode-A exclusion set. That set is reference-scan u untextured u app-hidden and
+                # is shared with the board builders, so it cannot be widened here: a generator
+                # off the vote roster, or one nothing has admitted, is excluded from the pool
+                # without being in it, and used to render a tick beside a votable count of 0.
+                "in_arena": g.id not in excluded and votable > 0,
                 "confidence": "firm" if votes >= FIRM_VOTE_THRESHOLD else "provisional",
             }
         )
