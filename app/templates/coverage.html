@@ -103,9 +103,9 @@
           {% for key, n in withheld.counts.items() %}
           <li>{{ n }} — {{ withheld.descriptions[key] }}{% if key == 'hidden' %}, across
             {{ withheld.hidden_generators }} generator{{ 's' if withheld.hidden_generators != 1 }}.
-            No reason is stored with a hide. When reviewed on 2026-12-30, 26 of the 33 hidden
-            outputs had been made from an input photo that was later replaced; the reason for the
-            other 7 is not known.{% endif %}</li>
+            No reason is stored with a hide, but {{ withheld.hidden_replaced_photo }} of them
+            were made from an input photo that is no longer used for that
+            subject.{% endif %}</li>
           {% endfor %}
         </ul>
         {% else %}nothing is currently held out.{% endif %}

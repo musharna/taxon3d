@@ -18,8 +18,8 @@ design spec (internal).
   whose input photo shows several specimens, and that no independent human audit of the check
   has been done. `scripts/entry_check_counts.py` writes the counts from the study database.
   Two other statements are corrected: votes on an output that failed the check do not count (the
-  page said a vote is never taken back), and 26 of the 33 hidden outputs were made from an input
-  photo that was later replaced (the page said the reason could not be known).
+  page said a vote is never taken back), and the page now counts the hidden outputs made from an
+  input photo the subject no longer uses, 26 of 33 (it said the reason could not be known).
 
 - **/coverage named two exclusions and the arena used three.** The page told visitors the
   arena "has no deprecation mechanism, so what competed stays on the record" and that "only

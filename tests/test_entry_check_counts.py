@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from app import paradigms, service
 from app.database import SessionLocal
 from app.main import app
-from app.models import Admissibility, Category, Generator, ModelOutput, Task
+from app.models import Admissibility, Category, Completeness, Generator, ModelOutput, Task
 from scripts.entry_check_counts import GROUP_PHOTOS, entry_check_counts
 from tests.factories import cascade_delete, mark_evaluated
 
@@ -61,6 +61,10 @@ def _outputs(db, specs):
             db.query(Admissibility).filter_by(output_id=o.id, predicate="structural").update(
                 {"admit": False}
             )
+        # Hidden rows are checked last, so a date that counts them comes out too late.
+        db.query(Admissibility).filter_by(output_id=o.id).update(
+            {"computed": dt.datetime(2026, 9 if hidden else 7, 1)}
+        )
     db.commit()
     return {gen.slug}, {task.title}
 
@@ -79,8 +83,9 @@ def test_counts_failures_among_the_outputs_that_were_up_for_publication():
                 (False, False, True, None),  # calibration row: not counted
             ],
         )
-        got = entry_check_counts(db, slugs, titles)["methods"]
-        assert got == {
+        got = entry_check_counts(db, slugs, titles)
+        assert got["as_of"] == "2026-07-01"  # the hidden row's later check does not count
+        assert got["methods"] == {
             "image_recon": {
                 "entered": 4,
                 "failed": 2,
@@ -88,6 +93,15 @@ def test_counts_failures_among_the_outputs_that_were_up_for_publication():
                 "group_photo_failed": 1,
             }
         }
+        # Completeness verdicts live in their own table and are part of the check.
+        counted = db.query(ModelOutput).filter(ModelOutput.asset_path.like(f"{PREFIX}/%")).first()
+        db.add(
+            Completeness(
+                output_id=counted.id, category="complete", computed=dt.datetime(2026, 7, 9)
+            )
+        )
+        db.commit()
+        assert entry_check_counts(db, slugs, titles)["as_of"] == "2026-07-09"
         # A method or subject the public site does not carry is not part of its numbers.
         assert entry_check_counts(db, set(), titles)["methods"] == {}
         assert entry_check_counts(db, slugs, set())["methods"] == {}

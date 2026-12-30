@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import admissibility
 from app.input_verify import _input_image
-from app.models import Admissibility, Generator, ModelOutput, Task
+from app.models import Admissibility, Completeness, Generator, ModelOutput, Task
 
 OUT = Path(__file__).resolve().parent.parent / "app" / "data" / "entry_check.json"
 
@@ -37,6 +37,7 @@ def entry_check_counts(db: Session, generator_slugs: set[str], task_titles: set[
     outputs an administrator hid are left out: neither was up for publication."""
     failed_ids = admissibility.non_admitted_output_ids(db)
     counts: dict[str, Counter[str]] = defaultdict(Counter)
+    counted_ids: set[int] = set()
     rows = db.execute(
         select(ModelOutput, Generator.paradigm)
         .join(Generator, Generator.id == ModelOutput.generator_id)
@@ -50,13 +51,20 @@ def entry_check_counts(db: Session, generator_slugs: set[str], task_titles: set[
     )
     for output, paradigm in rows:
         failed = output.id in failed_ids
+        counted_ids.add(output.id)
         counts[paradigm]["entered"] += 1
         counts[paradigm]["failed"] += failed
         if _input_image(output) in GROUP_PHOTOS:
             counts[paradigm]["group_photo_entered"] += 1
             counts[paradigm]["group_photo_failed"] += failed
     keys = ("entered", "failed", "group_photo_entered", "group_photo_failed")
-    checked = db.scalar(select(func.max(Admissibility.computed)))
+    # The newest verdict on a counted output, from both tables the check reads. A re-score of
+    # anything else in the study database must not make these numbers look fresher.
+    newest = [
+        db.scalar(select(func.max(t.computed)).where(t.output_id.in_(counted_ids)))
+        for t in (Admissibility, Completeness)
+    ]
+    checked = max((d for d in newest if d), default=None)
     return {
         "as_of": checked.date().isoformat() if checked else None,
         "methods": {p: {k: counts[p][k] for k in keys} for p in sorted(counts)},

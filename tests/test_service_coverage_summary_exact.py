@@ -171,6 +171,7 @@ WITHHELD = {
     "descriptions": dict(service.VOTE_POOL_EXCLUSIONS),
     "hidden": 1,
     "hidden_generators": 1,
+    "hidden_replaced_photo": 0,
 }
 
 
@@ -221,6 +222,7 @@ def test_an_empty_database(db):
             "descriptions": dict(service.VOTE_POOL_EXCLUSIONS),
             "hidden": 0,
             "hidden_generators": 0,
+            "hidden_replaced_photo": 0,
         },
     }
 
