@@ -12,6 +12,7 @@ and vote-count lookups as recorders (the counts: tests/test_service_vote_counts_
 
 from __future__ import annotations
 
+import datetime as dt
 from collections import Counter
 
 import pytest
@@ -19,6 +20,7 @@ import pytest
 from app import service
 from app.models import Metric, TaskDifficulty, TraitRubric, TraitScore
 from tests._service_db import cat, close_db, crit, fk_off, gen, judge_vote, new_db, out, task
+from tests.factories import mark_evaluated
 
 
 @pytest.fixture
@@ -48,6 +50,12 @@ def _seed(db):
     o4 = out(db, tb, g2, n_comparisons=400)
     o7 = out(db, tc, g5, n_comparisons=500)
     out(db, td, g5, n_comparisons=0)  # inactive task: the output still counts for g5
+    # `votable` and `withheld` are the pool's own verdicts, so the seed exercises the branches
+    # rather than leaving every output unevaluated (which the gate withholds en masse, pinning
+    # a column of zeros that no regression could move): o2 is hidden, o3 is never evaluated,
+    # g5 carries no paradigm and is off the vote roster, and the rest are admitted.
+    mark_evaluated(db, o1, o2, o4, o7)
+    o2.hidden_at = dt.datetime(2026, 8, 1)
     db.add_all(
         [
             TaskDifficulty(task_id=ta.id, tier="easy"),
@@ -103,8 +111,10 @@ GEN_ROWS = [
         "kind": "model",
         "tasks": 2,
         "outputs": 3,
+        "votable": 1,
         "votes": 30,
         "excluded_from_mode_a": False,
+        "in_arena": True,
         "confidence": "firm",
     },
     {
@@ -112,8 +122,10 @@ GEN_ROWS = [
         "kind": "model",
         "tasks": 2,
         "outputs": 2,
+        "votable": 0,
         "votes": 29,
         "excluded_from_mode_a": False,
+        "in_arena": False,
         "confidence": "provisional",
     },
     {
@@ -121,8 +133,10 @@ GEN_ROWS = [
         "kind": "baseline",
         "tasks": 1,
         "outputs": 1,
+        "votable": 1,
         "votes": 29,
         "excluded_from_mode_a": True,
+        "in_arena": False,
         "confidence": "provisional",
     },
 ]
@@ -149,6 +163,16 @@ ROW_C = _task_row("C-task", "Plants", None, 1, 1, 0, 0, False, True, 0.667)
 ROW_E = _task_row("E-task", "Animals", "hard", 0, 0, 0, 0, False, False, None)
 BY_PARADIGM = {"image_recon": 3, "text_native": 1, "": 2}
 
+# o2 is hidden; o3, o7 and g5's inactive-task output have no admissibility verdict the gate
+# accepts. The descriptions are compared against the module constant rather than retyped: what
+# this file pins is that every branch the pool fired is counted and published.
+WITHHELD = {
+    "counts": {"hidden": 1, "not_admitted": 3},
+    "descriptions": dict(service.VOTE_POOL_EXCLUSIONS),
+    "hidden": 1,
+    "hidden_generators": 1,
+}
+
 
 def test_the_whole_summary(db, monkeypatch):
     ids = _seed(db)
@@ -157,6 +181,7 @@ def test_the_whole_summary(db, monkeypatch):
         "generators": GEN_ROWS,
         "tasks": [ROW_A, ROW_B, ROW_C, ROW_E],
         "by_paradigm": BY_PARADIGM,
+        "withheld": WITHHELD,
     }
     assert calls == ["names", "excl", "votes"]
 
@@ -168,6 +193,7 @@ def test_a_kingdom_scopes_the_tasks_only(db, monkeypatch):
         "generators": GEN_ROWS,
         "tasks": [ROW_A, ROW_C],
         "by_paradigm": BY_PARADIGM,
+        "withheld": WITHHELD,
     }
     assert service.coverage_summary(db, category_ids=set())["tasks"] == []
 
@@ -183,7 +209,17 @@ def test_real_lookups_name_every_generator(db):
 
 
 def test_an_empty_database(db):
-    assert service.coverage_summary(db) == {"generators": [], "tasks": [], "by_paradigm": {}}
+    assert service.coverage_summary(db) == {
+        "generators": [],
+        "tasks": [],
+        "by_paradigm": {},
+        "withheld": {
+            "counts": {},
+            "descriptions": dict(service.VOTE_POOL_EXCLUSIONS),
+            "hidden": 0,
+            "hidden_generators": 0,
+        },
+    }
 
 
 def test_a_task_whose_category_row_is_gone_has_an_empty_category(db, monkeypatch):

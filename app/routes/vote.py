@@ -241,46 +241,6 @@ def _serialize_output(o: ModelOutput, lod_url: str | None) -> dict:
     }
 
 
-def _vote_pool_predicate(db: Session):
-    """The ONE definition of "not servable to a human voter", shared by the pairwise and k-wise
-    builders and by pick_task/pick_pair within each.
-
-    Both builders previously carried their own copy of this closure. That duplication is the
-    exact shape of a bug already fixed once here: pick_task and pick_pair disagreeing about
-    what was excluded made pick_task offer a task pick_pair then rejected, which surfaced as
-    intermittent /api/next 404s. One definition, four call sites.
-
-    Excluded:
-      * raw reference scans — render as ugly point clouds and confound metric<->vote agreement
-      * untextured (geometry-only) outputs — flat grey blobs lose votes for lack of texture,
-        not shape. Both of the above stay on the Mode-B board.
-      * outputs auto-hidden by the flag threshold, or gated by the admissibility rubric
-        (structural u completeness u semantic-when-gating)
-      * app-hidden generators — AgriGen internal testers, never in the pool anywhere
-      * generators off the vote roster (config.ARENA_VOTE_PARADIGMS) — these are NOT hidden;
-        they keep their pages and boards, they just don't spend scarce human votes
-    """
-    from .. import admissibility
-    from ..sourcing import is_reference_scan, untextured_flag
-
-    # Precomputed ONCE per request so the per-output predicate stays O(1).
-    gated = admissibility.non_admitted_output_ids(db)
-    app_hidden_gids = service.app_hidden_generator_ids(db)
-    off_roster_gids = service.vote_pool_excluded_generator_ids(db)
-
-    def excluded(o) -> bool:
-        return (
-            is_reference_scan(o.source)
-            or untextured_flag(o) is not False  # unreadable meta: logged, never served
-            or o.hidden_at is not None
-            or o.id in gated
-            or o.generator_id in app_hidden_gids
-            or o.generator_id in off_roster_gids
-        )
-
-    return excluded
-
-
 def _criterion_or_default(db: Session, criterion_slug: str | None) -> Criterion:
     """Resolve a criterion slug, falling back to the default when absent or unknown."""
     if criterion_slug:
@@ -345,7 +305,7 @@ def _build_comparison(
 
     # Same predicate for task AND pair selection so pick_task never returns a task whose only
     # outputs pick_pair then excludes (which caused intermittent /api/next 404s).
-    _vote_excluded = _vote_pool_predicate(db)
+    _vote_excluded = service.vote_pool_predicate(db)
 
     # Pairings this session already voted on: the /api/vote guard 409s a re-vote of any of
     # them, so exclude them from BOTH task and pair selection (same set for both, mirroring
@@ -397,7 +357,7 @@ def _build_kwise_comparison(
     crit = _criterion_or_default(db, criterion_slug)
 
     category_id = _resolve_category_id(db, category_slug)
-    _vote_excluded = _vote_pool_predicate(db)
+    _vote_excluded = service.vote_pool_predicate(db)
 
     seen = integrity.seen_quads_for(db, session_id, crit.id)
     stmt = select(Task).where(Task.active.is_(True))
@@ -483,7 +443,7 @@ def _build_calibration_comparison(db: Session, session_id: str) -> dict | None:
         if out_a.hidden_at is not None or out_b.hidden_at is not None:
             # A hidden member is withheld at /media (see _withheld), so the ballot would show a
             # 404 mesh — the gold bug of 2026-08-28, on the calibration path. Curated pairs are
-            # deliberately NOT run through _vote_pool_predicate (roster/texture rules are for
+            # deliberately NOT run through service.vote_pool_predicate (roster/texture rules are for
             # the open pool); withholding is the one rule every serving path must share.
             continue
         total += 1

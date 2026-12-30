@@ -30,17 +30,17 @@
     <div class="ranktable-wrap">
       <table class="ranktable">
         <thead>
-          <tr><th>GENERATOR</th><th>TASKS</th><th>OUTPUTS</th><th>A-VOTES</th><th>CONFIDENCE</th><th>IN ARENA</th></tr>
+          <tr><th>GENERATOR</th><th>TASKS</th><th>VOTABLE OUTPUTS</th><th>A-VOTES</th><th>CONFIDENCE</th><th>IN ARENA</th></tr>
         </thead>
         <tbody>
           {% for g in generators %}
           <tr>
             <td class="gen">{{ g.generator }} <span class="kind kind-{{ g.kind }}">{{ g.kind }}</span></td>
             <td class="num">{{ g.tasks }}</td>
-            <td class="num">{{ g.outputs }}</td>
+            <td class="num">{{ g.votable }}{% if g.votable != g.outputs %} <span class="subtle">of {{ g.outputs }}</span>{% endif %}</td>
             <td class="num strong">{{ g.votes }}</td>
             <td><span class="cov-badge cov-{{ 'firm' if g.confidence == 'firm' else 'prov' }}">{{ g.confidence }}</span></td>
-            <td>{% if g.excluded_from_mode_a %}<span class="subtle">excluded</span>{% else %}<span class="cov-check">✓</span>{% endif %}</td>
+            <td>{% if g.excluded_from_mode_a %}<span class="subtle">excluded</span>{% elif not g.in_arena %}<span class="subtle">none votable</span>{% else %}<span class="cov-check">✓</span>{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -58,11 +58,21 @@
       <li><b>Fair matchmaking</b> — pairs are drawn by a sampler that <b>biases toward the
         least-compared outputs</b>, so coverage spreads evenly rather than concentrating votes
         on a favoured few. Every model is drawn from the same pool by the same sampler.</li>
-      <li><b>No silent deprecation</b> — outputs are not removed to flatter the board; the arena
-        has no deprecation mechanism, so what competed stays on the record.</li>
-      <li><b>Exclusions are principled, not selective</b> — only reference ground-truth scans and
-        untextured geometry-only outputs are held out of the Mode-A perceptual pool (they confound
-        a visual-preference vote); they remain in the objective Mode-B board. Excluded generators
+      <li><b>A vote already cast is never taken back</b> — scores are fitted from every counted
+        vote, including votes on outputs later withheld, so what competed stays on the record.</li>
+      <li><b>What is held out of the Mode-A perceptual pool</b>, counted from the pool itself —
+        the VOTABLE OUTPUTS column above is what is left:
+        {% if withheld and withheld.counts %}
+        <ul>
+          {% for key, n in withheld.counts.items() %}
+          <li>{{ n }} — {{ withheld.descriptions[key] }}{% if key == 'hidden' %}, across
+            {{ withheld.hidden_generators }} generator{{ 's' if withheld.hidden_generators != 1 }}.
+            A hide stores no reason, so this page cannot tell you why a given output went{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% else %}nothing is currently held out.{% endif %}
+        Reference scans and untextured outputs are kept out because they confound a
+        visual-preference vote, and both stay on the objective Mode-B board. Excluded generators
         are flagged in the table above.</li>
     </ul>
 
