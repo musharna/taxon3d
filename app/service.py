@@ -1894,45 +1894,72 @@ def modality_hub_cards(
     return cards
 
 
-def vote_pool_predicate(db: Session):
-    """The ONE definition of "not servable to a human voter", shared by the pairwise and k-wise
-    builders and by pick_task/pick_pair within each.
+#: Every reason an output is not servable to a human voter, with the wording /coverage uses to
+#: name it. The page renders this mapping rather than a hand-written list: the bug that made it
+#: necessary was a page claiming two exclusions while the pool applied a third, and a prose list
+#: maintained next to the closure is free to fall behind it again. A new branch in
+#: `vote_pool_exclusion` with no entry here raises on import of the coverage page's data.
+VOTE_POOL_EXCLUSIONS = {
+    "reference_scan": "raw reference ground-truth scans",
+    "untextured": "untextured geometry-only outputs",
+    "hidden": "outputs an administrator has hidden",
+    "not_admitted": "outputs the admissibility rubric rejected, or has never evaluated",
+    "app_hidden_generator": "generators used for internal testing",
+    "off_roster_generator": "generators whose paradigm is not on the vote roster, "
+    "including any generator left untagged",
+}
 
-    Both builders previously carried their own copy of this closure. That duplication is the
-    exact shape of a bug already fixed once here: pick_task and pick_pair disagreeing about
-    what was excluded made pick_task offer a task pick_pair then rejected, which surfaced as
-    intermittent /api/next 404s. One definition, four call sites.
 
-    It lives here rather than in the vote router because /coverage publishes how many of a
-    generator's outputs a human can actually be shown, and a second copy of these rules would
-    be free to drift from the pool it claims to describe.
+def vote_pool_exclusion(db: Session):
+    """Why an output is not servable to a human voter, or None when it is.
 
-    Excluded:
-      * raw reference scans — render as ugly point clouds and confound metric<->vote agreement
-      * untextured (geometry-only) outputs — flat grey blobs lose votes for lack of texture,
-        not shape. Both of the above stay on the Mode-B board.
-      * outputs auto-hidden by the flag threshold, or gated by the admissibility rubric
-        (structural u completeness u semantic-when-gating)
-      * app-hidden generators — AgriGen internal testers, never in the pool anywhere
-      * generators off the vote roster (config.ARENA_VOTE_PARADIGMS) — these are NOT hidden;
-        they keep their pages and boards, they just don't spend scarce human votes
+    The ONE definition, shared by the pairwise and k-wise builders, by pick_task/pick_pair
+    within each, and by /coverage. Both builders previously carried their own copy of the
+    closure, and that duplication is the exact shape of a bug already fixed once here:
+    pick_task and pick_pair disagreeing about what was excluded made pick_task offer a task
+    pick_pair then rejected, which surfaced as intermittent /api/next 404s.
+
+    It returns the reason rather than a bool because /coverage publishes the list of exclusions
+    as a governance claim. Deriving both the count and the prose from these branches is what
+    stops the page from naming fewer of them than the pool applies — it did exactly that until
+    2026-12-29, promising "no silent deprecation" while an administrator hide held a quarter of
+    the image-to-3D corpus out of the pool.
+
+    An output matching several branches is attributed to the first below; the pool itself only
+    asks whether any matched, so the order is a reporting choice, not a rule.
     """
     from . import admissibility
 
-    # Precomputed ONCE per request so the per-output predicate stays O(1).
+    # Precomputed ONCE per request so the per-output test stays O(1).
     gated = admissibility.non_admitted_output_ids(db)
     app_hidden_gids = app_hidden_generator_ids(db)
     off_roster_gids = vote_pool_excluded_generator_ids(db)
 
+    def reason(o) -> str | None:
+        if is_reference_scan(o.source):
+            return "reference_scan"
+        if untextured_flag(o) is not False:  # unreadable meta: logged, never served
+            return "untextured"
+        if o.hidden_at is not None:
+            return "hidden"
+        if o.id in gated:
+            return "not_admitted"
+        if o.generator_id in app_hidden_gids:
+            return "app_hidden_generator"
+        if o.generator_id in off_roster_gids:
+            return "off_roster_generator"
+        return None
+
+    return reason
+
+
+def vote_pool_predicate(db: Session):
+    """True for an output the arena will not serve to a human voter. One definition, five call
+    sites, all of it in `vote_pool_exclusion` so the reason and the verdict cannot disagree."""
+    reason = vote_pool_exclusion(db)
+
     def excluded(o) -> bool:
-        return (
-            is_reference_scan(o.source)
-            or untextured_flag(o) is not False  # unreadable meta: logged, never served
-            or o.hidden_at is not None
-            or o.id in gated
-            or o.generator_id in app_hidden_gids
-            or o.generator_id in off_roster_gids
-        )
+        return reason(o) is not None
 
     return excluded
 
@@ -1951,9 +1978,9 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
     names = generator_display_names(db)
     excluded = mode_a_excluded_generator_ids(db)
     counted = vote_counts(db)
-    # The pool's own predicate, not a copy of its rules: `votable` is published as the number a
-    # voter can actually be shown, so it has to move whenever the pool moves.
-    not_votable = vote_pool_predicate(db)
+    # The pool's own branches, not a copy of its rules: `votable` and the exclusion list are
+    # published as what a voter can be shown and why, so both have to move when the pool moves.
+    why_not = vote_pool_exclusion(db)
 
     # Bulk-load the non-gold outputs ONCE, grouped by generator and by task. `g.outputs` /
     # `t.outputs` are lazy relationships: touching them per row cost one round trip each (57
@@ -1976,7 +2003,7 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
                 "kind": g.kind,
                 "tasks": len({o.task_id for o in outs}),
                 "outputs": len(outs),
-                "votable": sum(1 for o in outs if not not_votable(o)),
+                "votable": sum(1 for o in outs if why_not(o) is None),
                 "votes": votes,
                 "excluded_from_mode_a": g.id in excluded,
                 "confidence": "firm" if votes >= FIRM_VOTE_THRESHOLD else "provisional",
@@ -2071,14 +2098,29 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         )
     }
 
-    # Published so the page can name the withholding it shows rather than hard-code a count
-    # that would rot: `hidden` is the curator hide, the one exclusion that is not a property
-    # of the output itself and the only one with no recorded reason (`hidden_at` is a bare
-    # timestamp — see scripts/export_hf_dataset.py).
-    hidden_rows = [o for outs in _outs_by_gen.values() for o in outs if o.hidden_at is not None]
+    # Every reason the pool withheld something, counted from the same branches that withheld
+    # it, so the page names each one it applied instead of a list written beside it. `hidden`
+    # is called out separately because it is the only exclusion that is not a property of the
+    # output and the only one with no recorded reason (`hidden_at` is a bare timestamp — see
+    # scripts/export_hf_dataset.py).
+    counts: Counter[str] = Counter()
+    hidden_gids: set[int] = set()
+    for outs in _outs_by_gen.values():
+        for o in outs:
+            why = why_not(o)
+            if why is None:
+                continue
+            counts[why] += 1
+            if why == "hidden":
+                hidden_gids.add(o.generator_id)
+    unlabelled = set(counts) - set(VOTE_POOL_EXCLUSIONS)
+    if unlabelled:  # a new branch with no public wording: fail here, not silently on the page
+        raise RuntimeError(f"vote-pool exclusions with no description: {sorted(unlabelled)}")
     withheld = {
-        "hidden": len(hidden_rows),
-        "hidden_generators": len({o.generator_id for o in hidden_rows}),
+        "counts": {k: counts[k] for k in VOTE_POOL_EXCLUSIONS if counts[k]},
+        "descriptions": dict(VOTE_POOL_EXCLUSIONS),
+        "hidden": counts["hidden"],
+        "hidden_generators": len(hidden_gids),
     }
     return {
         "generators": gen_rows,

@@ -8,8 +8,10 @@ corpus out of the pool. These tests hold the published number to the pool's own 
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import service
@@ -85,25 +87,63 @@ def test_a_generator_with_nothing_hidden_reads_the_same_either_way():
         assert row["votable"] == row["outputs"] == 4
 
 
-def test_the_page_names_the_hide_instead_of_denying_one_exists():
+def test_the_page_lists_each_exclusion_the_pool_applied_with_its_count():
     with SessionLocal() as db:
         _generator_with_outputs(db, n=3, hide=1)
-        hidden = service.coverage_summary(db)["withheld"]["hidden"]
-    assert hidden >= 1
+        withheld = service.coverage_summary(db)["withheld"]
+        hidden, counts = withheld["hidden"], withheld["counts"]
+    assert hidden >= 1 and "hidden" in counts
 
     body = client.get("/coverage").text
     # The claim the data contradicts is gone...
     assert "no deprecation mechanism" not in body
     assert "not removed to flatter the board" not in body
     # ...replaced by the count itself, and by what the site cannot tell the reader.
-    assert f"{hidden} output" in body
-    assert "hidden" in body and "stores no reason" in body
+    assert str(hidden) in body
+    assert "an administrator has hidden" in body and "stores no reason" in body
+    # every reason the pool actually fired is named, not just the hide
+    for key, count in counts.items():
+        assert service.VOTE_POOL_EXCLUSIONS[key] in body, key
+        assert str(count) in body
     # The surviving true claim stays: a cast vote still counts.
     assert "never taken back" in body
+
+
+def test_every_branch_the_pool_can_fire_has_public_wording():
+    """The first cut of this page named three exclusions while the predicate had six. A list
+    written beside the closure is free to fall behind it, so the page renders the mapping and
+    this test holds the mapping to the closure's own branches."""
+    import inspect
+
+    src = inspect.getsource(service.vote_pool_exclusion)
+    returned = set(re.findall(r'return "([a-z_]+)"', src))
+    assert returned, "no branches found — the closure was rewritten, re-read this test"
+    assert returned == set(service.VOTE_POOL_EXCLUSIONS), (
+        f"branches with no public wording: {sorted(returned - set(service.VOTE_POOL_EXCLUSIONS))}; "
+        f"wording for branches that no longer exist: "
+        f"{sorted(set(service.VOTE_POOL_EXCLUSIONS) - returned)}"
+    )
+
+
+def test_a_reason_with_no_wording_is_refused_rather_than_published():
+    """Positive control for the check above: the summary raises instead of quietly publishing a
+    count it cannot name, so the page can never show fewer exclusions than the pool applied."""
+    with SessionLocal() as db:
+        _generator_with_outputs(db, n=2, hide=1)
+        real = service.VOTE_POOL_EXCLUSIONS
+        try:
+            service.VOTE_POOL_EXCLUSIONS = {k: v for k, v in real.items() if k != "hidden"}
+            with pytest.raises(RuntimeError, match="no description"):
+                service.coverage_summary(db)
+        finally:
+            service.VOTE_POOL_EXCLUSIONS = real
+        # ...and with the wording back, the same database renders.
+        assert service.coverage_summary(db)["withheld"]["hidden"] >= 1
 
 
 def test_the_json_carries_the_same_two_numbers():
     data = client.get("/api/coverage.json").json()
     assert "withheld" in data and "hidden" in data["withheld"]
+    assert set(data["withheld"]["counts"]) <= set(data["withheld"]["descriptions"])
     for g in data["generators"]:
         assert "votable" in g and g["votable"] <= g["outputs"]

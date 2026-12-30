@@ -21,8 +21,11 @@ design spec (internal).
   The page now names the hide as a third exclusion, with its count taken from the data rather
   than written into the copy, and says plainly that a hide stores no reason - `hidden_at` is a
   bare timestamp. The table's VOTABLE OUTPUTS column shows what a voter can be shown against
-  what was produced, and the number comes from `service.vote_pool_predicate`, the pool's own
-  closure, moved out of the vote router so the page cannot describe a pool it does not share.
+  what was produced. Both the column and the list come from `service.vote_pool_exclusion`, the
+  pool's own branches, moved out of the vote router: it returns which rule withheld an output
+  rather than a bare bool, `vote_pool_predicate` is that answer compared with None, and the
+  page renders `VOTE_POOL_EXCLUSIONS` with live counts. A branch added without public wording
+  raises rather than publishing a pool shorter than the one applied.
 
 - **The share card says Taxon3D, and its dashes are dashes.** The deployed image carried no
   font file — matplotlib is research-only and the slim base ships none — so every Open Graph
