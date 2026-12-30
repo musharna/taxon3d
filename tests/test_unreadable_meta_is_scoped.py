@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from app.database import SessionLocal, init_db
 from app.main import app
 from app.models import Category, Generator, ModelOutput, Task
-from app.routes.vote import _vote_pool_predicate
+from app.service import vote_pool_predicate
 from tests.factories import overall_criterion
 
 # Each bad shape, and what the logged error says about it. The last three are valid JSON that
@@ -80,7 +80,7 @@ def test_the_vote_pool_leaves_an_unreadable_output_out_and_logs_it(caplog, bad_m
         )
         db.add(flat)
         db.flush()
-        excluded = _vote_pool_predicate(db)
+        excluded = vote_pool_predicate(db)
         with caplog.at_level("ERROR", logger="app.sourcing"):
             assert excluded(bad) is True  # fail closed: never served to a voter
         assert _logged(caplog, bad.id, says)

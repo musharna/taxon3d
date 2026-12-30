@@ -602,17 +602,15 @@ def test_pick_task_does_not_query_per_active_task(db_session):
 
 
 def test_vote_pool_predicate_costs_nothing_per_output(db_session):
-    """`_vote_pool_predicate` says it is precomputed once per request so the per-output test
+    """`service.vote_pool_predicate` says it is precomputed once per request so the per-output test
     is O(1); pin that applying it to outputs issues no statement at all."""
-    from app.routes import vote as vote_routes
-
     db = db_session
     task = _task(db, _tag())
     _gens, outs = _gens_and_outputs(db, task, _tag(), BIG)
     mark_evaluated(db, *outs)  # the gate fails closed on outputs nothing has evaluated
     outs[0].hidden_at = outs[0].created  # positive control: one hidden output is excluded
     db.flush()
-    pred, built = _count(db, lambda: vote_routes._vote_pool_predicate(db))
+    pred, built = _count(db, lambda: service.vote_pool_predicate(db))
     assert built.n > 0
     loaded = db.execute(select(ModelOutput).where(ModelOutput.task_id == task.id)).scalars().all()
     with _Statements(db) as st:

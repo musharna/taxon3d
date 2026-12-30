@@ -15,7 +15,7 @@ def test_coverage_page_renders():
     body = r.text
     assert "Coverage &amp; governance" in body or "Coverage & governance" in body
     # governance policy claims are present
-    assert "No silent deprecation" in body
+    assert "A vote already cast is never taken back" in body
     assert "least-compared" in body  # fairness claim
 
 
@@ -35,5 +35,6 @@ def test_coverage_json_shape():
             "votes",
             "confidence",
             "excluded_from_mode_a",
+            "votable",
         ):
             assert k in g

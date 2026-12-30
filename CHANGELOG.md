@@ -10,6 +10,20 @@ design spec (internal).
 
 ### Fixed
 
+- **/coverage named two exclusions and the arena used three.** The page told visitors the
+  arena "has no deprecation mechanism, so what competed stays on the record" and that "only
+  reference ground-truth scans and untextured geometry-only outputs are held out", while 45
+  outputs sat out of the pool because an administrator had hidden them - 33 of them from nine
+  image-to-3D models, a quarter of that paradigm's corpus, against none of text-to-3D's. The
+  OUTPUTS column counted the hidden ones, so a row could read 15 where 8 could be drawn for a
+  vote. Rankings were never affected: the published-vote filters carry no `hidden_at` clause,
+  so a vote already cast on a hidden output still counts, and three counted votes involve one.
+  The page now names the hide as a third exclusion, with its count taken from the data rather
+  than written into the copy, and says plainly that a hide stores no reason - `hidden_at` is a
+  bare timestamp. The table's VOTABLE OUTPUTS column shows what a voter can be shown against
+  what was produced, and the number comes from `service.vote_pool_predicate`, the pool's own
+  closure, moved out of the vote router so the page cannot describe a pool it does not share.
+
 - **The share card says Taxon3D, and its dashes are dashes.** The deployed image carried no
   font file — matplotlib is research-only and the slim base ships none — so every Open Graph
   card fell back to PIL's bundled face, which has no en dash and no arrow: `Bradley–Terry` and

@@ -1894,6 +1894,49 @@ def modality_hub_cards(
     return cards
 
 
+def vote_pool_predicate(db: Session):
+    """The ONE definition of "not servable to a human voter", shared by the pairwise and k-wise
+    builders and by pick_task/pick_pair within each.
+
+    Both builders previously carried their own copy of this closure. That duplication is the
+    exact shape of a bug already fixed once here: pick_task and pick_pair disagreeing about
+    what was excluded made pick_task offer a task pick_pair then rejected, which surfaced as
+    intermittent /api/next 404s. One definition, four call sites.
+
+    It lives here rather than in the vote router because /coverage publishes how many of a
+    generator's outputs a human can actually be shown, and a second copy of these rules would
+    be free to drift from the pool it claims to describe.
+
+    Excluded:
+      * raw reference scans — render as ugly point clouds and confound metric<->vote agreement
+      * untextured (geometry-only) outputs — flat grey blobs lose votes for lack of texture,
+        not shape. Both of the above stay on the Mode-B board.
+      * outputs auto-hidden by the flag threshold, or gated by the admissibility rubric
+        (structural u completeness u semantic-when-gating)
+      * app-hidden generators — AgriGen internal testers, never in the pool anywhere
+      * generators off the vote roster (config.ARENA_VOTE_PARADIGMS) — these are NOT hidden;
+        they keep their pages and boards, they just don't spend scarce human votes
+    """
+    from . import admissibility
+
+    # Precomputed ONCE per request so the per-output predicate stays O(1).
+    gated = admissibility.non_admitted_output_ids(db)
+    app_hidden_gids = app_hidden_generator_ids(db)
+    off_roster_gids = vote_pool_excluded_generator_ids(db)
+
+    def excluded(o) -> bool:
+        return (
+            is_reference_scan(o.source)
+            or untextured_flag(o) is not False  # unreadable meta: logged, never served
+            or o.hidden_at is not None
+            or o.id in gated
+            or o.generator_id in app_hidden_gids
+            or o.generator_id in off_roster_gids
+        )
+
+    return excluded
+
+
 def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
     """Per-generator + per-task coverage & vote-count disclosure (governance transparency).
 
@@ -1908,6 +1951,9 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
     names = generator_display_names(db)
     excluded = mode_a_excluded_generator_ids(db)
     counted = vote_counts(db)
+    # The pool's own predicate, not a copy of its rules: `votable` is published as the number a
+    # voter can actually be shown, so it has to move whenever the pool moves.
+    not_votable = vote_pool_predicate(db)
 
     # Bulk-load the non-gold outputs ONCE, grouped by generator and by task. `g.outputs` /
     # `t.outputs` are lazy relationships: touching them per row cost one round trip each (57
@@ -1930,6 +1976,7 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
                 "kind": g.kind,
                 "tasks": len({o.task_id for o in outs}),
                 "outputs": len(outs),
+                "votable": sum(1 for o in outs if not not_votable(o)),
                 "votes": votes,
                 "excluded_from_mode_a": g.id in excluded,
                 "confidence": "firm" if votes >= FIRM_VOTE_THRESHOLD else "provisional",
@@ -2024,7 +2071,21 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         )
     }
 
-    return {"generators": gen_rows, "tasks": task_rows, "by_paradigm": by_paradigm}
+    # Published so the page can name the withholding it shows rather than hard-code a count
+    # that would rot: `hidden` is the curator hide, the one exclusion that is not a property
+    # of the output itself and the only one with no recorded reason (`hidden_at` is a bare
+    # timestamp — see scripts/export_hf_dataset.py).
+    hidden_rows = [o for outs in _outs_by_gen.values() for o in outs if o.hidden_at is not None]
+    withheld = {
+        "hidden": len(hidden_rows),
+        "hidden_generators": len({o.generator_id for o in hidden_rows}),
+    }
+    return {
+        "generators": gen_rows,
+        "tasks": task_rows,
+        "by_paradigm": by_paradigm,
+        "withheld": withheld,
+    }
 
 
 def _relative_time(value: dt.datetime | None) -> str:

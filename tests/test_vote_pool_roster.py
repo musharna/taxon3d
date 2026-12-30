@@ -160,13 +160,13 @@ def _task_with(db, *generators):
 
 
 def test_pick_pair_serves_the_roster_and_not_the_rest(narrow_roster):
-    from app.main import _vote_pool_predicate
+    from app.service import vote_pool_predicate
 
     with SessionLocal() as db:
         a, b = _gen(db, "image_recon"), _gen(db, "image_recon")
         c, d = _gen(db, "agentic"), _gen(db, "agentic")
         task = _task_with(db, a, b, c, d)
-        excluded = _vote_pool_predicate(db)
+        excluded = vote_pool_predicate(db)
         for _ in range(40):
             pair = matchmaking.pick_pair(None, task, exclude_fn=excluded)
             assert pair is not None, "the on-roster pair must still be servable"
@@ -175,12 +175,12 @@ def test_pick_pair_serves_the_roster_and_not_the_rest(narrow_roster):
 
 
 def test_a_task_with_only_off_roster_outputs_yields_no_pair(narrow_roster):
-    from app.main import _vote_pool_predicate
+    from app.service import vote_pool_predicate
 
     with SessionLocal() as db:
         c, d = _gen(db, "procedural_llm"), _gen(db, "procedural_llm")
         task = _task_with(db, c, d)
-        assert matchmaking.pick_pair(None, task, exclude_fn=_vote_pool_predicate(db)) is None
+        assert matchmaking.pick_pair(None, task, exclude_fn=vote_pool_predicate(db)) is None
         db.rollback()
 
 
@@ -188,13 +188,13 @@ def test_the_same_task_IS_pairable_once_the_roster_is_opened(narrow_roster, monk
     """Positive control for the test above: proves the None came from the roster scope and not
     from some unrelated reason the fixture happens to trip (unpairable task, gated output).
     Same task, same predicate factory, only the allowlist differs."""
-    from app.main import _vote_pool_predicate
+    from app.service import vote_pool_predicate
 
     with SessionLocal() as db:
         c, d = _gen(db, "procedural_llm"), _gen(db, "procedural_llm")
         task = _task_with(db, c, d)
         monkeypatch.setattr(config, "ARENA_VOTE_PARADIGMS", frozenset())
-        pair = matchmaking.pick_pair(None, task, exclude_fn=_vote_pool_predicate(db))
+        pair = matchmaking.pick_pair(None, task, exclude_fn=vote_pool_predicate(db))
         assert pair is not None
         assert {p.generator_id for p in pair} == {c.id, d.id}
         db.rollback()
@@ -210,7 +210,7 @@ def test_both_arena_builders_use_the_one_predicate(builder):
     from app import main
 
     src = inspect.getsource(getattr(main, builder))
-    assert "_vote_pool_predicate(db)" in src, f"{builder} does not use the shared predicate"
+    assert "service.vote_pool_predicate(db)" in src, f"{builder} does not use the shared predicate"
     assert "def _vote_excluded" not in src, f"{builder} still defines its own copy"
 
 
