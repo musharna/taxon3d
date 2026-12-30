@@ -10,6 +10,14 @@ design spec (internal).
 
 ### Fixed
 
+- **The share card says Taxon3D, and its dashes are dashes.** The deployed image carried no
+  font file — matplotlib is research-only and the slim base ships none — so every Open Graph
+  card fell back to PIL's bundled face, which has no en dash and no arrow: `Bradley–Terry` and
+  `Image→3D` unfurled with a missing-glyph box. The image now installs `fonts-dejavu-core`, the
+  faces `app/og.py` already looked for, and the build asks the app's own resolver afterwards,
+  failing if EITHER the regular or the bold face still falls back — the arrow is drawn bold. The
+  wordmark on every card now reads TAXON3D rather than the pre-launch BIO 3D ARENA.
+
 - **Votes on one leaderboard no longer move another.** All boards were fitted together, tied
   only by a shared average, so each bootstrap resample moved every board by the noise of the
   sparsest. Once the LLM and agentic boards had votes (135 between them), a refit widened the
