@@ -2024,6 +2024,7 @@ def coverage_page(request: Request, db: Session = Depends(get_db)):
             "tasks": summary["tasks"],
             "by_paradigm": summary.get("by_paradigm", {}),
             "withheld": summary.get("withheld", {}),
+            "entry_check": summary["entry_check"],
             "paradigm_display_names": paradigms.DISPLAY_NAMES,
             "firm_threshold": service.FIRM_VOTE_THRESHOLD,
             "trait_board": service.trait_leaderboard(db),

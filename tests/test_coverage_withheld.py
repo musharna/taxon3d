@@ -117,15 +117,17 @@ def test_the_page_lists_each_exclusion_the_pool_applied_with_its_count():
     # The claim the data contradicts is gone...
     assert "no deprecation mechanism" not in body
     assert "not removed to flatter the board" not in body
-    # ...replaced by the count itself, and by what the site cannot tell the reader.
+    # ...replaced by the count itself, and by what is known about the hides.
     assert str(hidden) in body
-    assert "an administrator has hidden" in body and "stores no reason" in body
+    assert "an administrator has hidden" in body and "No reason is stored with a hide" in body
     # every reason the pool actually fired is named, not just the hide
     for key, count in counts.items():
         assert service.VOTE_POOL_EXCLUSIONS[key] in body, key
         assert str(count) in body
-    # The surviving true claim stays: a cast vote still counts.
-    assert "never taken back" in body
+    # A hide keeps its votes; an output that failed the entry check took its votes with it, so
+    # the page may not claim that no vote is ever dropped.
+    assert "Hiding an output does not remove its votes" in body
+    assert "never taken back" not in body
 
 
 def test_every_branch_the_pool_can_fire_has_public_wording():

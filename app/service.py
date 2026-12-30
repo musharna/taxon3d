@@ -14,6 +14,7 @@ import logging
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 from sqlalchemy import delete, func, or_, select
@@ -1894,6 +1895,12 @@ def modality_hub_cards(
     return cards
 
 
+#: What the entry check removed before this database was exported, per method. The export drops
+#: those outputs, so nothing here can count them; scripts/entry_check_counts.py writes the file.
+ENTRY_CHECK = json.loads(
+    (Path(__file__).resolve().parent / "data" / "entry_check.json").read_text(encoding="utf-8")
+)
+
 #: Every reason an output is not servable to a human voter, with the wording /coverage uses to
 #: name it. The page renders this mapping rather than a hand-written list: the bug that made it
 #: necessary was a page claiming two exclusions while the pool applied a third, and a prose list
@@ -2135,6 +2142,7 @@ def coverage_summary(db: Session, category_ids: set[int] | None = None) -> dict:
         "tasks": task_rows,
         "by_paradigm": by_paradigm,
         "withheld": withheld,
+        "entry_check": ENTRY_CHECK,
     }
 
 

@@ -10,17 +10,27 @@ design spec (internal).
 
 ### Fixed
 
+- **/coverage left out the outputs that failed the entry check.** The page listed 51 published
+  outputs held out of voting as if that were all of them. Another 175 of 663 failed the entry
+  check and were dropped by the export, so the public database holds no trace of them: 64 of 161
+  image-to-3D, 2 of 101 text-to-3D, 72 of 257 LLM procedural, 37 of 144 agentic. The page now
+  shows that table. It also says that 29 of the 64 image-to-3D failures are three mushrooms
+  whose input photo shows several specimens, and that no independent human audit of the check
+  has been done. `scripts/entry_check_counts.py` writes the counts from the study database.
+  Two other statements are corrected: votes on an output that failed the check do not count (the
+  page said a vote is never taken back), and 26 of the 33 hidden outputs were made from an input
+  photo that was later replaced (the page said the reason could not be known).
+
 - **/coverage named two exclusions and the arena used three.** The page told visitors the
   arena "has no deprecation mechanism, so what competed stays on the record" and that "only
   reference ground-truth scans and untextured geometry-only outputs are held out", while 45
-  outputs sat out of the pool because an administrator had hidden them - 33 of them from nine
-  image-to-3D models, a quarter of that paradigm's corpus, against none of text-to-3D's. The
+  outputs (12 of them calibration rows) sat out of the pool because an administrator had hidden
+  them - 33 from nine image-to-3D models, a quarter of that paradigm's corpus, against none of text-to-3D's. The
   OUTPUTS column counted the hidden ones, so a row could read 15 where 8 could be drawn for a
   vote. Rankings were never affected: the published-vote filters carry no `hidden_at` clause,
   so a vote already cast on a hidden output still counts, and three counted votes involve one.
   The page now names the hide as a third exclusion, with its count taken from the data rather
-  than written into the copy, and says plainly that a hide stores no reason - `hidden_at` is a
-  bare timestamp. The table's VOTABLE OUTPUTS column shows what a voter can be shown against
+  than written into the copy. The table's VOTABLE OUTPUTS column shows what a voter can be shown against
   what was produced. Both the column and the list come from `service.vote_pool_exclusion`, the
   pool's own branches, moved out of the vote router: it returns which rule withheld an output
   rather than a bare bool, `vote_pool_predicate` is that answer compared with None, and the
